@@ -962,12 +962,13 @@
                 ['claims.ownOnly', 'تقييد العرض بالشكاوى التي سجلها المستخدم فقط (للمندوبين)']
             ] },
             { title: 'خدمة العملاء واستقبال الزوار', items: [
+                ['reception.viewAll', 'رؤية جميع زوار المعرض بالكامل (كل المندوبين والاستقبال)'],
+                ['reception.ownRep', 'رؤية الزوار المسجلين باسم المندوب فقط'],
                 ['reception.view', 'عرض سجل زوار المعرض ومتابعتهم اليومية'],
                 ['reception.create', 'تسجيل زائر جديد في الاستقبال'],
                 ['reception.manage', 'تحديث نتائج الزوار (اشترى / لم يشترِ + السبب) وتسجيل المتابعات والواتساب'],
                 ['reception.analytics', 'عرض تحليلات أسباب عدم الشراء وأداء المندوبين ومصادر الزيارة والتصدير والطباعة'],
-                ['reception.delete', 'حذف سجلات الزوار'],
-                ['reception.ownRep', 'تقييد العرض بالزوار المحوّلين للمندوب نفسه فقط']
+                ['reception.delete', 'حذف سجلات الزوار']
             ] },
             { title: 'البيانات والإعلانات العامة', items: [
                 ['announcements.manage', 'إضافة وتعديل البيانات والإعلانات العامة وتحديد الأدوار المستهدفة وعرض تقارير الموافقات والاعتراضات']
@@ -1747,6 +1748,7 @@
             const r = rolesObj[u.roleId];
             const perms = (r && r.permissions) || [];
             const admin = u.roleId === 'admin' || !!(r && r.locked);
+            const isRep = !!(u.repId || (r && (r.repRole === true || r.id === 'rep')));
             return {
                 name: u.name || '',
                 roleName: (r && r.name) || '',
@@ -1754,7 +1756,7 @@
                 isAdmin: admin,
                 isApprover: admin || perms.includes('expenses.approve'),
                 isComplaintMgr: admin || perms.includes('complaints.manage'),
-                isReceptionTeam: admin || perms.includes('reception.manage') || perms.includes('reception.analytics') || (perms.includes('reception.create') && !perms.includes('reception.ownRep'))
+                isReceptionTeam: admin || (!isRep && (perms.includes('reception.manage') || perms.includes('reception.analytics') || (perms.includes('reception.create') && !perms.includes('reception.ownRep'))))
             };
         }
 
@@ -2748,6 +2750,14 @@
             setTimeout(syncChecksListener, 0);
             setTimeout(syncCustListener, 0);
             setTimeout(syncOrdersListener, 0);
+            if (typeof recCanView === 'function') {
+                if (recCanView()) recStart();
+                else if (typeof recStop === 'function') recStop();
+            }
+            if (typeof claimsCanView === 'function') {
+                if (claimsCanView()) claimsStart();
+                else if (typeof claimsStop === 'function') claimsStop();
+            }
             if (!appEntered) {
                 appEntered = true;
                 if (pendingLoginLog) {
@@ -4748,7 +4758,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
+            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
@@ -13840,18 +13850,25 @@
         let recPeriod = 'month'; // today | week | month | quarter | all
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
 
-        const recCanView      = () => isSystemAdmin() || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep');
+        const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
+        const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete');
         const recCanCreate    = () => isSystemAdmin() || can('reception.create') || can('reception.manage') || can('reception.ownRep');
         const recCanManage    = () => isSystemAdmin() || can('reception.manage');
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics') || can('reception.manage');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
-        const recOwnRepOnly   = () => !isSystemAdmin() && can('reception.ownRep') && !can('reception.manage') && !can('reception.analytics');
-        function recCanManageVisit(v) {
-            if (recCanManage()) return true;
-            if (!v || !can('reception.ownRep')) return false;
+        const recOwnRepOnly   = () => !isSystemAdmin() && !recCanViewAll() && can('reception.ownRep');
+        function recIsMyVisit(v) {
+            if (!v) return false;
             const myRepId = typeof visibleRepId === 'function' ? visibleRepId() : '';
             const myUid = fbUser ? fbUser.uid : '';
             return !!(myRepId && v.repId === myRepId) || !!(myUid && v.createdByUid === myUid);
+        }
+        function recCanManageVisit(v) {
+            if (!v) return false;
+            if (isSystemAdmin()) return true;
+            if (can('reception.manage')) return recOwnRepOnly() ? recIsMyVisit(v) : true;
+            if (can('reception.ownRep') || (typeof currentRepRecord === 'function' && currentRepRecord())) return recIsMyVisit(v);
+            return false;
         }
 
         function recStart() {
@@ -14045,9 +14062,10 @@
             users.forEach(u => {
                 const role = Array.isArray(rolesObj) ? rolesObj.find(r => r && r.id === u.roleId) : rolesObj[u.roleId];
                 const isAdm = u.roleId === 'admin' || !!(role && role.locked);
+                const isRep = !!(u.repId || (role && (role.repRole === true || role.id === 'rep')));
                 const perms = Array.isArray(role?.permissions) ? role.permissions : [];
-                const isCsStaff = perms.includes('reception.manage') || perms.includes('reception.analytics')
-                    || (perms.includes('reception.create') && !perms.includes('reception.ownRep'));
+                const isCsStaff = !isRep && (perms.includes('reception.manage') || perms.includes('reception.analytics')
+                    || (perms.includes('reception.create') && !perms.includes('reception.ownRep')));
                 if (isAdm || isCsStaff) out.add(u.id);
             });
             return [...out];
@@ -23802,21 +23820,86 @@
             </div>`;
         }
 
+        function allRepRoleDefs() {
+            return Object.values(appData?.roles || {}).filter(r => r && (r.repRole === true || r.id === REP_ROLE_ID));
+        }
+
+        function allRepUsersCount() {
+            return (appData?.users || []).filter(u => u && (u.repId || isRepRoleDef(appData?.roles?.[u.roleId]))).length;
+        }
+
+        function recScopeFromPerms(perms = []) {
+            const list = Array.isArray(perms) ? perms : [];
+            if (list.includes('reception.viewAll') || (list.includes('reception.view') && !list.includes('reception.ownRep'))) return 'all';
+            if (list.includes('reception.ownRep')) return 'own';
+            return 'none';
+        }
+
+        function recScopeBadgeHtml(perms = []) {
+            const sc = recScopeFromPerms(perms);
+            if (sc === 'all') return '<span class="text-[11px] px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold"><i class="fa-solid fa-eye me-1"></i>زوار المعرض: الكل</span>';
+            if (sc === 'own') return '<span class="text-[11px] px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 font-bold"><i class="fa-solid fa-user-check me-1"></i>زوار المعرض: باسمه فقط</span>';
+            return '';
+        }
+
+        function readPermsFromForm(fd) {
+            const raw = fd.getAll('perm').filter(p => ALL_PERMS.includes(p));
+            const set = new Set(raw.filter(p => p !== 'reception.view' && p !== 'reception.viewAll' && p !== 'reception.ownRep'));
+            const recScope = String(fd.get('recScope') || 'none');
+            if (recScope === 'all') {
+                set.add('reception.viewAll');
+                set.add('reception.view');
+            } else if (recScope === 'own') {
+                set.add('reception.ownRep');
+            }
+            return [...set].filter(p => ALL_PERMS.includes(p)).sort();
+        }
+
+        function applyPermsToAllRepRoles(perms) {
+            ensureRepRole();
+            const clean = [...new Set((perms || []).filter(p => ALL_PERMS.includes(p)))].sort();
+            appData.roles[REP_ROLE_ID].permissions = [...clean];
+            let updatedRoles = 0;
+            Object.values(appData.roles).forEach(r => {
+                if (!r || r.locked) return;
+                if (r.repRole === true || r.id === REP_ROLE_ID) {
+                    r.permissions = [...clean];
+                    updatedRoles++;
+                }
+            });
+            return updatedRoles;
+        }
+
         // the rep roles, each with its own card (kept apart from the normal roles)
         function repRoleCardsHtml() {
-            const roles = Object.values(appData.roles).filter(isRepRoleDef);
-            if (!roles.length) return '';
-            const cards = roles.map(r => {
+            ensureRepRole();
+            const repDef = appData.roles[REP_ROLE_ID] || repRoleDef();
+            const totalReps = allRepUsersCount();
+            const indivRoles = Object.values(appData.roles).filter(r => r && r.repRole === true);
+            const bulkBanner = `<div class="rounded-2xl bg-gradient-to-l from-brand-50 via-sky-50 to-white border-2 border-brand-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h3 class="font-extrabold text-brand-900"><i class="fa-solid fa-users-gear me-1"></i> صلاحيات جميع المندوبين دفعة واحدة (دور المندوب الموحّد)</h3>
+                        <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-brand-600 text-white font-bold">${totalReps} مندوب</span>
+                        ${recScopeBadgeHtml(repDef.permissions)}
+                    </div>
+                    <p class="text-xs text-slate-600">أي صلاحية تعدّلها هنا تُطبَّق فوراً على <b>جميع المندوبين الحاليين دفعة واحدة</b> وتُعتمد تلقائياً لأي مندوب جديد. كما يمكنك تعديل صلاحيات أي مندوب بمفرده أدناه كاستثناء خاص.</p>
+                </div>
+                ${can('users.manage') ? `<button type="button" onclick="openRepBulkRoleModal()" class="${BTN_PRIMARY} shrink-0"><i class="fa-solid fa-shield-halved"></i><span>تعديل صلاحيات جميع المندوبين</span></button>` : ''}
+            </div>`;
+            if (!indivRoles.length) return `<div class="space-y-3">${bulkBanner}</div>`;
+            const cards = indivRoles.map(r => {
                 const acc = appData.users.find(u => u.roleId === r.id);
                 return `<article class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col gap-2">
                     <h4 class="font-bold truncate">${esc(r.name)}</h4>
                     <p class="text-xs text-slate-500" dir="ltr">${esc(acc ? acc.email.split('@')[0] : 'بدون حساب دخول')}</p>
-                    <div class="flex flex-wrap gap-1.5">${r.permissions.map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${esc(PERM_LABELS[p] || p)}</span>`).join('')}</div>
-                    ${can('users.manage') ? `<div class="mt-auto pt-2 border-t border-slate-100">${btnSmall(`openRoleModal('${esc(r.id)}')`, 'تعديل الصلاحيات', 'fa-shield-halved', BTN_SECONDARY)}</div>` : ''}
+                    <div class="flex flex-wrap gap-1.5">${recScopeBadgeHtml(r.permissions)}${r.permissions.filter(p => p !== 'reception.view' && p !== 'reception.viewAll' && p !== 'reception.ownRep').map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${esc(PERM_LABELS[p] || p)}</span>`).join('')}</div>
+                    ${can('users.manage') ? `<div class="mt-auto pt-2 border-t border-slate-100">${btnSmall(`openRoleModal('${esc(r.id)}')`, 'تعديل صلاحيات هذا المندوب فقط', 'fa-shield-halved', BTN_SECONDARY)}</div>` : ''}
                 </article>`;
             }).join('');
-            return `<div class="space-y-2"><h3 class="font-bold text-slate-800"><i class="fa-solid fa-id-badge me-1"></i> أدوار المندوبين</h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${cards}</div></div>`;
+            return `<div class="space-y-3">${bulkBanner}
+                <div class="space-y-2"><h3 class="font-bold text-slate-800"><i class="fa-solid fa-id-badge me-1"></i> تخصيص فردي لكل مندوب (${indivRoles.length})</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${cards}</div></div></div>`;
         }
 
         async function addRepFromForm(e) {
@@ -23845,11 +23928,13 @@
                 const now = new Date().toISOString();
                 if (!existingRep) appData.custReps.push({ id: repId, name, uid: authUid });
                 else existingRep.uid = authUid;
-                appData.roles[roleId] = { id: roleId, name: 'مندوب: ' + name, locked: false, permissions: ['custorders.view', 'custorders.comments', 'home.personal'], repRole: true };
+                ensureRepRole();
+                const defaultRepPerms = [...((appData.roles[REP_ROLE_ID] && appData.roles[REP_ROLE_ID].permissions) || repRoleDef().permissions)];
+                appData.roles[roleId] = { id: roleId, name: 'مندوب: ' + name, locked: false, permissions: defaultRepPerms, repRole: true };
                 appData.users.push({ id: authUid, name, email, roleId, active: true, createdAt: now, lastLoginAt: null, repId });
                 log(existingRep ? 'ربط حساب دخول بمندوب موجود' : 'إضافة مندوب', name);
                 saveState();
-                toast(existingRep ? 'تم ربط الحساب بالمندوب، وفواتيره هتظهر عنده' : 'تم إنشاء المندوب وحسابه', 'success');
+                toast(existingRep ? 'تم ربط الحساب بالمندوب، وفواتيره هتظهر عنده' : 'تم إنشاء المندوب وحسابه بصلاحيات دور المندوب الموحّد', 'success');
                 render();
             } catch (err) {
                 console.error(err);
@@ -23869,7 +23954,7 @@
                         <i class="fa-solid fa-user-tie me-1"></i> المندوب (${appData.custReps.length})
                     </button>
                     <button type="button" onclick="setUsersTab('roles')" class="px-4 py-2 rounded-lg text-sm font-semibold ${usersTab === 'roles' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'}">
-                        <i class="fa-solid fa-shield-halved me-1"></i> الأدوار والصلاحيات (${Object.keys(appData.roles).length})
+                        <i class="fa-solid fa-shield-halved me-1"></i> الأدوار والصلاحيات (${Object.values(appData.roles).filter(r => !r.repRole).length})
                     </button>
                 </div>`;
 
@@ -23916,6 +24001,27 @@
         }
 
         function rolesHtml() {
+            ensureRepRole();
+            const repDef = appData.roles[REP_ROLE_ID] || repRoleDef();
+            const totalReps = allRepUsersCount();
+            const repMasterCard = `<article class="bg-gradient-to-b from-brand-50/70 to-white rounded-2xl border-2 border-brand-300 p-5 shadow-sm flex flex-col gap-3">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <h3 class="font-extrabold text-lg text-brand-900 truncate"><i class="fa-solid fa-user-tie me-1"></i> دور المندوب (جميع المندوبين)</h3>
+                        <p class="text-xs text-brand-700 font-semibold">${totalReps} مندوب · ${repDef.permissions.length} صلاحية · يسمّع في الكل دفعة واحدة</p>
+                    </div>
+                    <span class="text-[11px] px-2 py-1 rounded-full bg-brand-600 text-white font-bold shrink-0"><i class="fa-solid fa-bolt"></i> جماعي</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    ${recScopeBadgeHtml(repDef.permissions)}
+                    ${repDef.permissions.filter(p => p !== 'reception.view' && p !== 'reception.viewAll' && p !== 'reception.ownRep').slice(0, 5).map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-white border border-brand-200 text-slate-700">${esc(PERM_LABELS[p] || p)}</span>`).join('')}
+                    ${repDef.permissions.length > 6 ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-brand-100 text-brand-700">+${repDef.permissions.length - 6}</span>` : ''}
+                </div>
+                ${can('users.manage') ? `<div class="mt-auto pt-3 border-t border-brand-200 flex gap-2">
+                    ${btnSmall(`openRepBulkRoleModal()`, 'تعديل صلاحيات جميع المندوبين دفعة واحدة', 'fa-users-gear', BTN_PRIMARY + ' w-full justify-center')}
+                </div>` : ''}
+            </article>`;
+
             const cards = Object.values(appData.roles).filter(r => !isRepRoleDef(r)).map(r => {
                 const users = appData.users.filter(u => u.roleId === r.id).length;
                 return `<article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col gap-3">
@@ -23927,7 +24033,8 @@
                         ${r.locked ? '<span class="text-[11px] px-2 py-1 rounded-full bg-violet-100 text-violet-700 font-semibold shrink-0"><i class="fa-solid fa-lock"></i> أساسي</span>' : ''}
                     </div>
                     <div class="flex flex-wrap gap-1.5">
-                        ${r.permissions.slice(0, 6).map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${esc(PERM_LABELS[p] || p)}</span>`).join('')}
+                        ${recScopeBadgeHtml(r.permissions)}
+                        ${r.permissions.filter(p => p !== 'reception.view' && p !== 'reception.viewAll' && p !== 'reception.ownRep').slice(0, 6).map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">${esc(PERM_LABELS[p] || p)}</span>`).join('')}
                         ${r.permissions.length > 6 ? `<span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-500">+${r.permissions.length - 6}</span>` : ''}
                     </div>
                     ${can('users.manage') ? `<div class="mt-auto pt-3 border-t border-slate-100 flex gap-2">
@@ -23936,7 +24043,7 @@
                     </div>` : ''}
                 </article>`;
             }).join('');
-            return `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">${cards}</div>`;
+            return `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">${repMasterCard}${cards}</div>`;
         }
 
         function btnSmall(onclick, label, icon, cls) {
@@ -23944,7 +24051,39 @@
         }
 
         function permCheckboxes(selected, disabled) {
-            return PERMISSION_GROUPS.map(g => `
+            const recScope = recScopeFromPerms(selected);
+            return PERMISSION_GROUPS.map(g => {
+                if (g.title === 'خدمة العملاء واستقبال الزوار') {
+                    const extraItems = g.items.filter(([k]) => k !== 'reception.view' && k !== 'reception.viewAll' && k !== 'reception.ownRep');
+                    return `<fieldset class="border-2 border-sky-200 bg-sky-50/30 rounded-xl p-3.5 space-y-3">
+                        <legend class="px-1.5 text-xs font-extrabold text-sky-900"><i class="fa-solid fa-door-open me-1"></i>${g.title}</legend>
+                        <div class="rounded-xl bg-white border border-sky-200 p-3 space-y-2">
+                            <p class="text-xs font-extrabold text-slate-800"><i class="fa-solid fa-eye text-sky-600 me-1"></i>نطاق رؤية الزوار لهذا الدور (اختيار مباشر):</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <label class="flex items-start gap-2 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
+                                    <input type="radio" name="recScope" value="none" ${recScope === 'none' ? 'checked' : ''} ${disabled ? 'disabled' : ''} class="mt-0.5 accent-brand-600">
+                                    <span><b class="block text-slate-800">لا يرى قسم الزوار</b><span class="text-[11px] text-slate-500">إخفاء القسم عن هذا الدور</span></span>
+                                </label>
+                                <label class="flex items-start gap-2 p-2.5 rounded-xl border border-sky-300 bg-sky-50/50 hover:bg-sky-50 cursor-pointer text-xs">
+                                    <input type="radio" name="recScope" value="own" ${recScope === 'own' ? 'checked' : ''} ${disabled ? 'disabled' : ''} class="mt-0.5 accent-brand-600">
+                                    <span><b class="block text-sky-900">الزوار باسمه فقط</b><span class="text-[11px] text-slate-600">يرى الزوار المحوّلين له أو الذين سجّلهم بنفسه فقط</span></span>
+                                </label>
+                                <label class="flex items-start gap-2 p-2.5 rounded-xl border border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 cursor-pointer text-xs">
+                                    <input type="radio" name="recScope" value="all" ${recScope === 'all' ? 'checked' : ''} ${disabled ? 'disabled' : ''} class="mt-0.5 accent-brand-600">
+                                    <span><b class="block text-emerald-900">جميع زوار المعرض بالكامل</b><span class="text-[11px] text-slate-600">يرى جميع الزوار لكل المندوبين والاستقبال</span></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="grid sm:grid-cols-2 gap-2">
+                            ${extraItems.map(([k, label]) => `
+                                <label class="flex items-center gap-2 text-sm cursor-pointer">
+                                    <input type="checkbox" name="perm" value="${k}" ${selected.includes(k) ? 'checked' : ''} ${disabled ? 'disabled' : ''} class="w-4 h-4 accent-brand-600">
+                                    ${label}
+                                </label>`).join('')}
+                        </div>
+                    </fieldset>`;
+                }
+                return `
                 <fieldset class="border border-slate-200 rounded-xl p-3">
                     <legend class="px-1 text-xs font-bold text-slate-700">${g.title}</legend>
                     <div class="grid sm:grid-cols-2 gap-2 mt-1">
@@ -23954,14 +24093,46 @@
                                 ${label}
                             </label>`).join('')}
                     </div>
-                </fieldset>`).join('');
+                </fieldset>`;
+            }).join('');
+        }
+
+        function openRepBulkRoleModal() {
+            if (!can('users.manage')) { toast('ليس لديك صلاحية لهذا الإجراء', 'error'); return; }
+            ensureRepRole();
+            const repDef = appData.roles[REP_ROLE_ID] || repRoleDef();
+            const totalReps = allRepUsersCount();
+            const repRoleCount = allRepRoleDefs().length;
+            openModal({
+                title: `تعديل صلاحيات جميع المندوبين دفعة واحدة (${totalReps} مندوب)`,
+                size: 'lg',
+                submitText: `تطبيق على جميع المندوبين (${totalReps}) ✓`,
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-brand-50 border-2 border-brand-200 p-3 text-xs text-brand-900 space-y-1">
+                        <p class="font-black"><i class="fa-solid fa-bolt me-1"></i>تحديث جماعي فوري لجميع المندوبين</p>
+                        <p>الصلاحيات المختارة أدناه ستُطبَّق فوراً على <b>جميع المندوبين الحاليين (${totalReps} مندوب / ${repRoleCount} دور)</b> وتُصبح الصلاحيات الافتراضية التلقائية لكل مندوب جديد يُضاف مستقبلاً.</p>
+                    </div>
+                    <div class="space-y-3">${permCheckboxes(repDef.permissions || [], false)}</div>
+                </div>`,
+                onSubmit: (fd) => {
+                    const perms = readPermsFromForm(fd);
+                    const updatedCount = applyPermsToAllRepRoles(perms);
+                    log('تعديل صلاحيات جميع المندوبين دفعة واحدة', `تم التطبيق على ${totalReps} مندوب (${updatedCount} دور)`);
+                    saveState();
+                    toast(`تم تطبيق الصلاحيات دفعة واحدة على جميع المندوبين (${totalReps} مندوب) بنجاح ✓`, 'success', null, 5000);
+                    render();
+                }
+            });
         }
 
         function openRoleModal(roleId = null) {
             if (!can('users.manage')) { toast('ليس لديك صلاحية لهذا الإجراء', 'error'); return; }
+            if (roleId === REP_ROLE_ID) return openRepBulkRoleModal();
             const role = roleId ? appData.roles[roleId] : null;
             if (roleId && !role) return;
             const locked = !!(role && role.locked);
+            const totalReps = allRepUsersCount();
+            const looksLikeRepRole = !!(role && (role.repRole === true || /مندوب/.test(String(role.name || ''))));
             openModal({
                 title: role ? (locked ? 'صلاحيات مدير النظام' : 'تعديل الدور') : 'إضافة دور جديد',
                 size: 'lg',
@@ -23969,7 +24140,8 @@
                 onSubmit: locked ? null : (fd) => {
                     const name = String(fd.get('name') || '').trim();
                     if (!name) return toast('اكتب اسم الدور', 'error'), false;
-                    const perms = fd.getAll('perm').filter(p => ALL_PERMS.includes(p));
+                    const perms = readPermsFromForm(fd);
+                    const applyAllReps = fd.get('applyAllReps') === '1';
                     const roles = JSON.parse(JSON.stringify(appData.roles));
                     if (role) roles[role.id].permissions = perms;
                     const nextRoles = { ...roles };
@@ -23980,19 +24152,25 @@
                         }
                         appData.roles[role.id].name = name;
                         appData.roles[role.id].permissions = perms;
-                        log('تعديل دور', name);
+                        if (applyAllReps) applyPermsToAllRepRoles(perms);
+                        log(applyAllReps ? 'تعديل دور وتطبيقه على جميع المندوبين' : 'تعديل دور', name);
                     } else {
                         const id = uid('role-');
                         appData.roles[id] = { id, name, locked: false, permissions: perms };
+                        if (applyAllReps) applyPermsToAllRepRoles(perms);
                         log('إضافة دور', name);
                     }
                     saveState();
-                    toast('تم حفظ الدور', 'success');
+                    toast(applyAllReps ? `تم حفظ الدور وتطبيق الصلاحيات على جميع المندوبين (${totalReps} مندوب) ✓` : 'تم حفظ الدور بنجاح (تسمّع التغييرات فوراً لجميع مستخدمي الدور)', 'success');
                     render();
                 },
                 body: `
                     ${field('اسم الدور *', `<input name="name" required value="${esc(role ? role.name : '')}" ${locked ? 'disabled' : ''} class="${INPUT_CLS}">`)}
                     ${locked ? '<p class="text-xs text-violet-700 bg-violet-50 rounded-lg p-3">هذا الدور أساسي ويملك كل الصلاحيات دائماً ولا يمكن تعديله.</p>' : ''}
+                    ${!locked && totalReps > 0 && looksLikeRepRole ? `<label class="flex items-center gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 cursor-pointer">
+                        <input type="checkbox" name="applyAllReps" value="1" class="w-4 h-4 accent-brand-600">
+                        <span>تطبيق نفس هذه الصلاحيات دفعة واحدة على جميع المندوبين (${totalReps} مندوب) بدلاً من هذا المندوب فقط</span>
+                    </label>` : ''}
                     <div class="space-y-3">${permCheckboxes(role ? role.permissions : ['dashboard.view', 'home.personal'], locked)}</div>`
             });
             if (locked) el('modalForm').querySelectorAll('input').forEach(i => i.disabled = true);
@@ -26584,5 +26762,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6227711593ac0ae',t:'MTc5NTk2NDI0OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6227711593ac0ae',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a622a01f7dbfcf28',t:'MTc5NTk2NTkzMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a622a01f7dbfcf28',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
