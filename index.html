@@ -965,8 +965,9 @@
                 ['reception.viewAll', 'رؤية جميع زوار المعرض بالكامل (كل المندوبين والاستقبال)'],
                 ['reception.ownRep', 'رؤية الزوار المسجلين باسم المندوب فقط'],
                 ['reception.view', 'عرض سجل زوار المعرض ومتابعتهم اليومية'],
-                ['reception.create', 'تسجيل زائر جديد في الاستقبال'],
-                ['reception.manage', 'تحديث نتائج الزوار (اشترى / لم يشترِ + السبب) وتسجيل المتابعات والواتساب'],
+                ['reception.create', 'تسجيل زائر جديد في المعرض'],
+                ['reception.manage', 'تعديل بيانات الزائر وتسجيل محاولات المتابعة'],
+                ['reception.outcome', 'تحديث نتيجة الزائر (إظهار أزرار «اشترى ✓» و «لم يشترِ» وتحديد السبب)'],
                 ['reception.analytics', 'عرض تحليلات أسباب عدم الشراء وأداء المندوبين ومصادر الزيارة والتصدير والطباعة'],
                 ['reception.delete', 'حذف سجلات الزوار']
             ] },
@@ -1756,7 +1757,7 @@
                 isAdmin: admin,
                 isApprover: admin || perms.includes('expenses.approve'),
                 isComplaintMgr: admin || perms.includes('complaints.manage'),
-                isReceptionTeam: admin || (!isRep && (perms.includes('reception.manage') || perms.includes('reception.analytics') || (perms.includes('reception.create') && !perms.includes('reception.ownRep'))))
+                isReceptionTeam: admin || (!isRep && (perms.includes('reception.manage') || perms.includes('reception.outcome') || perms.includes('reception.analytics') || (perms.includes('reception.create') && !perms.includes('reception.ownRep'))))
             };
         }
 
@@ -4758,7 +4759,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
+            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
@@ -13851,10 +13852,11 @@
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
-        const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete');
-        const recCanCreate    = () => isSystemAdmin() || can('reception.create') || can('reception.manage') || can('reception.ownRep');
+        const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
+        const recCanCreate    = () => isSystemAdmin() || can('reception.create');
         const recCanManage    = () => isSystemAdmin() || can('reception.manage');
-        const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics') || can('reception.manage');
+        const recCanOutcome   = () => isSystemAdmin() || can('reception.outcome');
+        const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recOwnRepOnly   = () => !isSystemAdmin() && !recCanViewAll() && can('reception.ownRep');
         function recIsMyVisit(v) {
@@ -13866,9 +13868,14 @@
         function recCanManageVisit(v) {
             if (!v) return false;
             if (isSystemAdmin()) return true;
-            if (can('reception.manage')) return recOwnRepOnly() ? recIsMyVisit(v) : true;
-            if (can('reception.ownRep') || (typeof currentRepRecord === 'function' && currentRepRecord())) return recIsMyVisit(v);
-            return false;
+            if (!can('reception.manage')) return false;
+            return recOwnRepOnly() ? recIsMyVisit(v) : true;
+        }
+        function recCanOutcomeVisit(v) {
+            if (!v) return false;
+            if (isSystemAdmin()) return true;
+            if (!can('reception.outcome')) return false;
+            return recOwnRepOnly() ? recIsMyVisit(v) : true;
         }
 
         function recStart() {
@@ -14064,7 +14071,7 @@
                 const isAdm = u.roleId === 'admin' || !!(role && role.locked);
                 const isRep = !!(u.repId || (role && (role.repRole === true || role.id === 'rep')));
                 const perms = Array.isArray(role?.permissions) ? role.permissions : [];
-                const isCsStaff = !isRep && (perms.includes('reception.manage') || perms.includes('reception.analytics')
+                const isCsStaff = !isRep && (perms.includes('reception.manage') || perms.includes('reception.outcome') || perms.includes('reception.analytics')
                     || (perms.includes('reception.create') && !perms.includes('reception.ownRep')));
                 if (isAdm || isCsStaff) out.add(u.id);
             });
@@ -14374,6 +14381,11 @@
             const reps = [...(appData?.custReps || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
             const selInts = new Set(Array.isArray(v.interests) ? v.interests : []);
             const lockRepSelect = !!(myRep && recOwnRepOnly());
+            const allowOutcomeInModal = existing ? recCanOutcomeVisit(existing) : recCanOutcome();
+            const statusEntries = allowOutcomeInModal
+                ? Object.entries(REC_STATUS)
+                : Object.entries(REC_STATUS).filter(([k]) => k === 'in_showroom' || k === 'follow_up');
+            const statusLockedReadonly = !allowOutcomeInModal && (v.status === 'bought' || v.status === 'not_bought');
 
             openModal({
                 title: existing ? `تعديل ملف الزائر ${esc(v.visitNo || v.id)}` : 'تسجيل زائر جديد في المعرض',
@@ -14411,20 +14423,22 @@
                     </div>
 
                     <div class="rounded-2xl bg-emerald-50/40 border border-emerald-200 p-3.5 space-y-3">
-                        <p class="text-xs font-black text-emerald-900"><i class="fa-solid fa-bullseye me-1"></i>3) حالة الزائر ونتيجة الزيارة</p>
+                        <p class="text-xs font-black text-emerald-900"><i class="fa-solid fa-bullseye me-1"></i>3) حالة الزائر والمتابعة</p>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             ${field('درجة الجدية / الاحتمالية', `<select name="temperature" class="${INPUT_CLS}">${Object.entries(REC_TEMP).map(([k, o]) => `<option value="${k}" ${v.temperature === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
-                            ${field('النتيجة الحالية *', `<select name="status" onchange="el('recBoughtBox').style.display=this.value==='bought'?'':'none';el('recLostBox').style.display=this.value==='not_bought'?'':'none'" class="${INPUT_CLS}">${Object.entries(REC_STATUS).map(([k, o]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                            ${statusLockedReadonly
+                                ? field('النتيجة الحالية', `<input type="hidden" name="status" value="${esc(v.status)}"><input type="text" readonly value="${esc((REC_STATUS[v.status] || REC_STATUS.in_showroom).label)}" class="${INPUT_CLS} bg-slate-100 font-bold">`)
+                                : field(allowOutcomeInModal ? 'النتيجة الحالية *' : 'حالة الزائر *', `<select name="status" onchange="if(el('recBoughtBox'))el('recBoughtBox').style.display=this.value==='bought'?'':'none';if(el('recLostBox'))el('recLostBox').style.display=this.value==='not_bought'?'':'none'" class="${INPUT_CLS}">${statusEntries.map(([k, o]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
                             ${field('موعد المتابعة القادم', `<input name="nextFollowUp" type="date" value="${esc(v.nextFollowUp || addDays(todayISO(), 3))}" class="${INPUT_CLS}">`)}
                         </div>
-                        <div id="recBoughtBox" style="${v.status === 'bought' ? '' : 'display:none'}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        ${allowOutcomeInModal ? `<div id="recBoughtBox" style="${v.status === 'bought' ? '' : 'display:none'}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                             ${field('قيمة الشراء الفعلية (ج.م)', `<input name="purchaseAmt" type="number" step="any" min="0" value="${numOr0(v.purchaseAmt)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('رقم فاتورة الشراء (اختياري)', `<input name="invoiceNo" value="${esc(v.invoiceNo || '')}" placeholder="مثال: 1054" class="${INPUT_CLS} font-mono">`)}
                         </div>
                         <div id="recLostBox" style="${v.status === 'not_bought' ? '' : 'display:none'}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                             ${field('سبب عدم الشراء الرئيسي *', `<select name="lossReason" class="${INPUT_CLS}"><option value="">— اختر السبب الرئيسي —</option>${REC_LOSS_REASONS.map(r => `<option value="${esc(r)}" ${v.lossReason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>`)}
                             ${field('صنف غير متوفر / ملاحظة المنافس', `<input name="missedProduct" value="${esc(v.missedProduct || '')}" placeholder="مثال: طلب 120×60 مطفي رمادي غير متوفر" class="${INPUT_CLS}">`)}
-                        </div>
+                        </div>` : ''}
                         ${field('ملاحظات خدمة العملاء / الاستقبال', `<textarea name="notes" rows="2" placeholder="أي تفاصيل مهمة تساعد في المتابعة وإغلاق البيعة..." class="${INPUT_CLS}">${esc(v.notes || '')}</textarea>`)}
                     </div>
                 </div>`,
@@ -14432,9 +14446,12 @@
                     const customerName = String(fd.get('customerName') || '').trim();
                     const phone = recNormalizePhone(fd.get('phone'));
                     if (!customerName || phone.length < 7) { toast('يرجى إدخال اسم الزائر ورقم تليفون صحيح', 'error'); return false; }
-                    const status = String(fd.get('status') || 'in_showroom');
-                    const lossReason = status === 'not_bought' ? String(fd.get('lossReason') || '').trim() : '';
-                    if (status === 'not_bought' && !lossReason) { toast('يرجى تحديد سبب عدم الشراء لتسجيل التحليل بدقة', 'error'); return false; }
+                    let status = String(fd.get('status') || 'in_showroom');
+                    if (!allowOutcomeInModal && (status === 'bought' || status === 'not_bought') && status !== v.status) {
+                        status = existing ? v.status : 'in_showroom';
+                    }
+                    const lossReason = status === 'not_bought' ? (allowOutcomeInModal ? String(fd.get('lossReason') || '').trim() : (v.lossReason || '')) : '';
+                    if (allowOutcomeInModal && status === 'not_bought' && !lossReason) { toast('يرجى تحديد سبب عدم الشراء لتسجيل التحليل بدقة', 'error'); return false; }
                     const repId = String(fd.get('repId') || '');
                     const rep = reps.find(r => r.id === repId);
                     const prevRepId = existing ? (existing.repId || '') : '';
@@ -14467,11 +14484,11 @@
                         repName: rep ? rep.name : '',
                         temperature: String(fd.get('temperature') || 'warm'),
                         status,
-                        purchaseAmt: status === 'bought' ? r2(Math.max(0, numOr0(fd.get('purchaseAmt')))) : 0,
-                        invoiceNo: status === 'bought' ? String(fd.get('invoiceNo') || '').trim() : '',
+                        purchaseAmt: status === 'bought' ? (allowOutcomeInModal ? r2(Math.max(0, numOr0(fd.get('purchaseAmt')))) : numOr0(v.purchaseAmt)) : 0,
+                        invoiceNo: status === 'bought' ? (allowOutcomeInModal ? String(fd.get('invoiceNo') || '').trim() : (v.invoiceNo || '')) : '',
                         boughtAt: status === 'bought' ? (v.boughtAt || nowIso) : '',
                         lossReason,
-                        missedProduct: String(fd.get('missedProduct') || '').trim(),
+                        missedProduct: allowOutcomeInModal ? String(fd.get('missedProduct') || '').trim() : (v.missedProduct || ''),
                         nextFollowUp: (status === 'bought' || status === 'not_bought') ? '' : String(fd.get('nextFollowUp') || ''),
                         notes: String(fd.get('notes') || '').trim(),
                         followUps: hist.slice(0, 40)
@@ -14497,7 +14514,7 @@
 
         function openRecQuickBoughtModal(id) {
             const v = receptionVisits.find(x => x.id === id);
-            if (!v || !recCanManageVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
+            if (!v || !recCanOutcomeVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             const { custInvoices } = recLookupPhoneHistory(v.phone);
             const latestInv = custInvoices[0];
             openModal({
@@ -14528,7 +14545,7 @@
 
         function openRecQuickLostModal(id) {
             const v = receptionVisits.find(x => x.id === id);
-            if (!v || !recCanManageVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
+            if (!v || !recCanOutcomeVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             openModal({
                 title: `تسجيل سبب عدم الشراء — ${esc(v.customerName)}`,
                 size: 'md',
@@ -14565,6 +14582,7 @@
             const hist = Array.isArray(v.followUps) ? v.followUps : [];
             const vid = esc(v.id);
             const canEditThis = recCanManageVisit(v);
+            const canOutcomeThis = recCanOutcomeVisit(v);
             openModal({
                 title: `ملف الزائر ${esc(v.customerName)} (${esc(v.visitNo || v.id)})`,
                 size: 'xl',
@@ -14579,8 +14597,8 @@
                         </div>
                         <div class="flex flex-wrap gap-1.5">
                             <button type="button" onclick="closeModal();openRecWaPickerModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>رسائل واتساب</button>
-                            ${canEditThis && v.status !== 'bought' ? `<button type="button" onclick="closeModal();openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>` : ''}
-                            ${canEditThis && v.status !== 'not_bought' ? `<button type="button" onclick="closeModal();openRecQuickLostModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
+                            ${canOutcomeThis && v.status !== 'bought' ? `<button type="button" onclick="closeModal();openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>` : ''}
+                            ${canOutcomeThis && v.status !== 'not_bought' ? `<button type="button" onclick="closeModal();openRecQuickLostModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
                             ${canEditThis ? `<button type="button" onclick="closeModal();openRecVisitModal('${vid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-pen"></i> تعديل</button>` : ''}
                         </div>
                     </div>
@@ -14809,8 +14827,8 @@
                                     </td>
                                     <td class="p-3 whitespace-nowrap text-center">
                                         <div class="inline-flex items-center gap-1">
-                                            ${recCanManageVisit(v) && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" title="تحويل لمشتري ✓" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اشترى ✓</button>` : ''}
-                                            ${recCanManageVisit(v) && v.status !== 'not_bought' && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" title="تسجيل لم يشترِ + السبب" class="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-black cursor-pointer">لم يشترِ</button>` : ''}
+                                            ${recCanOutcomeVisit(v) && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" title="تحويل لمشتري ✓" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                            ${recCanOutcomeVisit(v) && v.status !== 'not_bought' && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" title="تسجيل لم يشترِ + السبب" class="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-black cursor-pointer">لم يشترِ</button>` : ''}
                                             <button type="button" onclick="openRecWaPickerModal('${vid}')" title="رسائل واتساب ذكية" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
                                             <button type="button" onclick="openRecDetailModal('${vid}')" title="الملف وسجل المتابعات" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
                                             ${recCanManageVisit(v) ? `<button type="button" onclick="openRecVisitModal('${vid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
@@ -14846,9 +14864,9 @@
                             <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
                                 <button type="button" onclick="openRecWaPickerModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب</button>
                                 <a href="tel:${esc(v.phone)}" class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-extrabold"><i class="fa-solid fa-phone me-1"></i>اتصال</a>
-                                <button type="button" onclick="openRecDetailModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer">تسجيل نتيجة المتابعة</button>
-                                ${recCanManageVisit(v) ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black cursor-pointer">اشترى ✓</button>` : ''}
-                                ${recCanManageVisit(v) ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-black cursor-pointer">لم يشترِ</button>` : ''}
+                                <button type="button" onclick="openRecDetailModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer">${recCanManageVisit(v) ? 'تسجيل نتيجة المتابعة' : 'عرض الملف'}</button>
+                                ${recCanOutcomeVisit(v) ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                ${recCanOutcomeVisit(v) ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-black cursor-pointer">لم يشترِ</button>` : ''}
                             </div>
                         </div>`;
                     }).join('')}</div>
@@ -26762,5 +26780,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a622a01f7dbfcf28',t:'MTc5NTk2NTkzMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a622a01f7dbfcf28',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a622c102fc48e19e',t:'MTc5NTk2NzI3OA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a622c102fc48e19e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
