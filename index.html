@@ -5203,9 +5203,10 @@
 
             const navLink = (name, indent) => {
                 const r = ROUTES[name];
+                const lbl = (name === 'hr' && typeof hrDisplayTitle === 'function') ? hrDisplayTitle() : r.title;
                 return `<a href="#/${name}" onclick="toggleSidebar(false)"
                            class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-slate-300 hover:bg-white/10 hover:text-white ${indent ? 'ps-10' : ''} ${activeName === name ? 'active' : ''}">
-                            <i class="fa-solid ${r.icon} w-5 text-center"></i> ${r.title}
+                            <i class="fa-solid ${r.icon} w-5 text-center"></i> ${lbl}
                             ${name === 'announcements' ? `<span id="annNavBadge" class="hidden ms-auto min-w-[1.3rem] h-[1.3rem] px-1 rounded-full bg-rose-600 text-white text-[11px] font-black leading-[1.3rem] text-center" title="بيانات بانتظار ردك"></span>` : ''}
                             ${name === 'chat' ? `<span id="chatNavBadge" class="hidden ms-auto min-w-[1.3rem] h-[1.3rem] px-1 rounded-full bg-rose-600 text-white text-[11px] font-black leading-[1.3rem] text-center"></span>` : ''}
                             ${name === 'expenses' ? `<span id="expNavBadge" class="hidden ms-auto min-w-[1.3rem] h-[1.3rem] px-1 rounded-full bg-amber-500 text-white text-[11px] font-black leading-[1.3rem] text-center" title="طلبات بانتظار الموافقة"></span>` : ''}
@@ -15311,14 +15312,59 @@
         const hrCanDelete     = () => isSystemAdmin() || can('hr.delete');
         const hrCanManageAny  = () => isSystemAdmin() || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete');
         const hrCanAccess     = () => hrCanSelf() || hrCanManageAny();
+        function hrDisplayTitle() {
+            return hrCanManageAny() ? 'شؤون الموظفين والرواتب (HR)' : 'مرتبي ومستحقاتي';
+        }
+        function hrDisplayDesc() {
+            return hrCanManageAny()
+                ? 'إدارة الموظفين والرواتب الشهرية والحضور والسهرات وحاسبة الحوافز لكل الأقسام'
+                : 'مرتبي الشهري والحضور والتأخيرات والحوافز والخصومات ومفردات المرتب السرية 🔒';
+        }
 
         function hrCurMonth() {
             if (!hrMonth || !/^\d{4}-\d{2}$/.test(hrMonth)) hrMonth = todayISO().slice(0, 7);
             return hrMonth;
         }
         function hrCurAttDate() {
-            if (!hrAttDate || !/^\d{4}-\d{2}-\d{2}$/.test(hrAttDate)) hrAttDate = todayISO();
+            const m = hrCurMonth();
+            if (!hrAttDate || !/^\d{4}-\d{2}-\d{2}$/.test(hrAttDate)) hrAttDate = todayISO().startsWith(m) ? todayISO() : (m + '-01');
             return hrAttDate;
+        }
+        function hrSetMonth(ym) {
+            if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+            hrMonth = ym;
+            hrAttDate = todayISO().startsWith(ym) ? todayISO() : (ym + '-01');
+            if (hrCanManageAny()) hrWatchMonth(ym);
+            hrRepaint();
+        }
+        function hrShiftMonth(delta) {
+            const [y, mo] = hrCurMonth().split('-').map(n => parseInt(n, 10));
+            const dt = new Date(y || 2026, ((mo || 1) - 1) + (delta || 0), 1);
+            const next = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+            hrSetMonth(next);
+        }
+        function hrKnownMonths() {
+            const s = new Set([hrCurMonth(), todayISO().slice(0, 7)]);
+            Object.keys(hrPayrolls || {}).forEach(k => { if (/^\d{4}-\d{2}$/.test(k)) s.add(k); });
+            Object.keys(hrSelfData?.months || {}).forEach(k => { if (/^\d{4}-\d{2}$/.test(k)) s.add(k); });
+            // Include previous & next month around current for quick cycle switching
+            const [y, mo] = todayISO().slice(0, 7).split('-').map(n => parseInt(n, 10));
+            for (const off of [-2, -1, 0, 1]) {
+                const d = new Date(y, mo - 1 + off, 1);
+                s.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+            }
+            return [...s].sort().reverse();
+        }
+        function hrReopenMonthPayroll(ym = hrCurMonth()) {
+            if (!hrCanPayroll()) return toast('ليس لديك صلاحية إعادة فتح دورة الشهر', 'error');
+            if (!rtdb || !fbUser) return;
+            rtdb.ref(`hrPayrolls/${ym}/status`).set('open').then(() => {
+                if (hrPayrolls[ym]) hrPayrolls[ym].status = 'open';
+                hrSyncAllLinkedSelf(ym);
+                hrRepaint();
+                log('إعادة فتح دورة رواتب HR', ym);
+                toast(`تم إعادة فتح دورة شهر ${hrMonthLabel(ym)} للتعديل ✓`, 'success');
+            }).catch(err => toast('تعذر إعادة الفتح: ' + (err?.message || ''), 'error'));
         }
         function hrMonthLabel(ym) {
             const m = String(ym || hrCurMonth());
@@ -15728,48 +15774,60 @@
             return 'EMP-' + String(max + 1).padStart(3, '0');
         }
 
-        // ---- Print Payslip (A5/A4) + Full Monthly Payroll Sheet + WhatsApp + Excel ----
+        // ---- Print Payslip (Detailed A4 with Full Breakdown of WHY every Incentive & Deduction was earned/applied) ----
         function hrPayslipHtml(calc) {
-            const cat = HR_CATEGORIES[calc.category] || HR_CATEGORIES.admin;
+            const cat = HR_CAT_META(calc.category);
             const stLabel = calc.payStatus === 'paid' ? 'تم الصرف ✓' : (calc.payStatus === 'approved' ? 'معتمد للصرف' : 'قيد الاحتساب (مبدئي)');
-            return `<div style="border:2px solid #0f172a;border-radius:12px;padding:16px;max-width:760px;margin:0 auto;font-family:inherit">
-                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #e2e8f0;padding-bottom:10px;margin-bottom:12px">
+            const tl = Array.isArray(calc.timeline) ? calc.timeline : [];
+            const addItems = tl.filter(t => t && t.kind === 'add' && numOr0(t.amount) > 0);
+            const dedItems = tl.filter(t => t && t.kind === 'ded' && numOr0(t.amount) > 0);
+            const allowDetails = [
+                numOr0(calc.allowTransport) > 0 ? `انتقال: ${fmtMoney(calc.allowTransport)}` : '',
+                numOr0(calc.allowHousing) > 0 ? `سكن/وجبات: ${fmtMoney(calc.allowHousing)}` : '',
+                numOr0(calc.allowNature) > 0 ? `طبيعة عمل: ${fmtMoney(calc.allowNature)}` : ''
+            ].filter(Boolean).join(' · ');
+
+            return `<div style="border:2px solid #0f172a;border-radius:12px;padding:16px;max-width:780px;margin:0 auto;font-family:inherit;color:#0f172a">
+                <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #cbd5e1;padding-bottom:10px;margin-bottom:12px">
                     <div>
                         <h2 style="margin:0;font-size:18px;font-weight:900">${esc(appData?.settings?.systemName || 'مؤسسة الرحمة')}</h2>
-                        <div style="font-size:12px;color:#475569;margin-top:2px">مفردات وقسيمة مرتب شهر <b>${esc(hrMonthLabel(calc.month))}</b></div>
+                        <div style="font-size:13px;color:#0369a1;font-weight:800;margin-top:2px">مفردات وقسيمة مرتب دورة شهر ${esc(hrMonthLabel(calc.month))}</div>
                     </div>
-                    <div style="text-align:left;font-size:11px">
+                    <div style="text-align:left;font-size:11px;line-height:1.6">
                         <div><b>كود الموظف:</b> ${esc(calc.empCode || '—')}</div>
-                        <div><b>الحالة:</b> ${esc(stLabel)}</div>
-                        ${calc.paidAt ? `<div><b>تاريخ الصرف:</b> ${esc(fmtDateAr(calc.paidAt.slice(0, 10)))}</div>` : ''}
+                        <div><b>حالة الصرف:</b> ${esc(stLabel)}</div>
+                        ${calc.paidAt ? `<div><b>تاريخ الصرف:</b> ${esc(fmtDateAr(calc.paidAt.slice(0, 10)))}${calc.payMethod ? ' (' + esc(calc.payMethod) + ')' : ''}</div>` : ''}
                     </div>
                 </div>
+
                 <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px">
                     <tr>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>الاسم:</b> ${esc(calc.name)}</td>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>الفئة:</b> ${esc(cat.label)}</td>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>الوظيفة:</b> ${esc(calc.jobTitle || '—')}</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>الاسم:</b> ${esc(calc.name)}</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>القسم / الفرع:</b> ${esc(cat.label)}</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1;background:#f8fafc"><b>الوظيفة:</b> ${esc(calc.jobTitle || '—')}</td>
                     </tr>
                     <tr>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1"><b>أيام الحضور:</b> ${calc.presentDays} يوم (تأخير: ${calc.lateDays} / ${calc.lateMinsTotal} د)</td>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1"><b>غياب بإذن:</b> ${calc.excusedDays} يوم · <b>إجازة:</b> ${calc.paidLeaveDays}</td>
-                        <td style="padding:5px 8px;border:1px solid #cbd5e1;color:${calc.unexcusedDays > 0 ? '#be123c' : '#0f172a'}"><b>غياب بدون إذن:</b> ${calc.unexcusedDays} يوم · <b>سهرات:</b> ${calc.nightShiftCount}</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1"><b>أيام الحضور:</b> ${calc.presentDays} يوم (تأخير: ${calc.lateDays} / ${calc.lateMinsTotal} د)</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1"><b>غياب بإذن:</b> ${calc.excusedDays} يوم · <b>إجازة مدفوعة:</b> ${calc.paidLeaveDays}</td>
+                        <td style="padding:6px 8px;border:1px solid #cbd5e1;color:${calc.unexcusedDays > 0 ? '#be123c' : '#0f172a'}"><b>غياب بدون إذن:</b> ${calc.unexcusedDays} يوم${cat.hasNightShift ? ` · <b>سهرات:</b> ${calc.nightShiftCount}` : ''}</td>
                     </tr>
                 </table>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-                    <table style="width:100%;border-collapse:collapse;font-size:12px">
-                        <thead><tr style="background:#ecfdf5"><th colspan="2" style="padding:6px 8px;border:1px solid #a7f3d0;text-align:right;color:#065f46">المستحقات والإضافات (+)</th></tr></thead>
+
+                <!-- Financial Summary Side by Side -->
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+                    <table style="width:100%;border-collapse:collapse;font-size:11.5px">
+                        <thead><tr style="background:#ecfdf5"><th colspan="2" style="padding:6px 8px;border:1px solid #a7f3d0;text-align:right;color:#065f46">ملخص المستحقات والإضافات (+)</th></tr></thead>
                         <tbody>
-                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">الراتب الأساسي</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.baseSalary)}</td></tr>
-                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">البدلات الثابتة (انتقال/سكن/طبيعة)</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.fixedAllowances)}</td></tr>
-                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">حوافز السهرات الليلية (${calc.nightShiftCount})</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.nightShiftBonus)}</td></tr>
-                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">بدلات النقلات / السائقين (${calc.driverTripsCount})</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.driverTripsBonus)}</td></tr>
-                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">حوافز الأداء والعمولات وإضافات أخرى</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(r2(calc.incentivesBonus + calc.commissionsBonus + calc.otherAddBonus))}</td></tr>
+                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">الراتب الأساسي الشهري</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.baseSalary)}</td></tr>
+                            <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">البدلات الثابتة${allowDetails ? `<div style="font-size:10px;color:#64748b">${esc(allowDetails)}</div>` : ''}</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.fixedAllowances)}</td></tr>
+                            ${calc.nightShiftBonus > 0 ? `<tr><td style="padding:5px 8px;border:1px solid #e2e8f0">سهرات / عمل يوم إجازة (${calc.nightShiftCount})</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700;color:#3730a3">+${fmtMoney(calc.nightShiftBonus)}</td></tr>` : ''}
+                            ${calc.driverTripsBonus > 0 ? `<tr><td style="padding:5px 8px;border:1px solid #e2e8f0">بدلات النقلات / السائقين (${calc.driverTripsCount})</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700;color:#92400e">+${fmtMoney(calc.driverTripsBonus)}</td></tr>` : ''}
+                            ${(calc.incentivesBonus + calc.commissionsBonus + calc.otherAddBonus) > 0 ? `<tr><td style="padding:5px 8px;border:1px solid #e2e8f0">الحوافز والمكافآت والعمولات</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700;color:#047857">+${fmtMoney(r2(calc.incentivesBonus + calc.commissionsBonus + calc.otherAddBonus))}</td></tr>` : ''}
                             <tr style="background:#d1fae5"><td style="padding:6px 8px;border:1px solid #6ee7b7;font-weight:900">إجمالي المستحقات</td><td style="padding:6px 8px;border:1px solid #6ee7b7;text-align:left;font-weight:900">${fmtMoney(calc.grossTotal)}</td></tr>
                         </tbody>
                     </table>
-                    <table style="width:100%;border-collapse:collapse;font-size:12px">
-                        <thead><tr style="background:#fff1f2"><th colspan="2" style="padding:6px 8px;border:1px solid #fecdd3;text-align:right;color:#9f1239">الخصومات والاستقطاعات (-)</th></tr></thead>
+                    <table style="width:100%;border-collapse:collapse;font-size:11.5px">
+                        <thead><tr style="background:#fff1f2"><th colspan="2" style="padding:6px 8px;border:1px solid #fecdd3;text-align:right;color:#9f1239">ملخص الخصومات والاستقطاعات (-)</th></tr></thead>
                         <tbody>
                             <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">خصم التأخيرات (${calc.lateMinsTotal} دقيقة)</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.lateDed)}</td></tr>
                             <tr><td style="padding:5px 8px;border:1px solid #e2e8f0">خصم الغياب بإذن (${calc.excusedDays} يوم)</td><td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:left;font-weight:700">${fmtMoney(calc.excusedDed)}</td></tr>
@@ -15780,13 +15838,52 @@
                         </tbody>
                     </table>
                 </div>
+
+                <!-- Detailed Breakdown of EVERY Incentive / Addition (WHY it was earned!) -->
+                ${addItems.length ? `<div style="margin-bottom:10px">
+                    <div style="font-size:12px;font-weight:900;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-bottom:0;padding:5px 8px;border-radius:6px 6px 0 0">تفاصيل وأسباب الحوافز والإضافات المستحقة (بالتفصيل):</div>
+                    <table style="width:100%;border-collapse:collapse;font-size:11px">
+                        <thead><tr style="background:#f8fafc">
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right;width:14%">التاريخ</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right;width:28%">بند الحافز / الإضافة</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right">البيان التفصيلي وسبب الاستحقاق</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:left;width:16%">القيمة</th>
+                        </tr></thead>
+                        <tbody>${addItems.map(it => `<tr>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;font-family:monospace">${esc(fmtDateAr(it.date))}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700">${esc(it.title)}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;color:#334155">${esc(it.note || '—')}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:left;font-weight:800;color:#047857">+${fmtMoney(it.amount)}</td>
+                        </tr>`).join('')}</tbody>
+                    </table>
+                </div>` : ''}
+
+                <!-- Detailed Breakdown of EVERY Deduction / Lateness / Absence / Advance -->
+                ${dedItems.length ? `<div style="margin-bottom:12px">
+                    <div style="font-size:12px;font-weight:900;color:#9f1239;background:#fff1f2;border:1px solid #fecdd3;border-bottom:0;padding:5px 8px;border-radius:6px 6px 0 0">تفاصيل وأسباب الخصومات والتأخيرات والغيابات والسلف:</div>
+                    <table style="width:100%;border-collapse:collapse;font-size:11px">
+                        <thead><tr style="background:#f8fafc">
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right;width:14%">التاريخ</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right;width:28%">بند الخصم</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:right">السبب والتفاصيل</th>
+                            <th style="padding:5px 7px;border:1px solid #cbd5e1;text-align:left;width:16%">القيمة</th>
+                        </tr></thead>
+                        <tbody>${dedItems.map(it => `<tr>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;font-family:monospace">${esc(fmtDateAr(it.date))}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700">${esc(it.title)}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;color:#334155">${esc(it.note || '—')}</td>
+                            <td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:left;font-weight:800;color:#be123c">-${fmtMoney(it.amount)}</td>
+                        </tr>`).join('')}</tbody>
+                    </table>
+                </div>` : ''}
+
                 <div style="background:#0f172a;color:#fff;border-radius:10px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center">
-                    <span style="font-size:15px;font-weight:900">صافي الراتب المستحق للصرف</span>
+                    <span style="font-size:15px;font-weight:900">صافي الراتب المستحق للصرف (${esc(hrMonthLabel(calc.month))})</span>
                     <span style="font-size:20px;font-weight:900">${fmtMoney(calc.netSalary)}</span>
                 </div>
-                <div style="display:flex;justify-content:space-between;margin-top:22px;font-size:12px;color:#334155">
+                <div style="display:flex;justify-content:space-between;margin-top:20px;font-size:12px;color:#334155">
                     <div>توقيع الموظف بالاستلام: ______________________</div>
-                    <div>اعتماد الإدارة / HR: ______________________</div>
+                    <div>اعتماد الإدارة / شؤون الموظفين: ______________________</div>
                 </div>
             </div>`;
         }
@@ -16212,203 +16309,382 @@
             });
         }
 
-        // ---- Automatic Sales Rep Incentive Calculator (Ceramic sqm + Sanitary % + Doors + Bonus) ----
-        function hrSalesCalcRecalc() {
-            const cerSqm = Math.max(0, numOr0(el('hrSC_cerSqm')?.value));
-            const cerRate = Math.max(0, numOr0(el('hrSC_cerRate')?.value));
-            const cerTot = r2(cerSqm * cerRate);
+        // ---- Universal Multi-Department Incentive Calculator (All 8 Departments + Per-Employee Workflow!) ----
+        let hrUCState = { cat: 'sales', empId: '', month: '' };
 
-            const sanSales = Math.max(0, numOr0(el('hrSC_sanSales')?.value));
-            const sanPct = Math.max(0, numOr0(el('hrSC_sanPct')?.value));
-            const sanTot = r2(sanSales * (sanPct / 100));
-
-            const doorQty = Math.max(0, numOr0(el('hrSC_doorQty')?.value));
-            const doorRate = Math.max(0, numOr0(el('hrSC_doorRate')?.value));
-            const doorTot = r2(doorQty * doorRate);
-
-            const extraAmt = Math.max(0, numOr0(el('hrSC_extraAmt')?.value));
-            const grand = r2(cerTot + sanTot + doorTot + extraAmt);
-
-            if (el('hrSC_cerTot')) el('hrSC_cerTot').textContent = fmtMoney(cerTot);
-            if (el('hrSC_sanTot')) el('hrSC_sanTot').textContent = fmtMoney(sanTot);
-            if (el('hrSC_doorTot')) el('hrSC_doorTot').textContent = fmtMoney(doorTot);
-            if (el('hrSC_grand')) el('hrSC_grand').textContent = fmtMoney(grand);
+        function hrUCMovKey(empId, slot) { return `UC_${empId}_${slot}`; }
+        function hrUCExistingRec(ym, empId, slot, legacySlot) {
+            const m = hrMovByMonth[ym] || {};
+            return m[hrUCMovKey(empId, slot)] || (legacySlot ? m[`SC_${empId}_${legacySlot}`] : null) || null;
+        }
+        function hrUCEmpHasCalc(ym, empId) {
+            const m = hrMovByMonth[ym] || {};
+            return Object.keys(m).some(k => k.startsWith(`UC_${empId}_`) || k.startsWith(`SC_${empId}_`));
         }
 
-        function hrSalesCalcEmpChanged() {
-            const empId = el('hrSC_empSel')?.value || '';
-            const ym = el('hrSC_month')?.value || hrCurMonth();
-            const emp = hrEmployees.find(x => x.id === empId);
-            if (!emp) return;
-            const movMap = hrMovByMonth[ym] || {};
-            const cerMv = movMap[`SC_${empId}_cer`];
-            const sanMv = movMap[`SC_${empId}_san`];
-            const doorMv = movMap[`SC_${empId}_door`];
-            const extMv = movMap[`SC_${empId}_ext`];
+        function hrUCFieldsHtml(emp, ym) {
+            if (!emp) return `<div class="rounded-2xl bg-amber-50 border border-amber-200 p-6 text-center text-xs font-bold text-amber-900">لا يوجد موظفون نشطون في هذا القسم حالياً — يمكنك إضافة موظف في هذا القسم من «إدارة الموظفين».</div>`;
+            const cat = emp.category || 'admin';
+            const r1 = hrUCExistingRec(ym, emp.id, 's1', cat === 'sales' ? 'cer' : null);
+            const r2 = hrUCExistingRec(ym, emp.id, 's2', cat === 'sales' ? 'san' : null);
+            const r3 = hrUCExistingRec(ym, emp.id, 's3', cat === 'sales' ? 'door' : null);
+            const r4 = hrUCExistingRec(ym, emp.id, 's4', cat === 'sales' ? 'ext' : null);
 
-            if (el('hrSC_cerSqm')) el('hrSC_cerSqm').value = cerMv ? numOr0(cerMv.qty) : 0;
-            if (el('hrSC_cerRate')) el('hrSC_cerRate').value = cerMv ? numOr0(cerMv.unitRate) : hrEmpCeramicRate(emp);
-            if (el('hrSC_sanSales')) el('hrSC_sanSales').value = sanMv ? numOr0(sanMv.salesBase) : 0;
-            if (el('hrSC_sanPct')) el('hrSC_sanPct').value = sanMv ? numOr0(sanMv.pctRate) : hrEmpSanitaryPct(emp);
-            if (el('hrSC_doorQty')) el('hrSC_doorQty').value = doorMv ? numOr0(doorMv.qty) : 0;
-            if (el('hrSC_doorRate')) el('hrSC_doorRate').value = doorMv ? numOr0(doorMv.unitRate) : hrEmpDoorRate(emp);
-            if (el('hrSC_extraAmt')) el('hrSC_extraAmt').value = extMv ? numOr0(extMv.amount) : 0;
-            if (el('hrSC_extraNote')) el('hrSC_extraNote').value = extMv ? String(extMv.note || '') : '';
-            hrSalesCalcRecalc();
-        }
-
-        function openHrSalesIncentiveCalcModal(presetEmpId = '') {
-            if (!hrCanMovements()) return toast('ليس لديك صلاحية إضافة حوافز', 'error');
-            const reps = hrEmployees.filter(e => e.status !== 'inactive' && e.category === 'sales');
-            const allActive = hrEmployees.filter(e => e.status !== 'inactive');
-            const list = reps.length ? reps : allActive;
-            if (!list.length) return toast('أضف مناديب المبيعات أولاً (أو اضغط «استيراد المناديب من النظام»)', 'info');
-            const initEmp = (presetEmpId && list.find(e => e.id === presetEmpId)) || list[0];
-            const m = hrCurMonth();
-
-            openModal({
-                title: 'حاسبة حوافز مناديب المبيعات التلقائية (سيراميك + صحي + أبواب) 🧮',
-                size: 'xl',
-                submitText: 'اعتماد ونزول الحوافز تلقائياً في المرتب ✓',
-                body: `<div class="space-y-4">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-2xl border border-slate-200 p-3">
-                        ${field('اختر المندوب *', `<select id="hrSC_empSel" name="empId" onchange="hrSalesCalcEmpChanged()" required class="${INPUT_CLS} font-bold">${list.map(e => `<option value="${esc(e.id)}" ${e.id === initEmp.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.empCode)})</option>`).join('')}</select>`)}
-                        ${field('شهر الاحتساب *', `<input id="hrSC_month" name="month" type="month" value="${esc(m)}" onchange="hrSalesCalcEmpChanged()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                    </div>
-
-                    <!-- 1. Ceramic -->
+            if (cat === 'sales') {
+                return `<div class="space-y-3">
                     <div class="rounded-2xl bg-sky-50/80 border border-sky-200 p-3.5 space-y-2">
                         <div class="flex items-center justify-between gap-2">
                             <span class="text-xs font-black text-sky-900"><i class="fa-solid fa-border-all me-1"></i>1) حافز مبيعات السيراميك (بالمتر المربع) 🧱</span>
-                            <span id="hrSC_cerTot" class="font-mono font-black text-sm text-sky-800 bg-white px-2.5 py-1 rounded-xl border border-sky-200">0 ج.م</span>
+                            <span id="hrUC_t1" class="font-mono font-black text-sm text-sky-800 bg-white px-2.5 py-1 rounded-xl border border-sky-200">0 ج.م</span>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            ${field('إجمالي أمتار السيراميك المباعة (م²)', `<input id="hrSC_cerSqm" name="cerSqm" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                            ${field('قيمة الحافز لكل متر (ج.م)', `<input id="hrSC_cerRate" name="cerRate" type="number" step="any" min="0" value="${hrEmpCeramicRate(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('إجمالي أمتار السيراميك (م²)', `<input id="hrUC_q1" name="q1" type="number" step="any" min="0" value="${r1 ? numOr0(r1.qty) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('حافز المتر (ج.م)', `<input id="hrUC_u1" name="u1" type="number" step="any" min="0" value="${r1 ? numOr0(r1.unitRate) : hrEmpCeramicRate(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('تفاصيل / ملاحظة للطباعة', `<input id="hrUC_n1" name="n1" value="${esc(r1?.customNote || '')}" placeholder="اختياري (مثلاً: مبيعات معرض)" class="${INPUT_CLS}">`)}
                         </div>
                     </div>
-
-                    <!-- 2. Sanitary Ware -->
                     <div class="rounded-2xl bg-cyan-50/80 border border-cyan-200 p-3.5 space-y-2">
                         <div class="flex items-center justify-between gap-2">
-                            <span class="text-xs font-black text-cyan-900"><i class="fa-solid fa-faucet-drip me-1"></i>2) حافز مبيعات الأدوات الصحية (نسبة مئوية %) 🚿</span>
-                            <span id="hrSC_sanTot" class="font-mono font-black text-sm text-cyan-800 bg-white px-2.5 py-1 rounded-xl border border-cyan-200">0 ج.م</span>
+                            <span class="text-xs font-black text-cyan-900"><i class="fa-solid fa-faucet-drip me-1"></i>2) حافز الأدوات الصحية (نسبة مئوية %) 🚿</span>
+                            <span id="hrUC_t2" class="font-mono font-black text-sm text-cyan-800 bg-white px-2.5 py-1 rounded-xl border border-cyan-200">0 ج.م</span>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            ${field('إجمالي قيمة مبيعات الصحي الشهرية (ج.م)', `<input id="hrSC_sanSales" name="sanSales" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                            ${field('نسبة الحافز المئوية (%)', `<input id="hrSC_sanPct" name="sanPct" type="number" step="any" min="0" value="${hrEmpSanitaryPct(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('إجمالي مبيعات الصحي الشهرية (ج.م)', `<input id="hrUC_q2" name="q2" type="number" step="any" min="0" value="${r2 ? numOr0(r2.salesBase) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('نسبة الحافز (%)', `<input id="hrUC_u2" name="u2" type="number" step="any" min="0" value="${r2 ? numOr0(r2.pctRate) : hrEmpSanitaryPct(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('تفاصيل / ملاحظة للطباعة', `<input id="hrUC_n2" name="n2" value="${esc(r2?.customNote || '')}" placeholder="اختياري" class="${INPUT_CLS}">`)}
                         </div>
                     </div>
-
-                    <!-- 3. Doors -->
                     <div class="rounded-2xl bg-blue-50/80 border border-blue-200 p-3.5 space-y-2">
                         <div class="flex items-center justify-between gap-2">
                             <span class="text-xs font-black text-blue-900"><i class="fa-solid fa-door-closed me-1"></i>3) حافز مبيعات الأبواب (بالعدد) 🚪</span>
-                            <span id="hrSC_doorTot" class="font-mono font-black text-sm text-blue-800 bg-white px-2.5 py-1 rounded-xl border border-blue-200">0 ج.م</span>
+                            <span id="hrUC_t3" class="font-mono font-black text-sm text-blue-800 bg-white px-2.5 py-1 rounded-xl border border-blue-200">0 ج.م</span>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            ${field('عدد الأبواب المباعة', `<input id="hrSC_doorQty" name="doorQty" type="number" step="1" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                            ${field('الحافز لكل باب (ج.م)', `<input id="hrSC_doorRate" name="doorRate" type="number" step="any" min="0" value="${hrEmpDoorRate(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('عدد الأبواب المباعة', `<input id="hrUC_q3" name="q3" type="number" step="1" min="0" value="${r3 ? numOr0(r3.qty) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('الحافز لكل باب (ج.م)', `<input id="hrUC_u3" name="u3" type="number" step="any" min="0" value="${r3 ? numOr0(r3.unitRate) : hrEmpDoorRate(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('تفاصيل / ملاحظة للطباعة', `<input id="hrUC_n3" name="n3" value="${esc(r3?.customNote || '')}" placeholder="اختياري" class="${INPUT_CLS}">`)}
                         </div>
                     </div>
-
-                    <!-- 4. Optional Target Bonus -->
                     <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-2">
-                        <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-trophy me-1"></i>4) بونص تارجت / حافز إضافي اختياري (ج.م)</span>
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            ${field('قيمة الحافز الإضافي (إن وُجد)', `<input id="hrSC_extraAmt" name="extraAmt" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                            ${field('بيان الحافز الإضافي', `<input id="hrSC_extraNote" name="extraNote" placeholder="مثال: تحقيق التارجت الشهري / إغلاق عميل كبير" class="${INPUT_CLS}">`)}
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-trophy me-1"></i>4) حافز تارجت / بونص إضافي (اختياري)</span>
+                            <span id="hrUC_t4" class="font-mono font-black text-sm text-emerald-800 bg-white px-2.5 py-1 rounded-xl border border-emerald-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            ${field('قيمة البونص (ج.م)', `<input id="hrUC_a4" name="a4" type="number" step="any" min="0" value="${r4 ? numOr0(r4.amount) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('سبب البونص (يظهر في الطباعة)', `<input id="hrUC_n4" name="n4" value="${esc(r4?.customNote || r4?.note || '')}" placeholder="مثال: تحقيق التارجت الشهري" class="${INPUT_CLS}">`)}
                         </div>
                     </div>
+                </div>`;
+            }
 
-                    <div class="rounded-2xl bg-gradient-to-l from-brand-700 to-brand-900 text-white p-4 flex items-center justify-between gap-2 shadow">
-                        <div>
-                            <div class="text-xs font-bold text-brand-100">إجمالي الحوافز الشهرية المحسوبة تلقائياً</div>
-                            <div class="text-[11px] text-brand-200">تنزل كل فئة ببند منفصل ومفصّل داخل مرتب المندوب وبوابته الفردية (ويمكن تعديلها في أي وقت دون تكرار)</div>
+            if (cat === 'warehouse' || cat === 'security') {
+                const isSec = cat === 'security';
+                const offDay = emp.weeklyOffDay || 'الأحد';
+                return `<div class="space-y-3">
+                    <div class="rounded-2xl bg-indigo-50/80 border border-indigo-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>1) ${isSec ? 'شيفتات وسهرات إضافية' : `سهرات وحضور يوم الإجازة (${esc(offDay)})`} 🌙</span>
+                            <span id="hrUC_t1" class="font-mono font-black text-sm text-indigo-800 bg-white px-2.5 py-1 rounded-xl border border-indigo-200">0 ج.م</span>
                         </div>
-                        <div id="hrSC_grand" class="font-mono font-black text-2xl shrink-0">0 ج.م</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('عدد السهرات / الأيام (مثال: 4)', `<input id="hrUC_q1" name="q1" type="number" step="0.5" min="0" value="${r1 ? numOr0(r1.qty) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('قيمة السهرة (مثال: 100 أو 150ج)', `<input id="hrUC_u1" name="u1" type="number" step="any" min="0" value="${r1 ? numOr0(r1.unitRate) : hrEmpNightRate(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('التفاصيل والسبب (يظهر في الطباعة)', `<input id="hrUC_n1" name="n1" value="${esc(r1?.customNote || `حضور يوم الإجازة (${offDay}) وسهرات مخزن`)}" class="${INPUT_CLS}">`)}
+                        </div>
                     </div>
-                </div>`,
-                onSubmit: fd => {
-                    const empId = String(fd.get('empId') || '');
-                    const ym = String(fd.get('month') || hrCurMonth());
-                    const emp = hrEmployees.find(x => x.id === empId);
-                    if (!emp) return false;
+                    <div class="rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-star me-1"></i>2) مكافأة شغل أفضل / تميّز أداء ⭐</span>
+                            <span id="hrUC_t2" class="font-mono font-black text-sm text-emerald-800 bg-white px-2.5 py-1 rounded-xl border border-emerald-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            ${field('قيمة المكافأة (مثال: 100 أو 200ج)', `<input id="hrUC_a2" name="a2" type="number" step="any" min="0" value="${r2 ? numOr0(r2.amount) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('سبب المكافأة (يظهر في الطباعة)', `<input id="hrUC_n2" name="n2" value="${esc(r2?.customNote || r2?.note || '')}" placeholder="مثال: مكافأة شغل أفضل والتزام في التحميل والترتيب" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+                    <div class="rounded-2xl bg-violet-50/70 border border-violet-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-violet-900"><i class="fa-solid fa-sparkles me-1"></i>3) حافز إضافي اختياري ✨</span>
+                            <span id="hrUC_t4" class="font-mono font-black text-sm text-violet-800 bg-white px-2.5 py-1 rounded-xl border border-violet-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            ${field('قيمة الحافز الإضافي (ج.م)', `<input id="hrUC_a4" name="a4" type="number" step="any" min="0" value="${r4 ? numOr0(r4.amount) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('السبب والتفاصيل', `<input id="hrUC_n4" name="n4" value="${esc(r4?.customNote || r4?.note || '')}" placeholder="أي تفاصيل إضافية للطباعة" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+                </div>`;
+            }
 
-                    const cerSqm = r2(Math.max(0, numOr0(fd.get('cerSqm'))));
-                    const cerRate = r2(Math.max(0, numOr0(fd.get('cerRate'))));
-                    const cerTot = r2(cerSqm * cerRate);
+            if (cat === 'driver') {
+                return `<div class="space-y-3">
+                    <div class="rounded-2xl bg-amber-50/80 border border-amber-300 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-amber-900"><i class="fa-solid fa-truck me-1"></i>1) بدل النقلات والرحلات للسائق 🚛</span>
+                            <span id="hrUC_t1" class="font-mono font-black text-sm text-amber-900 bg-white px-2.5 py-1 rounded-xl border border-amber-300">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('عدد النقلات / الرحلات', `<input id="hrUC_q1" name="q1" type="number" step="0.5" min="0" value="${r1 ? numOr0(r1.qty) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('بدل النقلة (ج.م)', `<input id="hrUC_u1" name="u1" type="number" step="any" min="0" value="${r1 ? numOr0(r1.unitRate) : hrEmpTripRate(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('خطوط السير والتفاصيل (للطباعة)', `<input id="hrUC_n1" name="n1" value="${esc(r1?.customNote || '')}" placeholder="مثال: نقلات توصيل القاهرة والمحافظات" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+                    <div class="rounded-2xl bg-indigo-50/80 border border-indigo-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>2) سهرات تحميل / توصيل ليلي أو يوم إجازة 🌙</span>
+                            <span id="hrUC_t3" class="font-mono font-black text-sm text-indigo-800 bg-white px-2.5 py-1 rounded-xl border border-indigo-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            ${field('عدد السهرات', `<input id="hrUC_q3" name="q3" type="number" step="0.5" min="0" value="${r3 ? numOr0(r3.qty) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('قيمة السهرة (ج.م)', `<input id="hrUC_u3" name="u3" type="number" step="any" min="0" value="${r3 ? numOr0(r3.unitRate) : hrEmpNightRate(emp)}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('السبب والتفاصيل', `<input id="hrUC_n3" name="n3" value="${esc(r3?.customNote || '')}" placeholder="مثال: سهرة توصيل طلبيات" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+                    <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-star me-1"></i>3) مكافأة التزام / حفاظ على السيارة (اختياري) ⭐</span>
+                            <span id="hrUC_t4" class="font-mono font-black text-sm text-emerald-800 bg-white px-2.5 py-1 rounded-xl border border-emerald-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            ${field('قيمة المكافأة (ج.م)', `<input id="hrUC_a4" name="a4" type="number" step="any" min="0" value="${r4 ? numOr0(r4.amount) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('السبب (يظهر في الطباعة)', `<input id="hrUC_n4" name="n4" value="${esc(r4?.customNote || r4?.note || '')}" placeholder="مثال: التزام تام بالمواعيد وسلامة السيارة" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+                </div>`;
+            }
 
-                    const sanSales = r2(Math.max(0, numOr0(fd.get('sanSales'))));
-                    const sanPct = Math.max(0, numOr0(fd.get('sanPct')));
-                    const sanTot = r2(sanSales * (sanPct / 100));
-
-                    const doorQty = Math.max(0, Math.round(numOr0(fd.get('doorQty'))));
-                    const doorRate = r2(Math.max(0, numOr0(fd.get('doorRate'))));
-                    const doorTot = r2(doorQty * doorRate);
-
-                    const extraAmt = r2(Math.max(0, numOr0(fd.get('extraAmt'))));
-                    const extraNote = String(fd.get('extraNote') || '').trim() || 'حافز تحقيق تارجت مبيعات';
-
-                    const grand = r2(cerTot + sanTot + doorTot + extraAmt);
-                    if (grand <= 0) { toast('أدخل قيمة واحدة على الأقل (سيراميك أو صحي أو أبواب)', 'error'); return false; }
-
-                    const dateStr = todayISO().startsWith(ym) ? todayISO() : ym + '-28';
-                    const now = new Date().toISOString();
-                    const by = currentUser()?.name || '';
-                    const updates = {};
-                    if (!hrMovByMonth[ym]) hrMovByMonth[ym] = {};
-
-                    const setOrDel = (key, rec) => {
-                        updates[`hrMovements/${ym}/${key}`] = rec;
-                        if (rec) hrMovByMonth[ym][key] = rec;
-                        else delete hrMovByMonth[ym][key];
-                    };
-
-                    setOrDel(`SC_${empId}_cer`, cerTot > 0 ? {
-                        id: `SC_${empId}_cer`, empId, empName: emp.name, type: 'ceramic_incentive', dir: 'add',
-                        date: dateStr, month: ym, qty: cerSqm, unitRate: cerRate, amount: cerTot,
-                        note: `سيراميك: ${cerSqm} متر × ${fmtMoney(cerRate)}`, createdAt: now, by
-                    } : null);
-
-                    setOrDel(`SC_${empId}_san`, sanTot > 0 ? {
-                        id: `SC_${empId}_san`, empId, empName: emp.name, type: 'sanitary_incentive', dir: 'add',
-                        date: dateStr, month: ym, qty: 1, unitRate: sanTot, salesBase: sanSales, pctRate: sanPct, amount: sanTot,
-                        note: `أدوات صحية: ${sanPct}% من مبيعات ${fmtMoney(sanSales)}`, createdAt: now, by
-                    } : null);
-
-                    setOrDel(`SC_${empId}_door`, doorTot > 0 ? {
-                        id: `SC_${empId}_door`, empId, empName: emp.name, type: 'doors_incentive', dir: 'add',
-                        date: dateStr, month: ym, qty: doorQty, unitRate: doorRate, amount: doorTot,
-                        note: `أبواب: ${doorQty} باب × ${fmtMoney(doorRate)}`, createdAt: now, by
-                    } : null);
-
-                    setOrDel(`SC_${empId}_ext`, extraAmt > 0 ? {
-                        id: `SC_${empId}_ext`, empId, empName: emp.name, type: 'extra_incentive', dir: 'add',
-                        date: dateStr, month: ym, qty: 1, unitRate: extraAmt, amount: extraAmt,
-                        note: extraNote, createdAt: now, by
-                    } : null);
-
-                    rtdb.ref().update(updates).then(() => {
-                        hrSyncEmployeeSelf(empId, ym);
-                        if (emp.linkedUid && emp.linkedUid !== fbUser.uid) {
-                            notifyUser(emp.linkedUid, {
-                                id: `hrSC-${empId}-${ym}-${Date.now()}`,
-                                verb: 'تم احتساب وإضافة حوافز مبيعاتك الشهرية 🧮',
-                                kind: 'شؤون الموظفين والرواتب (HR)',
-                                detail: `إجمالي حوافز ${hrMonthLabel(ym)}: ${fmtMoney(grand)} (سيراميك ${fmtMoney(cerTot)} · صحي ${fmtMoney(sanTot)} · أبواب ${fmtMoney(doorTot)})`,
-                                target: { col: 'hr', id: ym }
-                            });
-                        }
-                        hrRepaint();
-                        log('احتساب حوافز مندوب HR', `${emp.name} (${ym}): ${fmtMoney(grand)}`);
-                        toast(`تم احتساب وإدراج حوافز ${emp.name} (${fmtMoney(grand)}) تلقائياً ✓`, 'success');
-                    }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
-                    return true;
-                }
-            });
-            setTimeout(hrSalesCalcEmpChanged, 30);
+            // data_entry | cashier | services | admin
+            const isServ = cat === 'services';
+            const isDE = cat === 'data_entry';
+            return `<div class="space-y-3">
+                <div class="rounded-2xl bg-violet-50/80 border border-violet-200 p-3.5 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-black text-violet-900"><i class="fa-solid fa-sparkles me-1"></i>1) ${isServ ? 'مكافأة شغل أفضل / ضيافة ونظافة ⭐' : 'حافز إضافي ✨'} ${isDE ? '(بالعدد × القيمة أو مبلغ مباشر)' : ''}</span>
+                        <span id="hrUC_t1" class="font-mono font-black text-sm text-violet-800 bg-white px-2.5 py-1 rounded-xl border border-violet-200">0 ج.م</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        ${field(isDE ? 'العدد (فواتير / طلبيات — أو 1 لمبلغ مباشر)' : 'العدد (أو 1 لمبلغ مباشر)', `<input id="hrUC_q1" name="q1" type="number" step="any" min="0" value="${r1 ? numOr0(r1.qty) : 1}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field(isDE ? 'قيمة الوحدة / المبلغ (ج.م)' : 'القيمة (ج.م)', `<input id="hrUC_u1" name="u1" type="number" step="any" min="0" value="${r1 ? (numOr0(r1.unitRate) || numOr0(r1.amount)) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                        ${field('سبب الحافز بالتفصيل (يظهر في الطباعة) *', `<input id="hrUC_n1" name="n1" value="${esc(r1?.customNote || r1?.note || '')}" placeholder="${isDE ? 'مثال: حافز إضافي إدخال فواتير وطلبيات الشهر' : (isServ ? 'مثال: تميز في النظافة وخدمة الضيافة' : 'مثال: حافز إضافي إنجاز ودقة في العمل')}" class="${INPUT_CLS}">`)}
+                    </div>
+                </div>
+                <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-award me-1"></i>2) مكافأة / بدل إضافي ثانٍ (اختياري)</span>
+                        <span id="hrUC_t4" class="font-mono font-black text-sm text-emerald-800 bg-white px-2.5 py-1 rounded-xl border border-emerald-200">0 ج.م</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        ${field('القيمة (ج.م)', `<input id="hrUC_a4" name="a4" type="number" step="any" min="0" value="${r4 ? numOr0(r4.amount) : 0}" oninput="hrUCRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('السبب (يظهر في الطباعة)', `<input id="hrUC_n4" name="n4" value="${esc(r4?.customNote || r4?.note || '')}" placeholder="مثال: مكافأة التزام ومجهود إضافي" class="${INPUT_CLS}">`)}
+                    </div>
+                </div>
+            </div>`;
         }
+
+        function hrUCRecalc() {
+            const cat = hrUCState.cat || 'sales';
+            let t1 = 0, t2 = 0, t3 = 0, t4 = 0;
+            if (cat === 'sales') {
+                t1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value)) * Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                t2 = r2(Math.max(0, numOr0(el('hrUC_q2')?.value)) * (Math.max(0, numOr0(el('hrUC_u2')?.value)) / 100));
+                t3 = r2(Math.max(0, numOr0(el('hrUC_q3')?.value)) * Math.max(0, numOr0(el('hrUC_u3')?.value)));
+                t4 = r2(Math.max(0, numOr0(el('hrUC_a4')?.value)));
+            } else if (cat === 'warehouse' || cat === 'security') {
+                t1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value)) * Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                t2 = r2(Math.max(0, numOr0(el('hrUC_a2')?.value)));
+                t4 = r2(Math.max(0, numOr0(el('hrUC_a4')?.value)));
+            } else if (cat === 'driver') {
+                t1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value)) * Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                t3 = r2(Math.max(0, numOr0(el('hrUC_q3')?.value)) * Math.max(0, numOr0(el('hrUC_u3')?.value)));
+                t4 = r2(Math.max(0, numOr0(el('hrUC_a4')?.value)));
+            } else {
+                t1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value)) * Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                t4 = r2(Math.max(0, numOr0(el('hrUC_a4')?.value)));
+            }
+            const grand = r2(t1 + t2 + t3 + t4);
+            if (el('hrUC_t1')) el('hrUC_t1').textContent = fmtMoney(t1);
+            if (el('hrUC_t2')) el('hrUC_t2').textContent = fmtMoney(t2);
+            if (el('hrUC_t3')) el('hrUC_t3').textContent = fmtMoney(t3);
+            if (el('hrUC_t4')) el('hrUC_t4').textContent = fmtMoney(t4);
+            if (el('hrUC_grand')) el('hrUC_grand').textContent = fmtMoney(grand);
+            return { t1, t2, t3, t4, grand };
+        }
+
+        function hrUCSelectCat(cat) {
+            hrUCState.cat = cat;
+            const emps = hrEmployees.filter(e => e.status !== 'inactive' && e.category === cat);
+            hrUCState.empId = emps[0] ? emps[0].id : '';
+            hrUCRenderModalBody();
+        }
+        function hrUCSelectEmp(empId) {
+            hrUCState.empId = empId;
+            hrUCRenderModalBody();
+        }
+        function hrUCStepEmp(delta) {
+            const emps = hrEmployees.filter(e => e.status !== 'inactive' && e.category === hrUCState.cat);
+            if (!emps.length) return;
+            const i = Math.max(0, emps.findIndex(e => e.id === hrUCState.empId));
+            const next = emps[(i + delta + emps.length) % emps.length];
+            if (next) { hrUCState.empId = next.id; hrUCRenderModalBody(); }
+        }
+        function hrUCRenderModalBody() {
+            const host = el('hrUCBodyHost');
+            if (!host) return;
+            const ym = hrUCState.month || hrCurMonth();
+            const cat = hrUCState.cat || 'sales';
+            const catEmps = hrEmployees.filter(e => e.status !== 'inactive' && e.category === cat);
+            if (catEmps.length && !catEmps.some(e => e.id === hrUCState.empId)) hrUCState.empId = catEmps[0].id;
+            const emp = catEmps.find(e => e.id === hrUCState.empId) || null;
+            const empIdx = emp ? catEmps.findIndex(e => e.id === emp.id) : -1;
+
+            host.innerHTML = `<div class="space-y-3.5">
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-black text-slate-800"><i class="fa-solid fa-layer-group text-brand-600 me-1"></i>1) اختر القسم الوظيفي:</span>
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[11px] font-bold text-slate-600">دورة شهر:</span>
+                            <input type="month" value="${esc(ym)}" onchange="hrUCState.month=this.value;hrSetMonth(this.value);hrUCRenderModalBody()" dir="ltr" class="${INPUT_CLS} !w-auto !py-1 text-xs font-mono font-black">
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        ${Object.entries(HR_CATEGORIES).map(([k, o]) => {
+                            const cnt = hrEmployees.filter(e => e.status !== 'inactive' && e.category === k).length;
+                            return `<button type="button" onclick="hrUCSelectCat('${k}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${cat === k ? 'bg-brand-600 text-white border-brand-600 shadow-sm' : o.cls}"><i class="fa-solid ${o.ic} me-1"></i>${esc(o.short)} (${cnt})</button>`;
+                        }).join('')}
+                    </div>
+                </div>
+
+                ${catEmps.length ? `<div class="rounded-2xl bg-white border-2 border-brand-200 p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 flex-1 min-w-[200px]">
+                        <span class="text-xs font-black text-brand-800 shrink-0">2) الموظف (${empIdx + 1}/${catEmps.length}):</span>
+                        <select onchange="hrUCSelectEmp(this.value)" class="${INPUT_CLS} !py-1.5 text-xs font-black flex-1">
+                            ${catEmps.map(e => `<option value="${esc(e.id)}" ${e.id === hrUCState.empId ? 'selected' : ''}>${esc(e.name)} (${esc(e.empCode)})${hrUCEmpHasCalc(ym, e.id) ? ' ✓ محسوب' : ''}</option>`).join('')}
+                        </select>
+                    </div>
+                    ${catEmps.length > 1 ? `<div class="flex items-center gap-1">
+                        <button type="button" onclick="hrUCStepEmp(-1)" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-chevron-right me-1"></i>السابق</button>
+                        <button type="button" onclick="hrUCStepEmp(1)" class="px-2.5 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 border border-brand-200 text-brand-800 text-xs font-black cursor-pointer">التالي<i class="fa-solid fa-chevron-left ms-1"></i></button>
+                    </div>` : ''}
+                </div>` : ''}
+
+                ${hrUCFieldsHtml(emp, ym)}
+
+                ${emp ? `<div class="rounded-2xl bg-gradient-to-l from-brand-700 to-brand-900 text-white p-4 flex flex-wrap items-center justify-between gap-3 shadow">
+                    <div>
+                        <div class="text-xs font-bold text-brand-100">إجمالي حوافز ${esc(emp.name)} — دورة شهر ${esc(hrMonthLabel(ym))}</div>
+                        <div class="text-[11px] text-brand-200">ينزل كل بند بسببه وتفاصيله الكاملة في مرتب الشهر والطباعة (بدون تكرار عند التعديل)</div>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <div id="hrUC_grand" class="font-mono font-black text-2xl">0 ج.م</div>
+                        ${catEmps.length > 1 ? `<button type="button" onclick="hrUCSaveCurrent(true)" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black cursor-pointer shadow">حفظ والانتقال للتالي ◀</button>` : ''}
+                    </div>
+                </div>` : ''}
+            </div>`;
+            setTimeout(hrUCRecalc, 15);
+        }
+
+        function hrUCSaveCurrent(advanceNext = false) {
+            const ym = hrUCState.month || hrCurMonth();
+            const cat = hrUCState.cat || 'sales';
+            const emp = hrEmployees.find(x => x.id === hrUCState.empId);
+            if (!emp) { toast('اختر موظفاً أولاً', 'error'); return false; }
+            const { t1, t2, t3, t4, grand } = hrUCRecalc();
+            const dateStr = todayISO().startsWith(ym) ? todayISO() : ym + '-28';
+            const now = new Date().toISOString();
+            const by = currentUser()?.name || '';
+            const updates = {};
+            if (!hrMovByMonth[ym]) hrMovByMonth[ym] = {};
+
+            const setSlot = (slot, legacySlot, rec) => {
+                const k = hrUCMovKey(emp.id, slot);
+                updates[`hrMovements/${ym}/${k}`] = rec;
+                if (rec) hrMovByMonth[ym][k] = rec; else delete hrMovByMonth[ym][k];
+                if (legacySlot) {
+                    const lk = `SC_${emp.id}_${legacySlot}`;
+                    if (hrMovByMonth[ym][lk]) { updates[`hrMovements/${ym}/${lk}`] = null; delete hrMovByMonth[ym][lk]; }
+                }
+            };
+
+            const n1 = String(el('hrUC_n1')?.value || '').trim();
+            const n2 = String(el('hrUC_n2')?.value || '').trim();
+            const n3 = String(el('hrUC_n3')?.value || '').trim();
+            const n4 = String(el('hrUC_n4')?.value || '').trim();
+
+            if (cat === 'sales') {
+                const q1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value))), u1 = r2(Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                const q2 = r2(Math.max(0, numOr0(el('hrUC_q2')?.value))), u2 = Math.max(0, numOr0(el('hrUC_u2')?.value));
+                const q3 = Math.max(0, Math.round(numOr0(el('hrUC_q3')?.value))), u3 = r2(Math.max(0, numOr0(el('hrUC_u3')?.value)));
+                setSlot('s1', 'cer', t1 > 0 ? { id: hrUCMovKey(emp.id, 's1'), empId: emp.id, empName: emp.name, type: 'ceramic_incentive', dir: 'add', date: dateStr, month: ym, qty: q1, unitRate: u1, amount: t1, customNote: n1, note: `سيراميك: ${q1} متر × ${fmtMoney(u1)}${n1 ? ' — ' + n1 : ''}`, createdAt: now, by } : null);
+                setSlot('s2', 'san', t2 > 0 ? { id: hrUCMovKey(emp.id, 's2'), empId: emp.id, empName: emp.name, type: 'sanitary_incentive', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t2, salesBase: q2, pctRate: u2, amount: t2, customNote: n2, note: `أدوات صحية: ${u2}% من مبيعات ${fmtMoney(q2)}${n2 ? ' — ' + n2 : ''}`, createdAt: now, by } : null);
+                setSlot('s3', 'door', t3 > 0 ? { id: hrUCMovKey(emp.id, 's3'), empId: emp.id, empName: emp.name, type: 'doors_incentive', dir: 'add', date: dateStr, month: ym, qty: q3, unitRate: u3, amount: t3, customNote: n3, note: `أبواب: ${q3} باب × ${fmtMoney(u3)}${n3 ? ' — ' + n3 : ''}`, createdAt: now, by } : null);
+                setSlot('s4', 'ext', t4 > 0 ? { id: hrUCMovKey(emp.id, 's4'), empId: emp.id, empName: emp.name, type: 'extra_incentive', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t4, amount: t4, customNote: n4, note: n4 || 'بونص تحقيق تارجت مبيعات', createdAt: now, by } : null);
+            } else if (cat === 'warehouse' || cat === 'security') {
+                const q1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value))), u1 = r2(Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                setSlot('s1', null, t1 > 0 ? { id: hrUCMovKey(emp.id, 's1'), empId: emp.id, empName: emp.name, type: 'night_shift', dir: 'add', date: dateStr, month: ym, qty: q1, unitRate: u1, amount: t1, customNote: n1, note: `${n1 || 'سهرات / حضور يوم الإجازة'} (${q1} × ${fmtMoney(u1)})`, createdAt: now, by } : null);
+                setSlot('s2', null, t2 > 0 ? { id: hrUCMovKey(emp.id, 's2'), empId: emp.id, empName: emp.name, type: 'work_excellence', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t2, amount: t2, customNote: n2, note: n2 || 'مكافأة شغل أفضل وتميّز أداء', createdAt: now, by } : null);
+                setSlot('s3', null, null);
+                setSlot('s4', null, t4 > 0 ? { id: hrUCMovKey(emp.id, 's4'), empId: emp.id, empName: emp.name, type: 'extra_incentive', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t4, amount: t4, customNote: n4, note: n4 || 'حافز إضافي', createdAt: now, by } : null);
+            } else if (cat === 'driver') {
+                const q1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value))), u1 = r2(Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                const q3 = r2(Math.max(0, numOr0(el('hrUC_q3')?.value))), u3 = r2(Math.max(0, numOr0(el('hrUC_u3')?.value)));
+                setSlot('s1', null, t1 > 0 ? { id: hrUCMovKey(emp.id, 's1'), empId: emp.id, empName: emp.name, type: 'driver_trip', dir: 'add', date: dateStr, month: ym, qty: q1, unitRate: u1, amount: t1, customNote: n1, note: `بدل نقلات: ${q1} نقلة × ${fmtMoney(u1)}${n1 ? ' — ' + n1 : ''}`, createdAt: now, by } : null);
+                setSlot('s2', null, null);
+                setSlot('s3', null, t3 > 0 ? { id: hrUCMovKey(emp.id, 's3'), empId: emp.id, empName: emp.name, type: 'night_shift', dir: 'add', date: dateStr, month: ym, qty: q3, unitRate: u3, amount: t3, customNote: n3, note: `سهرات توصيل/تحميل: ${q3} × ${fmtMoney(u3)}${n3 ? ' — ' + n3 : ''}`, createdAt: now, by } : null);
+                setSlot('s4', null, t4 > 0 ? { id: hrUCMovKey(emp.id, 's4'), empId: emp.id, empName: emp.name, type: 'work_excellence', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t4, amount: t4, customNote: n4, note: n4 || 'مكافأة التزام وحفاظ على السيارة', createdAt: now, by } : null);
+            } else {
+                const q1 = r2(Math.max(0, numOr0(el('hrUC_q1')?.value))), u1 = r2(Math.max(0, numOr0(el('hrUC_u1')?.value)));
+                const mainType = cat === 'services' ? 'work_excellence' : 'extra_incentive';
+                const defLabel = cat === 'services' ? 'مكافأة شغل أفضل / ضيافة ونظافة' : 'حافز إضافي';
+                setSlot('s1', null, t1 > 0 ? { id: hrUCMovKey(emp.id, 's1'), empId: emp.id, empName: emp.name, type: mainType, dir: 'add', date: dateStr, month: ym, qty: q1, unitRate: u1, amount: t1, customNote: n1, note: (n1 || defLabel) + (q1 > 1 ? ` (${q1} × ${fmtMoney(u1)})` : ''), createdAt: now, by } : null);
+                setSlot('s2', null, null);
+                setSlot('s3', null, null);
+                setSlot('s4', null, t4 > 0 ? { id: hrUCMovKey(emp.id, 's4'), empId: emp.id, empName: emp.name, type: 'extra_incentive', dir: 'add', date: dateStr, month: ym, qty: 1, unitRate: t4, amount: t4, customNote: n4, note: n4 || 'مكافأة إضافية', createdAt: now, by } : null);
+            }
+
+            rtdb.ref().update(updates).then(() => {
+                hrSyncEmployeeSelf(emp.id, ym);
+                if (grand > 0 && emp.linkedUid && emp.linkedUid !== fbUser.uid) {
+                    notifyUser(emp.linkedUid, {
+                        id: `hrUC-${emp.id}-${ym}-${Date.now()}`,
+                        verb: 'تم احتساب وإضافة حوافزك الشهرية 🧮',
+                        kind: 'مرتبي ومستحقاتي',
+                        detail: `إجمالي حوافز دورة ${hrMonthLabel(ym)}: ${fmtMoney(grand)}`,
+                        target: { col: 'hr', id: ym }
+                    });
+                }
+                hrRepaint();
+                log('احتساب حوافز شهرية HR', `${emp.name} (${HR_CAT_META(cat).short}) — ${ym}: ${fmtMoney(grand)}`);
+                toast(`تم حفظ حوافز ${emp.name} لدورة ${hrMonthLabel(ym)} (${fmtMoney(grand)}) ✓`, 'success');
+                if (advanceNext) hrUCStepEmp(1);
+            }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
+            return !advanceNext;
+        }
+
+        function openHrUniversalIncentiveCalcModal(presetCat = '', presetEmpId = '') {
+            if (!hrCanMovements()) return toast('ليس لديك صلاحية احتساب الحوافز', 'error');
+            const active = hrEmployees.filter(e => e.status !== 'inactive');
+            if (!active.length) return toast('أضف موظفين أولاً في قسم إدارة الموظفين', 'info');
+            let initEmp = presetEmpId ? active.find(e => e.id === presetEmpId) : null;
+            let initCat = presetCat || initEmp?.category || active[0].category || 'sales';
+            if (!initEmp) initEmp = active.find(e => e.category === initCat) || active[0];
+            initCat = initEmp.category || initCat;
+            hrUCState = { cat: initCat, empId: initEmp.id, month: hrCurMonth() };
+
+            openModal({
+                title: 'حاسبة الحوافز الشاملة لكل الأقسام (حسب نظام كل قسم) 🧮',
+                size: 'xl',
+                submitText: 'حفظ ونزول في مرتب الشهر ✓',
+                body: `<div id="hrUCBodyHost"></div>`,
+                onSubmit: () => hrUCSaveCurrent(false)
+            });
+            setTimeout(hrUCRenderModalBody, 25);
+        }
+
+        // Backward-compatible alias
+        function openHrSalesIncentiveCalcModal(presetEmpId = '') {
+            return openHrUniversalIncentiveCalcModal('sales', presetEmpId);
+        }
+
 
         // ---- Mobile Passwordless PIN Payslip Pass (For Warehouse Workers & Drivers WITHOUT System Accounts) ----
         function openHrMobilePassModal(empId) {
@@ -17383,62 +17659,86 @@
             const isMgr = hrCanManageAny();
             const myEmpLinked = !!(hrSelfData?.profile || (isMgr && fbUser && hrEmployees.some(e => e.linkedUid === fbUser.uid)));
 
-            // Choose default tab cleanly
-            if (!hrTab) hrTab = isMgr ? 'employees' : 'self';
+            // Choose default tab cleanly: Managers start on organized Workspace Hub; regular employees strictly on Self Portal
+            if (!hrTab) hrTab = isMgr ? 'hub' : 'self';
             if (!isMgr) hrTab = 'self';
 
+            const prLocked = hrPayrolls[m]?.status === 'locked';
+            const knownMonths = hrKnownMonths();
+
             const tabsList = [
+                isMgr ? ['hub', 'مركز العمل (الرئيسية)', 'fa-grid-2'] : null,
                 (hrCanSelf() || myEmpLinked) ? ['self', 'مرتبي ومستحقاتي 🔒', 'fa-wallet'] : null,
-                isMgr ? ['employees', `الموظفين والسائقين (${hrEmployees.length})`, 'fa-users'] : null,
+                isMgr ? ['employees', `الموظفين والأقسام (${hrEmployees.length})`, 'fa-users'] : null,
                 (isMgr && (hrCanAttendance() || can('hr.view'))) ? ['attendance', 'الحضور والغيابات', 'fa-calendar-check'] : null,
-                (isMgr && (hrCanMovements() || can('hr.view'))) ? ['movements', 'السهرات والحوافز والخصومات', 'fa-moon'] : null,
+                (isMgr && (hrCanMovements() || can('hr.view'))) ? ['movements', 'الحركات والحوافز والسهرات', 'fa-moon'] : null,
                 (isMgr && (hrCanMovements() || hrCanPayroll() || can('hr.view'))) ? ['advances', `السلف (${hrAdvances.filter(a => a.status === 'active').length})`, 'fa-hand-holding-dollar'] : null,
                 (isMgr && (hrCanPayroll() || can('hr.view'))) ? ['payroll', 'مسير الرواتب والصرف', 'fa-money-check-dollar'] : null,
-                isMgr ? ['analytics', 'التحليلات والانضباط', 'fa-chart-pie'] : null,
+                isMgr ? ['analytics', 'التحليلات وتوزيع الأقسام', 'fa-chart-pie'] : null,
                 hrCanSettings() ? ['settings', 'سياسات HR', 'fa-sliders'] : null
             ].filter(Boolean);
 
             if (!tabsList.some(t => t[0] === hrTab) && tabsList.length) hrTab = tabsList[0][0];
 
-            // Month selector bar
-            const monthBar = `<div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex items-center gap-2">
-                    <span class="text-xs font-black text-slate-700"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>شهر المحاسبة:</span>
-                    <input type="month" value="${esc(m)}" onchange="hrMonth=this.value;if(hrCanManageAny())hrWatchMonth(this.value);hrRepaint()" dir="ltr" class="${INPUT_CLS} !w-auto !py-1.5 text-xs font-mono font-bold">
-                    <span class="text-xs font-extrabold text-brand-700">${esc(hrMonthLabel(m))}</span>
+            // Monthly Payroll Cycle Bar (True per-month workspace: November / December / Archive)
+            const monthBar = `<div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-3.5 shadow-sm space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2.5">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-black text-slate-800"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>دورة رواتب شهر:</span>
+                        <div class="inline-flex items-center gap-1 bg-slate-100 rounded-xl p-1">
+                            <button type="button" onclick="hrShiftMonth(-1)" title="الشهر السابق" class="px-2 py-1 rounded-lg bg-white hover:bg-brand-50 text-slate-700 text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-chevron-right"></i></button>
+                            <input type="month" value="${esc(m)}" onchange="hrSetMonth(this.value)" dir="ltr" class="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-black text-slate-900">
+                            <button type="button" onclick="hrShiftMonth(1)" title="الشهر التالي" class="px-2 py-1 rounded-lg bg-white hover:bg-brand-50 text-slate-700 text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-chevron-left"></i></button>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-xl bg-brand-50 border border-brand-200 text-xs font-black text-brand-800">${esc(hrMonthLabel(m))}</span>
+                        ${isMgr ? (prLocked
+                            ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black border border-emerald-300"><i class="fa-solid fa-lock me-1"></i>دورة معتمدة</span>${hrCanPayroll() ? `<button type="button" onclick="hrReopenMonthPayroll('${esc(m)}')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer">إعادة فتح للتعديل</button>` : ''}`
+                            : `<span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 text-[11px] font-black border border-sky-200"><i class="fa-solid fa-circle-dot me-1 text-emerald-500"></i>دورة مفتوحة للعمل</span>`) : ''}
+                    </div>
+                    ${isMgr ? `<div class="flex flex-wrap gap-1.5">
+                        ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal()" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-calculator me-1"></i>حاسبة الحوافز (لكل الأقسام)</button>` : ''}
+                        ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف</button>` : ''}
+                        ${hrCanMovements() ? `<button type="button" onclick="openHrBulkNightShiftModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-moon me-1"></i>سهرات المخازن</button>` : ''}
+                        ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('add','incentive')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>إضافة حركة</button>` : ''}
+                        ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('ded','penalty')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-minus me-1"></i>خصم / جزاء</button>` : ''}
+                    </div>` : ''}
                 </div>
-                ${isMgr ? `<div class="flex flex-wrap gap-1.5">
-                    ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal()" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calculator me-1"></i>حاسبة حوافز المناديب</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrBulkNightShiftModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-moon me-1"></i>سهرات المخازن</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('add','incentive')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>حافز / نقلة / إضافي</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('ded','penalty')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-minus me-1"></i>خصم / جزاء</button>` : ''}
-                </div>` : ''}
+                <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
+                    <span class="text-slate-500 font-bold shrink-0">الدورات الشهرية:</span>
+                    ${knownMonths.slice(0, 7).map(km => {
+                        const isLk = hrPayrolls[km]?.status === 'locked';
+                        const active = km === m;
+                        return `<button type="button" onclick="hrSetMonth('${esc(km)}')" class="px-2.5 py-1 rounded-lg font-bold whitespace-nowrap cursor-pointer border ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'}">${esc(hrMonthLabel(km))}${isLk ? ' ✓' : ''}</button>`;
+                    }).join('')}
+                </div>
             </div>`;
 
             // Top Executive KPIs (Only for HR managers — NEVER leaks totals to regular hr.self employees!)
             let kpisHtml = '';
+            let activeEmpsCache = [];
+            let calcsCache = [];
             if (isMgr && hrTab !== 'self') {
-                const activeEmps = hrEmployees.filter(e => e.status !== 'inactive');
-                const calcs = activeEmps.map(e => hrComputeEmpMonth(e, m));
-                const totFixed = r2(calcs.reduce((s, c) => s + c.fixedTotal, 0));
-                const totNight = r2(calcs.reduce((s, c) => s + c.nightShiftBonus, 0));
-                const totTrips = r2(calcs.reduce((s, c) => s + c.driverTripsBonus, 0));
-                const totAdd = r2(calcs.reduce((s, c) => s + c.totalAdditions, 0));
-                const totDed = r2(calcs.reduce((s, c) => s + c.totalDeductions, 0));
-                const totNet = r2(calcs.reduce((s, c) => s + c.netSalary, 0));
-                const whCnt = activeEmps.filter(e => e.category === 'warehouse').length;
-                const drCnt = activeEmps.filter(e => e.category === 'driver').length;
+                activeEmpsCache = hrEmployees.filter(e => e.status !== 'inactive');
+                calcsCache = activeEmpsCache.map(e => hrComputeEmpMonth(e, m));
+                const totFixed = r2(calcsCache.reduce((s, c) => s + c.fixedTotal, 0));
+                const totNight = r2(calcsCache.reduce((s, c) => s + c.nightShiftBonus, 0));
+                const totTrips = r2(calcsCache.reduce((s, c) => s + c.driverTripsBonus, 0));
+                const totAdd = r2(calcsCache.reduce((s, c) => s + c.totalAdditions, 0));
+                const totDed = r2(calcsCache.reduce((s, c) => s + c.totalDeductions, 0));
+                const totNet = r2(calcsCache.reduce((s, c) => s + c.netSalary, 0));
+                const whCnt = activeEmpsCache.filter(e => e.category === 'warehouse').length;
+                const drCnt = activeEmpsCache.filter(e => e.category === 'driver').length;
+                const repCnt = activeEmpsCache.filter(e => e.category === 'sales').length;
                 kpisHtml = `<div class="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
                     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
                         <div class="text-[11px] font-bold text-slate-500">القوة العاملة النشطة</div>
-                        <div class="text-xl font-black text-slate-900 mt-0.5">${activeEmps.length} <span class="text-xs font-bold text-slate-500">موظف</span></div>
-                        <div class="text-[10px] text-slate-500 mt-1">مخازن: <b>${whCnt}</b> · سائقين: <b>${drCnt}</b></div>
+                        <div class="text-xl font-black text-slate-900 mt-0.5">${activeEmpsCache.length} <span class="text-xs font-bold text-slate-500">موظف</span></div>
+                        <div class="text-[10px] text-slate-500 mt-1">مناديب: <b>${repCnt}</b> · مخازن: <b>${whCnt}</b> · سائقين: <b>${drCnt}</b></div>
                     </div>
                     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm">
                         <div class="text-[11px] font-bold text-slate-500">الرواتب والبدلات الثابتة</div>
                         <div class="text-lg font-black text-slate-900 mt-0.5">${fmtMoney(totFixed)}</div>
-                        <div class="text-[10px] text-slate-500 mt-1">شهر ${esc(hrMonthLabel(m))}</div>
+                        <div class="text-[10px] text-slate-500 mt-1">دورة ${esc(hrMonthLabel(m))}</div>
                     </div>
                     <div class="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-sm">
                         <div class="text-[11px] font-bold text-emerald-700">حوافز وسهرات ونقلات (+)</div>
@@ -17451,7 +17751,7 @@
                         <div class="text-[10px] text-slate-500 mt-1">إجمالي الاستقطاعات</div>
                     </div>
                     <div class="col-span-2 lg:col-span-1 bg-gradient-to-l from-brand-700 to-brand-900 text-white rounded-2xl p-3.5 shadow">
-                        <div class="text-[11px] font-bold text-brand-100">صافي مسير رواتب الشهر</div>
+                        <div class="text-[11px] font-bold text-brand-100">صافي مسير ${esc(hrMonthLabel(m))}</div>
                         <div class="text-xl font-black mt-0.5">${fmtMoney(totNet)}</div>
                         <div class="text-[10px] text-brand-200 mt-1">المستحق الفعلي للصرف</div>
                     </div>
@@ -17464,8 +17764,78 @@
 
             let panel = '';
 
+            // TAB HUB: ORGANIZED HR MANAGER WORKSPACE LAUNCHER
+            if (hrTab === 'hub' && isMgr) {
+                const paidCount = calcsCache.filter(c => c.payStatus === 'paid').length;
+                const activeAdvCount = hrAdvances.filter(a => a.status === 'active').length;
+                const hubCards = [
+                    { tab: 'employees', title: 'إدارة الموظفين والأقسام', desc: 'إضافة وتعديل الموظفين، استيراد المناديب، وتفعيل روابط الموبايل (PIN) بدون حساب.', icon: 'fa-users', badge: `${hrEmployees.length} موظف`, color: 'from-brand-600 to-brand-800', show: true },
+                    { fn: 'openHrUniversalIncentiveCalcModal()', title: 'حاسبة الحوافز الشاملة لكل الأقسام 🧮', desc: 'اختر القسم (مناديب / مخازن / سائقين / داتا إنتري / خزينة / أمن / نظافة) واحسب حوافز كل موظف لشهر ' + hrMonthLabel(m) + '.', icon: 'fa-calculator', badge: 'سيراميك · صحي · أبواب · سهرات', color: 'from-sky-600 to-cyan-700', show: hrCanMovements() },
+                    { tab: 'attendance', title: 'الحضور والتأخيرات والغيابات اليومية', desc: 'تحضير يومي بضغطة واحدة، احتساب خصم التأخير، الغياب بإذن وبدون إذن، وسهرات المخازن.', icon: 'fa-calendar-check', badge: fmtDateAr(hrCurAttDate()), color: 'from-emerald-600 to-teal-700', show: hrCanAttendance() || can('hr.view') },
+                    { tab: 'payroll', title: `مسير رواتب ${hrMonthLabel(m)} والصرف`, desc: 'مراجعة واعتماد وصرف رواتب الشهر، طباعة كشف A4 ومفردات مرتب مفصّلة وتصدير Excel.', icon: 'fa-money-check-dollar', badge: `${paidCount}/${calcsCache.length} مصروف`, color: 'from-slate-800 to-slate-900', show: hrCanPayroll() || can('hr.view') },
+                    { tab: 'advances', title: 'السلف والأقساط الشهرية', desc: 'صرف سلف الموظفين مع خصم القسط الشهري تلقائياً في دورة كل شهر ومتابعة المتبقي.', icon: 'fa-hand-holding-dollar', badge: `${activeAdvCount} سلفة نشطة`, color: 'from-violet-600 to-purple-800', show: hrCanMovements() || hrCanPayroll() || can('hr.view') },
+                    { tab: 'movements', title: 'سجل الحركات والسهرات والخصومات', desc: 'استعراض وتدقيق جميع الحوافز والسهرات وبدلات النقلات والجزاءات المسجلة لدورة الشهر.', icon: 'fa-list-check', badge: `${Object.keys(hrMovByMonth[m] || {}).length} حركة`, color: 'from-indigo-600 to-indigo-800', show: hrCanMovements() || can('hr.view') },
+                    { tab: 'analytics', title: 'التحليلات وتوزيع تكاليف الأقسام', desc: 'توزيع الرواتب والحوافز على الـ 8 أقسام، رادار الغياب بدون إذن وقائمة الملتزمين.', icon: 'fa-chart-pie', badge: '8 أقسام', color: 'from-amber-600 to-orange-700', show: true },
+                    { tab: 'settings', title: 'سياسات وقواعد الاحتساب (إعدادات HR)', desc: 'تحديد سعر متر السيراميك، نسبة الصحي، حافز الباب، سعر السهرة، النقلة، ومعاملات الخصم.', icon: 'fa-sliders', badge: 'قواعد الشركة', color: 'from-rose-600 to-pink-700', show: hrCanSettings() }
+                ].filter(x => x.show);
+
+                panel = `<div class="space-y-5">
+                    <div class="space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-briefcase text-brand-600 me-1.5"></i>مساحات العمل في قسم HR — دورة شهر ${esc(hrMonthLabel(m))}</h3>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            ${hubCards.map(c => `<button type="button" onclick="${c.fn ? c.fn : `hrTab='${c.tab}';hrRepaint()`}" class="text-start bg-white hover:bg-slate-50 rounded-2xl border-2 border-slate-200 hover:border-brand-400 p-4 shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-3">
+                                <div class="space-y-2">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="w-11 h-11 rounded-2xl bg-gradient-to-br ${c.color} text-white flex items-center justify-center text-lg shadow-sm"><i class="fa-solid ${c.icon}"></i></span>
+                                        <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-black">${esc(c.badge)}</span>
+                                    </div>
+                                    <h4 class="font-black text-sm text-slate-900 leading-snug">${esc(c.title)}</h4>
+                                    <p class="text-[11px] text-slate-500 leading-relaxed">${esc(c.desc)}</p>
+                                </div>
+                                <div class="text-[11px] font-black text-brand-700 flex items-center gap-1">فتح القسم <i class="fa-solid fa-arrow-left text-[10px]"></i></div>
+                            </button>`).join('')}
+                        </div>
+                    </div>
+
+                    <!-- Work by Department (All 8 Departments!) -->
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-sitemap text-brand-600 me-1.5"></i>شغل كل قسم على حدة (8 أقسام — دورة ${esc(hrMonthLabel(m))})</h3>
+                                <p class="text-[11px] text-slate-500">ادخل مباشرة على موظفي أي قسم أو افتح حاسبة الحوافز المخصصة لهذا القسم</p>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            ${Object.entries(HR_CATEGORIES).map(([k, meta]) => {
+                                const sub = calcsCache.filter(c => c.category === k);
+                                const subNet = r2(sub.reduce((s, x) => s + x.netSalary, 0));
+                                const subAdd = r2(sub.reduce((s, x) => s + x.totalAdditions, 0));
+                                return `<div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex items-center justify-between gap-1.5">
+                                            <span class="px-2 py-0.5 rounded-full text-[11px] font-black border ${meta.cls}"><i class="fa-solid ${meta.ic} me-1"></i>${esc(meta.short)}</span>
+                                            <span class="text-xs font-black text-slate-700">${sub.length} موظف</span>
+                                        </div>
+                                        <div class="text-[11px] text-slate-600 mt-2 space-y-0.5">
+                                            <div>صافي الرواتب: <b class="font-mono text-slate-900">${fmtMoney(subNet)}</b></div>
+                                            <div>حوافز وإضافات: <b class="font-mono text-emerald-700">+${fmtMoney(subAdd)}</b></div>
+                                        </div>
+                                    </div>
+                                    <div class="flex gap-1.5 pt-1 border-t border-slate-200">
+                                        ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal('${k}')" class="flex-1 px-2 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black cursor-pointer text-center"><i class="fa-solid fa-calculator me-1"></i>حوافز</button>` : ''}
+                                        <button type="button" onclick="hrEmpFilter.cat='${k}';hrTab='employees';hrRepaint()" class="flex-1 px-2 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer text-center"><i class="fa-solid fa-users me-1"></i>الموظفين</button>
+                                    </div>
+                                </div>`;
+                            }).join('')}
+                        </div>
+                    </div>
+                </div>`;
+            }
+
             // TAB 0: SELF-SERVICE PORTAL (Strictly own salary)
-            if (hrTab === 'self') {
+            else if (hrTab === 'self') {
                 panel = hrSelfPortalHtml();
             }
 
@@ -17536,7 +17906,7 @@
                             </div>
                             <div class="text-[11px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-100">${hrEmpRateCell(e)}</div>
                             <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
-                                ${cat.hasSalesCalc && hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal('${eid}')" class="px-2.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calculator me-1"></i>حوافز</button>` : ''}
+                                ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal('${esc(e.category)}','${eid}')" class="px-2.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calculator me-1"></i>حوافز</button>` : ''}
                                 ${(hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2.5 py-2 rounded-xl ${e.mobileSlipToken ? 'bg-indigo-600 text-white' : 'bg-indigo-50 border border-indigo-200 text-indigo-800'} text-xs font-extrabold cursor-pointer" title="رابط كشف المرتب للموبايل بدون حساب (PIN)"><i class="fa-solid fa-mobile-screen-button me-1"></i>PIN</button>` : ''}
                                 <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" class="flex-1 px-2.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold cursor-pointer text-center"><i class="fa-solid fa-file-invoice-dollar me-1"></i>مفردات</button>
                                 <button type="button" onclick="hrWhatsAppPayslip('${eid}','${esc(m)}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp"></i></button>
@@ -17572,7 +17942,7 @@
                                     <td class="p-3 font-mono font-black text-emerald-700 whitespace-nowrap">${fmtMoney(calc.netSalary)}</td>
                                     <td class="p-3 whitespace-nowrap"><div class="flex flex-col gap-1 items-start">${e.linkedUid ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">حساب نظام 🔒</span>' : ''}${e.mobileSlipToken ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 hover:bg-indigo-200 cursor-pointer">رابط موبايل PIN 📱</button>` : (!e.linkedUid && (hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 hover:bg-indigo-100 hover:text-indigo-800 cursor-pointer">+ تفعيل رابط موبايل</button>` : '')}</div></td>
                                     <td class="p-3 whitespace-nowrap text-center"><div class="inline-flex gap-1">
-                                        ${cat.hasSalesCalc && hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal('${eid}')" title="حاسبة حوافز المندوب (سيراميك / صحي / أبواب)" class="${BTN_ICON} text-sky-600 hover:bg-sky-50"><i class="fa-solid fa-calculator"></i></button>` : ''}
+                                        ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal('${esc(e.category)}','${eid}')" title="حاسبة حوافز الموظف حسب قسمه" class="${BTN_ICON} text-sky-600 hover:bg-sky-50"><i class="fa-solid fa-calculator"></i></button>` : ''}
                                         ${(hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" title="رابط كشف المرتب للموبايل بدون حساب (PIN)" class="${BTN_ICON} text-indigo-600 hover:bg-indigo-50"><i class="fa-solid fa-mobile-screen-button"></i></button>` : ''}
                                         <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" title="طباعة مفردات المرتب" class="${BTN_ICON} text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-file-invoice-dollar"></i></button>
                                         <button type="button" onclick="hrWhatsAppPayslip('${eid}','${esc(m)}')" title="إرسال واتساب" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
@@ -17892,11 +18262,12 @@
 
         function viewHr() {
             hrStart();
+            const title = hrDisplayTitle();
             if (!hrCanAccess()) {
-                return { title: 'شؤون الموظفين والرواتب (HR)', actions: '', html: '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 font-bold">ليس لديك صلاحية الدخول لهذا القسم</div>' };
+                return { title, actions: '', html: '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 font-bold">ليس لديك صلاحية الدخول لهذا القسم</div>' };
             }
             return {
-                title: 'شؤون الموظفين والرواتب (HR)',
+                title,
                 actions: '',
                 html: `<div id="hrRoot" class="max-w-full overflow-x-hidden">${hrBodyHtml()}</div>`
             };
@@ -25651,10 +26022,12 @@
                         ? `<span id="annHomeCardBadge" class="mt-2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-700 border border-rose-200 animate-pulse"><i class="fa-solid fa-bell text-[10px]"></i> ${annPending} بانتظار ردك</span>`
                         : `<span id="annHomeCardBadge" class="mt-2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">${annActive} إعلان نشط</span>`)
                     : '';
+                const cardTitle = (n === 'hr' && typeof hrDisplayTitle === 'function') ? hrDisplayTitle() : r.title;
+                const cardDesc = (n === 'hr' && typeof hrDisplayDesc === 'function') ? hrDisplayDesc() : (HOME_DESC[n] || '');
                 return `<a href="#/${n}" class="home-card">
                         <span class="home-card-icon"><i class="fa-solid ${r.icon}"></i></span>
-                        <span class="home-card-title">${esc(r.title)}</span>
-                        <span class="home-card-desc">${esc(HOME_DESC[n] || '')}</span>
+                        <span class="home-card-title">${esc(cardTitle)}</span>
+                        <span class="home-card-desc">${esc(cardDesc)}</span>
                         ${annHomePill}
                     </a>`;
             }).join('');
@@ -29394,7 +29767,9 @@
                 const out = [];
                 ROUTE_ORDER.filter(canAccessRoute).forEach(n => {
                     const r = ROUTES[n];
-                    if (hit(r.title)) out.push({ group: 'الأقسام', icon: r.icon, title: r.title, sub: HOME_DESC[n] || '', go: () => navigate(n) });
+                    const t = (n === 'hr' && typeof hrDisplayTitle === 'function') ? hrDisplayTitle() : r.title;
+                    const d = (n === 'hr' && typeof hrDisplayDesc === 'function') ? hrDisplayDesc() : (HOME_DESC[n] || '');
+                    if (hit(t)) out.push({ group: 'الأقسام', icon: r.icon, title: t, sub: d, go: () => navigate(n) });
                 });
                 if (!q || !appData) return out;
                 (appData.companies || []).forEach(c => {
@@ -29654,5 +30029,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6239683a861e1a6',t:'MTc5NTk3NjAyMw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6239683a861e1a6',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a623c93bcde2e1a6',t:'MTc5NTk3ODEwMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a623c93bcde2e1a6',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
