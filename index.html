@@ -13548,7 +13548,87 @@
                         <i class="fa-solid fa-shield-halved text-4xl text-slate-300"></i>
                         <p class="font-bold text-slate-600">${all.length ? 'لا توجد شكاوى مطابقة للفلاتر الحالية' : 'لم يتم تسجيل أي شكاوى مصانع أو تعويضات عملاء بعد'}</p>
                         ${claimsCanCreate() && !all.length ? `<div class="pt-1">${btn('openClaimModal()', 'تسجيل أول مطالبة / شكوى', 'fa-plus')}</div>` : ''}
-                    </div>` : `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                    </div>` : `
+                    <!-- Mobile & Tablet Executive Cards (كل القرارات والأزرار واضحة بدون سحب أفقي) -->
+                    <div class="lg:hidden space-y-3">${rows.map(c => {
+                        const st = claimStageObj(c.stage);
+                        const gap = claimNetGap(c);
+                        const ov = claimIsSlaOverdue(c);
+                        const cid = esc(c.id);
+                        const apprBadge = c.custApprovalStatus === 'pending'
+                            ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 border border-amber-300"><i class="fa-solid fa-hourglass-half me-1"></i>بانتظار اعتماد الإدارة</span>'
+                            : c.custApprovalStatus === 'approved'
+                                ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300"><i class="fa-solid fa-circle-check me-1"></i>تعويض معتمد ✓</span>'
+                                : c.custApprovalStatus === 'rejected'
+                                    ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-800 border border-rose-300"><i class="fa-solid fa-circle-xmark me-1"></i>مرفوض إدارياً</span>'
+                                    : '';
+                        return `<article class="bg-white rounded-2xl border-2 ${ov ? 'border-rose-300 bg-rose-50/20' : (c.custApprovalStatus === 'pending' ? 'border-amber-300' : 'border-slate-200')} p-3.5 shadow-sm space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="flex items-center flex-wrap gap-1.5">
+                                        <span class="font-mono text-xs font-black text-brand-700">${esc(c.claimNo || c.id)}</span>
+                                        <span class="text-[11px] text-slate-500">${esc(fmtDateAr(c.date))}</span>
+                                        ${ov ? '<span class="px-1.5 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black">متأخرة SLA</span>' : ''}
+                                    </div>
+                                    <h4 class="font-black text-sm text-slate-900 mt-0.5">${esc(c.factoryName || '—')}</h4>
+                                    <p class="text-xs text-slate-600">العميل: <b class="text-slate-800">${esc(c.customerName || '—')}</b>${c.invoiceNo ? ` · فاتورة <span class="font-mono font-bold">${esc(c.invoiceNo)}</span>` : ''}</p>
+                                </div>
+                                <span class="px-2.5 py-1 rounded-full text-[11px] font-black border shrink-0 ${st.bg}">${esc(st.label)}</span>
+                            </div>
+
+                            <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs space-y-1.5">
+                                <div class="flex items-center justify-between gap-2 flex-wrap">
+                                    <span class="font-extrabold text-slate-800">${esc(c.productName || '—')}</span>
+                                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-black">${esc(c.defectType || '—')}</span>
+                                </div>
+                                <div class="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+                                    ${c.size ? `<span>المقاس: <b>${esc(c.size)}</b></span>` : ''}
+                                    ${c.tone ? `<span>تون: <b class="font-mono">${esc(c.tone)}</b></span>` : ''}
+                                    ${c.caliber ? `<span>كاليبر: <b class="font-mono">${esc(c.caliber)}</b></span>` : ''}
+                                    <span>الكمية التالفة: <b>${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')}</b></span>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-2 text-center">
+                                <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-2">
+                                    <div class="text-[10px] font-bold text-slate-500">تعويض العميل</div>
+                                    <div class="text-xs font-black text-slate-900 mt-0.5">${fmtMoney(numOr0(c.custCompAmt))}</div>
+                                </div>
+                                <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2">
+                                    <div class="text-[10px] font-bold text-slate-500">استرداد المصنع</div>
+                                    <div class="text-xs font-black text-emerald-700 mt-0.5">${fmtMoney(numOr0(c.factoryCompAmt))}</div>
+                                </div>
+                                <div class="rounded-xl ${gap > 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'} border p-2">
+                                    <div class="text-[10px] font-bold text-slate-500">الفجوة</div>
+                                    <div class="text-xs font-black ${gap > 0 ? 'text-rose-700' : 'text-emerald-700'} mt-0.5">${gap > 0 ? '-' + fmtMoney(gap) : '✓ 0'}</div>
+                                </div>
+                            </div>
+
+                            ${(apprBadge || c.factoryDecision || c.custCompType) ? `<div class="rounded-xl bg-sky-50/60 border border-sky-200 px-3 py-2 text-xs space-y-1">
+                                <div class="flex items-center justify-between flex-wrap gap-1.5">
+                                    <span class="font-extrabold text-sky-900"><i class="fa-solid fa-gavel me-1"></i>القرار والحالة:</span>
+                                    ${apprBadge}
+                                </div>
+                                ${c.custCompType ? `<p class="text-[11px] text-slate-700"><b>نوع التعويض:</b> ${esc(c.custCompType)}</p>` : ''}
+                                ${c.factoryDecision ? `<p class="text-[11px] text-slate-700"><b>رد المصنع:</b> ${esc(c.factoryDecision)}</p>` : ''}
+                            </div>` : ''}
+
+                            <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                                ${claimsCanApprove() && c.custApprovalStatus === 'pending' ? `
+                                    <button type="button" onclick="claimDecideApproval('${cid}','approved')" class="flex-1 min-w-[100px] px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer text-center"><i class="fa-solid fa-check me-1"></i>اعتماد التعويض</button>
+                                    <button type="button" onclick="claimDecideApproval('${cid}','rejected')" class="flex-1 min-w-[90px] px-2.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer text-center"><i class="fa-solid fa-xmark me-1"></i>رفض</button>
+                                ` : ''}
+                                <button type="button" onclick="openClaimDetailModal('${cid}')" class="flex-1 min-w-[95px] px-2.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold cursor-pointer text-center"><i class="fa-solid fa-eye me-1"></i>ملف الشكوى</button>
+                                <button type="button" onclick="claimWhatsAppFactory('${cid}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>المصنع</button>
+                                <button type="button" onclick="printClaimSheet('${cid}')" title="طباعة A4" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-print"></i></button>
+                                ${claimsCanManage() ? `<button type="button" onclick="openClaimModal('${cid}')" title="تعديل" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-brand-50 text-slate-700 hover:text-brand-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                ${claimsCanDelete() ? `<button type="button" onclick="deleteClaimItem('${cid}')" title="حذف" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                            </div>
+                        </article>`;
+                    }).join('')}</div>
+
+                    <!-- Desktop Full Table -->
+                    <div class="hidden lg:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
                         <table class="w-full text-xs">
                             <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold"><tr>
                                 <th class="p-3 text-start whitespace-nowrap">رقم / تاريخ</th>
@@ -13558,7 +13638,7 @@
                                 <th class="p-3 text-start whitespace-nowrap">تعويض العميل</th>
                                 <th class="p-3 text-start whitespace-nowrap">استرداد المصنع</th>
                                 <th class="p-3 text-start whitespace-nowrap">الفجوة</th>
-                                <th class="p-3 text-start whitespace-nowrap">المرحلة</th>
+                                <th class="p-3 text-start whitespace-nowrap">المرحلة والقرار</th>
                                 <th class="p-3 text-center whitespace-nowrap">إجراءات</th>
                             </tr></thead>
                             <tbody class="divide-y divide-slate-200">${rows.map(c => {
@@ -13580,12 +13660,16 @@
                                         <div class="text-[11px] text-slate-500">${esc(c.size || '—')}${c.tone ? ` · تون <b class="font-mono">${esc(c.tone)}</b>` : ''} · <b>${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')}</b></div>
                                     </td>
                                     <td class="p-3"><span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold whitespace-nowrap">${esc(c.defectType || '—')}</span></td>
-                                    <td class="p-3 whitespace-nowrap font-bold">${fmtMoney(numOr0(c.custCompAmt))}${c.custApprovalStatus === 'pending' ? '<span class="block text-[10px] text-amber-700">بانتظار الاعتماد</span>' : c.custApprovalStatus === 'approved' ? '<span class="block text-[10px] text-emerald-700">معتمد ✓</span>' : ''}</td>
+                                    <td class="p-3 whitespace-nowrap font-bold">${fmtMoney(numOr0(c.custCompAmt))}${c.custApprovalStatus === 'pending' ? '<span class="block text-[10px] text-amber-700 font-black">بانتظار الاعتماد</span>' : c.custApprovalStatus === 'approved' ? '<span class="block text-[10px] text-emerald-700 font-black">معتمد ✓</span>' : c.custApprovalStatus === 'rejected' ? '<span class="block text-[10px] text-rose-700 font-black">مرفوض ✕</span>' : ''}</td>
                                     <td class="p-3 whitespace-nowrap font-bold text-emerald-700">${fmtMoney(numOr0(c.factoryCompAmt))}</td>
                                     <td class="p-3 whitespace-nowrap font-black ${gap > 0 ? 'text-rose-700' : 'text-emerald-700'}">${gap > 0 ? '-' + fmtMoney(gap) : '✓ 0'}</td>
-                                    <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${st.bg}">${esc(st.label)}</span></td>
+                                    <td class="p-3">
+                                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${st.bg}">${esc(st.label)}</span>
+                                        ${c.factoryDecision ? `<div class="text-[10px] text-slate-600 mt-0.5 max-w-[170px] truncate" title="${esc(c.factoryDecision)}">${esc(c.factoryDecision)}</div>` : ''}
+                                    </td>
                                     <td class="p-3 whitespace-nowrap text-center">
                                         <div class="inline-flex items-center gap-1">
+                                            ${claimsCanApprove() && c.custApprovalStatus === 'pending' ? `<button type="button" onclick="claimDecideApproval('${cid}','approved')" title="اعتماد التعويض" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اعتماد ✓</button><button type="button" onclick="claimDecideApproval('${cid}','rejected')" title="رفض التعويض" class="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer">رفض</button>` : ''}
                                             <button type="button" onclick="openClaimDetailModal('${cid}')" title="التفاصيل والمتابعة" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
                                             <button type="button" onclick="claimWhatsAppFactory('${cid}')" title="واتساب المصنع" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
                                             <button type="button" onclick="printClaimSheet('${cid}')" title="طباعة A4" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-print"></i></button>
@@ -14788,7 +14872,76 @@
                         <i class="fa-solid fa-door-open text-4xl text-slate-300"></i>
                         <p class="font-bold text-slate-600">${pList.length ? 'لا يوجد زوار مطابقون للفلاتر الحالية' : 'لم يتم تسجيل زوار في هذه الفترة بعد'}</p>
                         ${recCanCreate() ? `<div class="pt-1">${btn('openRecVisitModal()', 'تسجيل أول زائر الآن', 'fa-user-plus')}</div>` : ''}
-                    </div>` : `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                    </div>` : `
+                    <!-- Mobile & Tablet Executive Visitor Cards (الإجراء السريع والنتيجة كاملة بدون سحب أفقي) -->
+                    <div class="lg:hidden space-y-3">${rows.map(v => {
+                        const st = REC_STATUS[v.status] || REC_STATUS.in_showroom;
+                        const tmp = REC_TEMP[v.temperature] || REC_TEMP.warm;
+                        const due = recIsFollowUpOverdue(v);
+                        const vid = esc(v.id);
+                        const intText = v.requestedDetails || (Array.isArray(v.interests) && v.interests.length ? v.interests.join('، ') : '');
+                        return `<article class="bg-white rounded-2xl border-2 ${due ? 'border-amber-300 bg-amber-50/20' : (v.status === 'bought' ? 'border-emerald-200' : (v.status === 'not_bought' ? 'border-rose-200' : 'border-slate-200'))} p-3.5 shadow-sm space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <h4 class="font-black text-sm text-slate-900">${esc(v.customerName)}</h4>
+                                    <div class="text-[11px] text-slate-500 font-mono mt-0.5">${esc(v.visitNo || '')} · ${esc(fmtDateAr(v.visitDate))}</div>
+                                </div>
+                                <div class="flex flex-col items-end gap-1 shrink-0">
+                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-black border ${st.cls}"><i class="fa-solid ${st.ic} me-1"></i>${esc(st.label)}</span>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${tmp.cls}">${esc(tmp.label)}</span>
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-xl border border-slate-200 p-2.5">
+                                <div>
+                                    <span class="text-[10px] text-slate-500 block">التليفون</span>
+                                    ${v.phone ? `<a href="tel:${esc(v.phone)}" dir="ltr" class="font-mono font-black text-brand-700">${esc(v.phone)}</a>` : '<span class="text-slate-400">—</span>'}
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-500 block">المندوب المرافق</span>
+                                    <b class="text-slate-800">${esc(v.repName || 'الاستقبال')}</b>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-500 block">المصدر / النوع</span>
+                                    <span class="font-bold text-slate-700">${esc(v.source || '—')}</span>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] text-slate-500 block">${v.nextFollowUp ? 'موعد المتابعة' : 'الميزانية / المساحة'}</span>
+                                    ${v.nextFollowUp
+                                        ? `<b class="${due ? 'text-rose-700' : 'text-slate-800'}">${esc(fmtDateAr(v.nextFollowUp))}${due ? ' (متأخرة!)' : ''}</b>`
+                                        : `<b class="text-slate-800">${numOr0(v.estBudget) > 0 ? fmtMoney(v.estBudget) : (numOr0(v.estArea) > 0 ? fmtDigits(v.estArea) + ' م²' : '—')}</b>`}
+                                </div>
+                                ${intText ? `<div class="col-span-2 pt-1.5 border-t border-slate-200 text-[11px] text-slate-700"><b class="text-slate-900">المطلوب:</b> ${esc(intText)}${numOr0(v.estArea) > 0 ? ` · <b>${fmtDigits(v.estArea)} م²</b>` : ''}${numOr0(v.estBudget) > 0 ? ` · ميزانية <b>${fmtMoney(v.estBudget)}</b>` : ''}</div>` : ''}
+                            </div>
+
+                            ${v.status === 'bought' ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-900 font-black flex items-center justify-between gap-2">
+                                <span><i class="fa-solid fa-bag-shopping me-1"></i>تم الشراء بنجاح ✓</span>
+                                <span>${numOr0(v.purchaseAmt) > 0 ? fmtMoney(v.purchaseAmt) : ''}${v.invoiceNo ? ` · فاتورة ${esc(v.invoiceNo)}` : ''}</span>
+                            </div>` : ''}
+
+                            ${v.status === 'not_bought' ? `<div class="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-900 space-y-0.5">
+                                <p class="font-black"><i class="fa-solid fa-circle-xmark me-1"></i>سبب عدم الشراء: ${esc(v.lossReason || 'غير محدد')}</p>
+                                ${v.missedProduct ? `<p class="text-[11px] text-rose-800"><b>ملاحظة / صنف مطلوب:</b> ${esc(v.missedProduct)}</p>` : ''}
+                            </div>` : ''}
+
+                            <div class="pt-2 border-t border-slate-100 space-y-2">
+                                ${recCanOutcomeVisit(v) && v.status !== 'bought' ? `<div class="grid ${v.status === 'not_bought' ? 'grid-cols-1' : 'grid-cols-2'} gap-2">
+                                    <button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer text-center"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>
+                                    ${v.status !== 'not_bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-3 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-black cursor-pointer text-center"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
+                                </div>` : ''}
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <button type="button" onclick="openRecDetailModal('${vid}')" class="flex-1 min-w-[95px] px-2.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-extrabold cursor-pointer text-center"><i class="fa-solid fa-eye me-1"></i>ملف الزائر</button>
+                                    <button type="button" onclick="openRecWaPickerModal('${vid}')" class="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب</button>
+                                    ${v.phone ? `<a href="tel:${esc(v.phone)}" class="px-2.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-extrabold"><i class="fa-solid fa-phone"></i></a>` : ''}
+                                    ${recCanManageVisit(v) ? `<button type="button" onclick="openRecVisitModal('${vid}')" title="تعديل" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-brand-50 text-slate-700 hover:text-brand-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                    ${recCanDelete() ? `<button type="button" onclick="deleteRecVisit('${vid}')" title="حذف" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                                </div>
+                            </div>
+                        </article>`;
+                    }).join('')}</div>
+
+                    <!-- Desktop Full Table -->
+                    <div class="hidden lg:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
                         <table class="w-full text-xs">
                             <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold"><tr>
                                 <th class="p-3 text-start whitespace-nowrap">الزائر / التاريخ</th>
@@ -26780,5 +26933,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a622c102fc48e19e',t:'MTc5NTk2NzI3OA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a622c102fc48e19e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a622d3fe4ddbe289',t:'MTc5NTk2ODA1Ng=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a622d3fe4ddbe289',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
