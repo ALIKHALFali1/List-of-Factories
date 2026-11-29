@@ -961,6 +961,14 @@
                 ['claims.delete', 'حذف ملفات الشكاوى والتعويضات'],
                 ['claims.ownOnly', 'تقييد العرض بالشكاوى التي سجلها المستخدم فقط (للمندوبين)']
             ] },
+            { title: 'خدمة العملاء واستقبال الزوار', items: [
+                ['reception.view', 'عرض سجل زوار المعرض ومتابعتهم اليومية'],
+                ['reception.create', 'تسجيل زائر جديد في الاستقبال'],
+                ['reception.manage', 'تحديث نتائج الزوار (اشترى / لم يشترِ + السبب) وتسجيل المتابعات والواتساب'],
+                ['reception.analytics', 'عرض تحليلات أسباب عدم الشراء وأداء المندوبين ومصادر الزيارة والتصدير والطباعة'],
+                ['reception.delete', 'حذف سجلات الزوار'],
+                ['reception.ownRep', 'تقييد العرض بالزوار المحوّلين للمندوب نفسه فقط']
+            ] },
             { title: 'البيانات والإعلانات العامة', items: [
                 ['announcements.manage', 'إضافة وتعديل البيانات والإعلانات العامة وتحديد الأدوار المستهدفة وعرض تقارير الموافقات والاعتراضات']
             ] },
@@ -987,6 +995,7 @@
             customers: { title: 'طلبيات العملاء', icon: 'fa-user-tie', perm: 'custorders.view' },
             debts: { title: 'المديونيات والتحصيل', icon: 'fa-scale-balanced', perm: 'debts.view' },
             claims: { title: 'تعويضات وشكاوى المصانع', icon: 'fa-shield-halved', perm: 'claims.view' },
+            reception: { title: 'خدمة العملاء / استقبال الزوار', icon: 'fa-door-open', perm: 'reception.view' },
             announcements: { title: 'البيانات والإعلانات', icon: 'fa-bullhorn', perm: null },
             chat: { title: 'المحادثات', icon: 'fa-comments', perm: 'chat.use' },
             complaints: { title: 'الشكاوي والتقييم', icon: 'fa-clipboard-check', perm: 'complaints.file' },
@@ -997,7 +1006,7 @@
             shipping: { title: 'الشحن والنقل', icon: 'fa-truck', perm: 'shipping.view' },
             settings: { title: 'الإعدادات', icon: 'fa-gear', perm: 'settings.manage', alt: 'backup.manage' }
         };
-        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'claims', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
+        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'claims', 'reception', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
 
         // ============ STATE ============
         let appData = null;
@@ -2522,6 +2531,7 @@
             expStop(); expStart();
             debtStop(); debtStart();
             if (typeof claimsStop === 'function') { claimsStop(); claimsStart(); }
+            if (typeof recStop === 'function') { recStop(); recStart(); }
             debtPopupCfgStop(); debtPopupCfgStart();
             storageCfgStop(); storageCfgStart();
             annStop(); annStart();
@@ -2558,6 +2568,7 @@
             expStop();
             debtStop();
             if (typeof claimsStop === 'function') claimsStop();
+            if (typeof recStop === 'function') recStop();
             debtPopupCfgStop();
             storageCfgStop();
             annStop();
@@ -4734,6 +4745,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
+            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
@@ -13761,6 +13773,1080 @@
         }
 
 
+        // =========================================================================
+        // MODULE: Customer Service & Showroom Reception CRM (#/reception)
+        // =========================================================================
+        const REC_STATUS = {
+            in_showroom: { label: 'زيارة جديدة / بالمعرض', ic: 'fa-door-open',    cls: 'bg-sky-100 text-sky-800 border-sky-200',         bar: '#0284c7' },
+            follow_up:   { label: 'جاري المتابعة',         ic: 'fa-phone-volume', cls: 'bg-amber-100 text-amber-900 border-amber-200',   bar: '#d97706' },
+            bought:      { label: 'اشترى ✓',               ic: 'fa-bag-shopping', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200', bar: '#059669' },
+            not_bought:  { label: 'لم يشترِ ✕',            ic: 'fa-user-xmark',   cls: 'bg-rose-100 text-rose-800 border-rose-200',      bar: '#e11d48' }
+        };
+        const REC_TEMP = {
+            hot:  { label: 'ساخن 🔥',  cls: 'bg-rose-100 text-rose-800 border-rose-200',   days: 2 },
+            warm: { label: 'دافئ ☀️',  cls: 'bg-amber-100 text-amber-900 border-amber-200', days: 4 },
+            cold: { label: 'بارد ❄️',  cls: 'bg-slate-100 text-slate-700 border-slate-200', days: 10 }
+        };
+        const REC_VISITOR_TYPES = [
+            'عميل نهائي (شقة / فيلا)', 'مهندس / مصمم ديكور', 'مقاول / شركة تشطيب', 'صنايعي / فني تركيب', 'تاجر / معرض'
+        ];
+        const REC_SOURCES = [
+            'مرور بالمعرض / لافتة', 'إعلان فيسبوك', 'تيك توك / إنستجرام', 'توصية عميل سابق',
+            'مهندس / مقاول', 'عميل سابق عائد', 'واتساب / تليفون', 'أخرى'
+        ];
+        const REC_INTERESTS = [
+            'سيراميك أرضيات', 'سيراميك حوائط', 'بورسلين', 'أطقم حمامات وصحي', 'مطابخ', 'مواد لصق وتشطيب', 'فرز وتصفيات'
+        ];
+        const REC_LOSS_REASONS = [
+            'السعر مرتفع / وجد سعر أرخص',
+            'الموديل أو اللون غير متوفر',
+            'المقاس أو الفرز غير متوفر',
+            'الكمية المطلوبة غير متوفرة بالمخزن',
+            'مقارنة أسعار / لسه بيلف على المعارض',
+            'بانتظار رفع المقاس / الصنايعي أو المهندس',
+            'بانتظار قرار الأسرة / الشريك',
+            'موعد التوصيل أو تكلفة النقل غير مناسبة',
+            'تشطيب مؤجل لوقت لاحق',
+            'أسلوب التعامل / تأخر الخدمة بالمعرض',
+            'سبب آخر'
+        ];
+
+        let receptionVisits = [];
+        let recStarted = false;
+        let recPermDenied = false;
+        let recUnsub = null;
+        let recTab = 'list'; // list | followups | losses | reps | sources | executive
+        let recPeriod = 'month'; // today | week | month | quarter | all
+        let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
+
+        const recCanView      = () => isSystemAdmin() || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete');
+        const recCanCreate    = () => isSystemAdmin() || can('reception.create') || can('reception.manage');
+        const recCanManage    = () => isSystemAdmin() || can('reception.manage');
+        const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics') || can('reception.manage');
+        const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
+        const recOwnRepOnly   = () => !isSystemAdmin() && can('reception.ownRep') && !can('reception.manage') && !can('reception.analytics');
+
+        function recStart() {
+            if (recStarted || !rtdb || !fbUser || !recCanView()) return;
+            recStarted = true;
+            recPermDenied = false;
+            const ref = rtdb.ref('receptionVisits');
+            const cb = snap => {
+                recPermDenied = false;
+                const val = snap.val() || {};
+                receptionVisits = Object.entries(val)
+                    .map(([id, x]) => ({ id, ...(x || {}) }))
+                    .sort((a, b) => String(b.createdAt || b.visitDate || '').localeCompare(String(a.createdAt || a.visitDate || '')));
+                if (parseRoute().name === 'reception') recRepaint();
+                else if (parseRoute().name === 'dashboard' && typeof refreshDashBody === 'function') refreshDashBody();
+            };
+            const errCb = err => {
+                console.warn('receptionVisits listener error:', err && err.code);
+                if (err && /PERMISSION_DENIED/i.test(String(err.code || err.message || ''))) {
+                    recPermDenied = true;
+                    if (parseRoute().name === 'reception') recRepaint();
+                }
+            };
+            ref.on('value', cb, errCb);
+            recUnsub = () => { try { ref.off('value', cb); } catch (e) {} };
+        }
+
+        function recStop() {
+            if (recUnsub) { try { recUnsub(); } catch (e) {} recUnsub = null; }
+            recStarted = false;
+            recPermDenied = false;
+            receptionVisits = [];
+        }
+
+        function recNormalizePhone(raw) {
+            return String(raw || '').replace(/[^\d]/g, '').slice(0, 12);
+        }
+        function recWaPhone(raw) {
+            let d = recNormalizePhone(raw);
+            if (!d) return '';
+            if (d.startsWith('01') && d.length === 11) d = '20' + d.slice(1);
+            else if (d.startsWith('0') && d.length === 10) d = '20' + d.slice(1);
+            return d;
+        }
+
+        function recVisibleAll() {
+            const list = Array.isArray(receptionVisits) ? receptionVisits : [];
+            if (!recOwnRepOnly()) return list;
+            const myRepId = typeof visibleRepId === 'function' ? visibleRepId() : '';
+            const myUid = fbUser ? fbUser.uid : '';
+            const myName = (currentUser()?.name || '').trim();
+            return list.filter(v => (myRepId && v.repId === myRepId) || (myUid && v.createdByUid === myUid) || (myName && v.repName === myName));
+        }
+
+        function recInPeriod(v, period = recPeriod) {
+            if (period === 'all') return true;
+            const d = String(v.visitDate || (v.createdAt ? v.createdAt.slice(0, 10) : '')).slice(0, 10);
+            if (!d) return true;
+            const today = todayISO();
+            if (period === 'today') return d === today;
+            if (period === 'week') return d >= addDays(today, -6);
+            if (period === 'month') return d.slice(0, 7) === today.slice(0, 7);
+            if (period === 'quarter') return d >= addDays(today, -89);
+            return true;
+        }
+
+        function recPeriodList(period = recPeriod) {
+            return recVisibleAll().filter(v => recInPeriod(v, period));
+        }
+
+        function recIsFollowUpDue(v) {
+            if (v.status === 'bought' || v.status === 'not_bought') return false;
+            if (!v.nextFollowUp) return false;
+            return v.nextFollowUp <= todayISO();
+        }
+        function recIsFollowUpOverdue(v) {
+            if (v.status === 'bought' || v.status === 'not_bought') return false;
+            if (!v.nextFollowUp) return false;
+            return v.nextFollowUp < todayISO();
+        }
+
+        function recNextNumber() {
+            const yr = todayISO().slice(0, 4);
+            let mx = 0;
+            receptionVisits.forEach(v => {
+                const m = String(v.visitNo || '').match(/(\d+)$/);
+                if (m) mx = Math.max(mx, parseInt(m[1], 10) || 0);
+            });
+            return `VIS-${yr}-${String(mx + 1).padStart(4, '0')}`;
+        }
+
+        // ---- Smart Repeat Visitor + Existing Customer Orders Cross-Check ----
+        function recLookupPhoneHistory(phoneRaw, excludeId = '') {
+            const norm = recNormalizePhone(phoneRaw);
+            if (norm.length < 8) return { prevVisits: [], custInvoices: [] };
+            const tail = norm.slice(-10);
+            const prevVisits = receptionVisits.filter(v => {
+                if (excludeId && v.id === excludeId) return false;
+                const vp = recNormalizePhone(v.phone);
+                return vp.length >= 8 && vp.slice(-10) === tail;
+            });
+            const custInvoices = (appData?.custOrders || []).filter(o => {
+                const phones = typeof custPhonesOf === 'function' ? custPhonesOf(o).map(x => recNormalizePhone(x.phone)) : [recNormalizePhone(o.customerPhone)];
+                return phones.some(p => p.length >= 8 && p.slice(-10) === tail);
+            });
+            return { prevVisits, custInvoices };
+        }
+
+        function recPhoneHintUpdate(inp, excludeId = '') {
+            const box = el('recPhoneLookupBox');
+            if (!box) return;
+            const { prevVisits, custInvoices } = recLookupPhoneHistory(inp?.value || '', excludeId);
+            if (!prevVisits.length && !custInvoices.length) {
+                box.classList.add('hidden');
+                box.innerHTML = '';
+                return;
+            }
+            const parts = [];
+            if (prevVisits.length) {
+                const last = prevVisits[0];
+                const st = (REC_STATUS[last.status] || REC_STATUS.in_showroom).label;
+                parts.push(`<div><i class="fa-solid fa-rotate text-amber-600 me-1"></i><b>عميل عائد — هذه الزيارة رقم ${prevVisits.length + 1}!</b> آخر زيارة: ${esc(fmtDateAr(last.visitDate))} · المندوب: <b>${esc(last.repName || 'الاستقبال')}</b> · النتيجة: <b>${esc(st)}</b>${last.lossReason ? ` (${esc(last.lossReason)})` : ''}</div>`);
+            }
+            if (custInvoices.length) {
+                const tot = r2(custInvoices.reduce((a, o) => a + numOr0(o.amount), 0));
+                parts.push(`<div><i class="fa-solid fa-file-invoice-dollar text-emerald-600 me-1"></i><b>عميل حالي في طلبيات العملاء:</b> له <b>${custInvoices.length}</b> فاتورة سابقة بإجمالي <b>${fmtMoney(tot)}</b>.</div>`);
+            }
+            box.classList.remove('hidden');
+            box.innerHTML = parts.join('');
+        }
+
+        function recSaveOne(item, logAction = '', logDetail = '') {
+            if (!rtdb || !fbUser) return toast('لا يوجد اتصال بقاعدة البيانات حالياً', 'error');
+            const nowIso = new Date().toISOString();
+            const clean = { ...item, updatedAt: nowIso, updatedBy: currentUser()?.name || 'النظام' };
+            return rtdb.ref('receptionVisits/' + clean.id).set(clean).then(() => {
+                if (logAction) log(logAction, logDetail || `${clean.visitNo || clean.id} — ${clean.customerName}`);
+            }).catch(err => {
+                console.error(err);
+                if (/PERMISSION_DENIED/i.test(String(err && (err.code || err.message)))) {
+                    recPermDenied = true;
+                    recRepaint();
+                    toast('يرجى نشر ملف قواعد Firebase المحدّث (database.rules.json) لتفعيل قسم خدمة العملاء واستقبال الزوار', 'error', null, 7000);
+                } else {
+                    toast('تعذر الحفظ: ' + (err.message || ''), 'error');
+                }
+            });
+        }
+
+        // ---- HIGH-THINKING ANALYTICS ENGINES ----
+        function recAnalytics(sourceList = null) {
+            const list = sourceList || recPeriodList();
+            const total = list.length;
+            const bought = list.filter(v => v.status === 'bought');
+            const lost = list.filter(v => v.status === 'not_bought');
+            const active = list.filter(v => v.status === 'in_showroom' || v.status === 'follow_up');
+            const hotOpen = active.filter(v => v.temperature === 'hot');
+            const dueFollowUps = active.filter(recIsFollowUpDue);
+            const overdueFollowUps = active.filter(recIsFollowUpOverdue);
+
+            const conversionRate = total > 0 ? r2((bought.length / total) * 100) : 0;
+            const decidedCount = bought.length + lost.length;
+            const winRate = decidedCount > 0 ? r2((bought.length / decidedCount) * 100) : 0;
+            const boughtRevenue = r2(bought.reduce((a, v) => a + numOr0(v.purchaseAmt || v.estBudget), 0));
+            const lostPotential = r2(lost.reduce((a, v) => a + numOr0(v.estBudget), 0));
+            const pipelinePotential = r2(active.reduce((a, v) => a + numOr0(v.estBudget), 0));
+
+            // 1) Loss Reasons Pareto + Unmet Demand Radar
+            const lossMap = new Map();
+            const unmetDemand = [];
+            lost.forEach(v => {
+                const r = String(v.lossReason || 'سبب غير محدد').trim() || 'سبب غير محدد';
+                if (!lossMap.has(r)) lossMap.set(r, { reason: r, count: 0, potential: 0 });
+                const g = lossMap.get(r);
+                g.count++;
+                g.potential = r2(g.potential + numOr0(v.estBudget));
+                const isStockMiss = /غير متوفر|المخزن|الموديل|المقاس/.test(r) || (v.missedProduct && v.missedProduct.trim());
+                if (isStockMiss) {
+                    unmetDemand.push({
+                        id: v.id, visitDate: v.visitDate, customerName: v.customerName,
+                        item: v.missedProduct || v.requestedDetails || (Array.isArray(v.interests) ? v.interests.join('، ') : 'غير محدد'),
+                        reason: r, estBudget: numOr0(v.estBudget), estArea: numOr0(v.estArea)
+                    });
+                }
+            });
+            const lossReasons = [...lossMap.values()]
+                .map(x => ({ ...x, pct: lost.length ? r2((x.count / lost.length) * 100) : 0 }))
+                .sort((a, b) => b.count - a.count || b.potential - a.potential);
+
+            // Smart Executive Diagnostics based on real numbers
+            const insights = [];
+            if (lossReasons.length) {
+                const top = lossReasons[0];
+                if (/السعر/.test(top.reason)) {
+                    insights.push({ cls: 'bg-rose-50 border-rose-200 text-rose-900', ic: 'fa-tags text-rose-600', text: `أكبر سبب لعدم الشراء هو «${top.reason}» بنسبة ${top.pct}% (${top.count} عميل) — يُنصح بمراجعة عروض الفئات المنافسة وتدريب المندوبين على إبراز الجودة والبدائل الاقتصادية.` });
+                } else if (/غير متوفر|المخزن|الموديل|المقاس/.test(top.reason)) {
+                    insights.push({ cls: 'bg-amber-50 border-amber-200 text-amber-900', ic: 'fa-boxes-stacked text-amber-600', text: `أكبر سبب للخسارة هو نقص التشكيلة «${top.reason}» بنسبة ${top.pct}% (${top.count} عميل) — راجع رادار الأصناف المطلوبة بالأسفل لتوجيه المشتريات.` });
+                } else if (/مقارنة|المقاس|الأسرة/.test(top.reason)) {
+                    insights.push({ cls: 'bg-sky-50 border-sky-200 text-sky-900', ic: 'fa-phone-volume text-sky-600', text: `${top.pct}% من الزوار يغادرون بسبب «${top.reason}» — هؤلاء عملاء يمكن استعادتهم بمتابعة واتساب ذكية خلال 48 ساعة!` });
+                } else {
+                    insights.push({ cls: 'bg-amber-50 border-amber-200 text-amber-900', ic: 'fa-lightbulb text-amber-600', text: `السبب الأول لعدم الشراء حالياً هو «${top.reason}» (${top.pct}% من الصفقات الضائعة — قيمة تقديرية ${fmtMoney(top.potential)}).` });
+                }
+            }
+            if (overdueFollowUps.length > 0) {
+                insights.push({ cls: 'bg-rose-50 border-rose-200 text-rose-900', ic: 'fa-clock text-rose-600', text: `يوجد ${overdueFollowUps.length} عميل فات موعد متابعتهم — سرعة المتابعة خلال أول 48 ساعة تضاعف فرص الشراء.` });
+            }
+
+            // 2) Sales Rep Conversion Leaderboard
+            const repMap = new Map();
+            list.forEach(v => {
+                const name = String(v.repName || 'استقبال مباشر (بدون مندوب)').trim() || 'استقبال مباشر (بدون مندوب)';
+                const key = v.repId || ('name:' + name);
+                if (!repMap.has(key)) {
+                    repMap.set(key, { key, repId: v.repId || '', repName: name, total: 0, bought: 0, lost: 0, active: 0, overdue: 0, revenue: 0, lostPotential: 0, lossMap: {} });
+                }
+                const g = repMap.get(key);
+                g.total++;
+                if (v.status === 'bought') { g.bought++; g.revenue = r2(g.revenue + numOr0(v.purchaseAmt || v.estBudget)); }
+                else if (v.status === 'not_bought') {
+                    g.lost++;
+                    g.lostPotential = r2(g.lostPotential + numOr0(v.estBudget));
+                    const lr = v.lossReason || 'غير محدد';
+                    g.lossMap[lr] = (g.lossMap[lr] || 0) + 1;
+                } else {
+                    g.active++;
+                    if (recIsFollowUpOverdue(v)) g.overdue++;
+                }
+            });
+            const reps = [...repMap.values()].map(g => {
+                const conv = g.total > 0 ? r2((g.bought / g.total) * 100) : 0;
+                const topL = Object.entries(g.lossMap).sort((a, b) => b[1] - a[1])[0];
+                return { ...g, conv, topLoss: topL ? `${topL[0]} (${topL[1]})` : '—' };
+            }).sort((a, b) => b.conv - a.conv || b.bought - a.bought || b.revenue - a.revenue);
+
+            // 3) Traffic Source ROI
+            const srcMap = new Map();
+            const typeMap = new Map();
+            const dayMap = new Map();
+            const phoneCounts = new Map();
+            list.forEach(v => {
+                const s = String(v.source || 'غير محدد').trim() || 'غير محدد';
+                if (!srcMap.has(s)) srcMap.set(s, { source: s, total: 0, bought: 0, lost: 0, revenue: 0 });
+                const sg = srcMap.get(s);
+                sg.total++;
+                if (v.status === 'bought') { sg.bought++; sg.revenue = r2(sg.revenue + numOr0(v.purchaseAmt || v.estBudget)); }
+                else if (v.status === 'not_bought') sg.lost++;
+
+                const vt = String(v.visitorType || 'غير محدد').trim() || 'غير محدد';
+                if (!typeMap.has(vt)) typeMap.set(vt, { type: vt, total: 0, bought: 0, revenue: 0 });
+                const tg = typeMap.get(vt);
+                tg.total++;
+                if (v.status === 'bought') { tg.bought++; tg.revenue = r2(tg.revenue + numOr0(v.purchaseAmt || v.estBudget)); }
+
+                const dStr = String(v.visitDate || '').slice(0, 10);
+                if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+                    const wd = new Date(dStr + 'T12:00:00Z').getUTCDay();
+                    const wdNames = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+                    const dn = wdNames[wd];
+                    if (!dayMap.has(dn)) dayMap.set(dn, { day: dn, order: (wd + 1) % 7, total: 0, bought: 0 });
+                    const dg = dayMap.get(dn);
+                    dg.total++;
+                    if (v.status === 'bought') dg.bought++;
+                }
+
+                const np = recNormalizePhone(v.phone);
+                if (np.length >= 8) {
+                    const k = np.slice(-10);
+                    if (!phoneCounts.has(k)) phoneCounts.set(k, { phone: v.phone, name: v.customerName, visits: 0, bought: 0, lastDate: v.visitDate, lastId: v.id });
+                    const pg = phoneCounts.get(k);
+                    pg.visits++;
+                    if (v.status === 'bought') pg.bought++;
+                    if (v.visitDate > pg.lastDate) { pg.lastDate = v.visitDate; pg.lastId = v.id; pg.name = v.customerName; }
+                }
+            });
+
+            const sources = [...srcMap.values()]
+                .map(x => ({ ...x, conv: x.total ? r2((x.bought / x.total) * 100) : 0, avgDeal: x.bought ? r2(x.revenue / x.bought) : 0 }))
+                .sort((a, b) => b.bought - a.bought || b.conv - a.conv || b.total - a.total);
+            const visitorTypes = [...typeMap.values()]
+                .map(x => ({ ...x, conv: x.total ? r2((x.bought / x.total) * 100) : 0 }))
+                .sort((a, b) => b.total - a.total);
+            const weekdays = [...dayMap.values()].sort((a, b) => a.order - b.order);
+            const repeatVisitors = [...phoneCounts.values()].filter(x => x.visits >= 2).sort((a, b) => b.visits - a.visits);
+
+            return {
+                total, boughtCount: bought.length, lostCount: lost.length, activeCount: active.length,
+                hotOpen, dueFollowUps, overdueFollowUps,
+                conversionRate, winRate, boughtRevenue, lostPotential, pipelinePotential,
+                lossReasons, unmetDemand, insights, reps, sources, visitorTypes, weekdays, repeatVisitors
+            };
+        }
+
+        // ---- 4 Smart WhatsApp Follow-Up Templates ----
+        function recSendWhatsApp(id, tpl = 'thanks') {
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            const name = v.customerName || 'عميلنا العزيز';
+            const rep = v.repName ? ` (مسؤول المبيعات: أ/ ${v.repName})` : '';
+            const ints = Array.isArray(v.interests) && v.interests.length ? v.interests.join('، ') : 'السيراميك والبورسلين';
+            let text = '';
+            if (tpl === 'thanks') {
+                text = `*شركة الرحمة للسيراميك ترحب بكم*\nإدارة خدمة العملاء واستقبال الزوار\nأ/ *${name}*\n\nسعدنا جداً بتشريفكم وزيارتكم لمعرضنا اليوم${rep}.\nيسعدنا دائماً الرد على أي استفسار بخصوص *${ints}* أو تجهيز عرض سعر ومقاسات لسيادتكم في أي وقت.\n\nفي انتظار تشريفكم مرة أخرى قريباً 🤍`;
+            } else if (tpl === 'followup') {
+                text = `*شركة الرحمة للسيراميك ترحب بكم*\nإدارة خدمة العملاء\nأ/ *${name}*\n\nنتواصل مع سيادتكم للاطمئنان والمتابعة بعد زيارتكم الأخيرة لمعرضنا بخصوص *${ints}*.\nهل تم رفع المقاسات أو تحتاجون ترشيحات إضافية أو عرض سعر محدث للمساعدة في اختياركم؟\nنحن في خدمتكم دائماً 🌟`;
+            } else if (tpl === 'winback') {
+                text = `*شركة الرحمة للسيراميك ترحب بكم*\nإدارة خدمة العملاء\nأ/ *${name}*\n\nنقدّر زيارتكم لنا مؤخراً، ويسعدنا إبلاغ سيادتكم بوصول تشكيلات جديدة وعروض أسعار خاصة على *${ints}*${v.missedProduct ? ` (وبدائل مميزة لـ ${v.missedProduct})` : ''}.\nإذا ما زلتم في مرحلة الاختيار، يسعدنا استقبالكم وتقديم أفضل عرض ممكن لسيادتكم ✨`;
+            } else {
+                text = `*شركة الرحمة للسيراميك ترحب بكم*\nأ/ *${name}*\n\nنشكركم على ثقتكم وشرائكم من شركة الرحمة للسيراميك 🤍\nنتمنى لكم كل التوفيق في التشطيب، وخدمة العملاء تحت أمركم في أي وقت لأي استفسار أو طلب إضافي.`;
+            }
+            const ph = recWaPhone(v.phone);
+            const url = ph ? `https://wa.me/${ph}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+            window.open(url, '_blank', 'noopener');
+        }
+
+        function openRecWaPickerModal(id) {
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            const vid = esc(v.id);
+            openModal({
+                title: `رسائل واتساب ذكية — ${esc(v.customerName)}`,
+                size: 'sm',
+                hideSubmit: true,
+                body: `<div class="space-y-2.5">
+                    <p class="text-xs text-slate-500">اختر القالب المناسب لإرساله فوراً عبر واتساب إلى <b>${esc(v.customerName)}</b> ${v.phone ? `(<span dir="ltr" class="font-mono">${esc(v.phone)}</span>)` : ''}:</p>
+                    <button type="button" onclick="recSendWhatsApp('${vid}','thanks');closeModal()" class="w-full text-start p-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-extrabold text-emerald-900 cursor-pointer"><i class="fa-brands fa-whatsapp text-emerald-600 me-1.5"></i>1) رسالة ترحيب وشكر بعد زيارة المعرض</button>
+                    <button type="button" onclick="recSendWhatsApp('${vid}','followup');closeModal()" class="w-full text-start p-3 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-extrabold text-amber-900 cursor-pointer"><i class="fa-brands fa-whatsapp text-amber-600 me-1.5"></i>2) متابعة لطيفة لعميل بيفكر / بانتظار المقاس</button>
+                    <button type="button" onclick="recSendWhatsApp('${vid}','winback');closeModal()" class="w-full text-start p-3 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-extrabold text-sky-900 cursor-pointer"><i class="fa-brands fa-whatsapp text-sky-600 me-1.5"></i>3) استعادة عميل لم يشترِ (عرض بدائل / خصم خاص)</button>
+                    <button type="button" onclick="recSendWhatsApp('${vid}','bought');closeModal()" class="w-full text-start p-3 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-xs font-extrabold text-violet-900 cursor-pointer"><i class="fa-brands fa-whatsapp text-violet-600 me-1.5"></i>4) رسالة شكر وتأكيد بعد الشراء</button>
+                </div>`
+            });
+        }
+
+        // ---- Print A4 & 4-Sheet RTL Excel ----
+        function printReceptionExecutiveReport() {
+            if (!recCanAnalytics()) return toast('ليس لديك صلاحية طباعة التقارير', 'error');
+            const list = recPeriodList();
+            const a = recAnalytics(list);
+            const pLabels = { today: 'اليوم', week: 'آخر 7 أيام', month: 'هذا الشهر', quarter: 'آخر 90 يوماً', all: 'كل الفترات' };
+            const body = `<style>@page{size:A4 landscape;margin:9mm}table{font-size:9pt}</style>
+                <h1>التقرير التنفيذي لقسم خدمة العملاء واستقبال الزوار</h1>
+                <div class="meta">الفترة: <b>${pLabels[recPeriod] || recPeriod}</b> · تاريخ الطباعة: ${esc(fmtDateAr(todayISO()))} · إجمالي الزوار: <b>${a.total}</b> · اشترى: <b>${a.boughtCount}</b> (${a.conversionRate}%) · لم يشترِ: <b>${a.lostCount}</b> · مبيعات محوّلة: <b>${fmtMoney(a.boughtRevenue)}</b></div>
+                <h2>1) تحليل أسباب عدم الشراء (أين تذهب المبيعات الضائعة؟)</h2>
+                <table><thead><tr><th>#</th><th>سبب عدم الشراء</th><th>عدد العملاء</th><th>النسبة %</th><th>القيمة التقديرية الضائعة</th></tr></thead>
+                <tbody>${a.lossReasons.map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.reason)}</b></td><td>${r.count}</td><td><b>${r.pct}%</b></td><td>${fmtMoney(r.potential)}</td></tr>`).join('') || '<tr><td colspan="5">لا توجد صفقات ضائعة في هذه الفترة</td></tr>'}</tbody></table>
+                <h2>2) أداء المندوبين ومعدل التحويل من زائر لمشتري</h2>
+                <table><thead><tr><th>#</th><th>المندوب</th><th>الزوار</th><th>اشترى ✓</th><th>معدل التحويل</th><th>لم يشترِ</th><th>جاري المتابعة</th><th>مبيعات محوّلة</th><th>أكثر سبب خسارة</th></tr></thead>
+                <tbody>${a.reps.map((r, i) => `<tr><td>${i + 1}</td><td><b>${esc(r.repName)}</b></td><td>${r.total}</td><td><b>${r.bought}</b></td><td><b>${r.conv}%</b></td><td>${r.lost}</td><td>${r.active}</td><td>${fmtMoney(r.revenue)}</td><td>${esc(r.topLoss)}</td></tr>`).join('') || '<tr><td colspan="9">لا توجد بيانات</td></tr>'}</tbody></table>
+                <h2>3) كفاءة مصادر الزيارة والتسويق</h2>
+                <table><thead><tr><th>المصدر</th><th>الزوار</th><th>المشترون</th><th>معدل التحويل</th><th>المبيعات المحوّلة</th><th>متوسط الفاتورة</th></tr></thead>
+                <tbody>${a.sources.map(s => `<tr><td><b>${esc(s.source)}</b></td><td>${s.total}</td><td>${s.bought}</td><td><b>${s.conv}%</b></td><td>${fmtMoney(s.revenue)}</td><td>${fmtMoney(s.avgDeal)}</td></tr>`).join('')}</tbody></table>
+            `;
+            printHtml(orderPrintShell('تقرير خدمة العملاء واستقبال الزوار', body));
+        }
+
+        function exportReceptionXlsx() {
+            if (!recCanAnalytics()) return toast('ليس لديك صلاحية التصدير', 'error');
+            if (typeof XLSX === 'undefined') return toast('مكتبة Excel غير متاحة', 'error');
+            const list = recPeriodList();
+            const a = recAnalytics(list);
+            const wb = XLSX.utils.book_new();
+            wb.Workbook = { Views: [{ RTL: true }] };
+
+            const s1H = ['رقم الزيارة', 'التاريخ', 'اسم الزائر', 'التليفون', 'نوع الزائر', 'مصدر الزيارة', 'الاهتمامات', 'المساحة التقديرية', 'الميزانية التقديرية', 'المندوب', 'الجدية', 'الحالة', 'قيمة الشراء', 'رقم الفاتورة', 'سبب عدم الشراء', 'الصنف غير المتوفر / ملاحظة المنافس', 'موعد المتابعة القادم', 'ملاحظات'];
+            const s1R = list.map(v => [
+                v.visitNo || v.id, v.visitDate || '', v.customerName || '', v.phone || '', v.visitorType || '', v.source || '',
+                Array.isArray(v.interests) ? v.interests.join('، ') : '', numOr0(v.estArea), numOr0(v.estBudget), v.repName || '',
+                (REC_TEMP[v.temperature] || REC_TEMP.warm).label, (REC_STATUS[v.status] || REC_STATUS.in_showroom).label,
+                numOr0(v.purchaseAmt), v.invoiceNo || '', v.lossReason || '', v.missedProduct || '', v.nextFollowUp || '', v.notes || ''
+            ]);
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s1H, ...s1R]), 'سجل زوار المعرض');
+
+            const s2H = ['السبب', 'عدد العملاء', 'النسبة %', 'القيمة الضائعة التقديرية'];
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s2H, ...a.lossReasons.map(r => [r.reason, r.count, r.pct, r.potential])]), 'أسباب عدم الشراء');
+
+            const s3H = ['المندوب', 'إجمالي الزوار', 'اشترى', 'معدل التحويل %', 'لم يشترِ', 'جاري المتابعة', 'متابعات متأخرة', 'المبيعات المحوّلة', 'أكثر سبب خسارة'];
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s3H, ...a.reps.map(r => [r.repName, r.total, r.bought, r.conv, r.lost, r.active, r.overdue, r.revenue, r.topLoss])]), 'أداء المندوبين');
+
+            const s4H = ['مصدر الزيارة', 'الزوار', 'المشترون', 'معدل التحويل %', 'المبيعات المحوّلة', 'متوسط الشراء'];
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s4H, ...a.sources.map(s => [s.source, s.total, s.bought, s.conv, s.revenue, s.avgDeal])]), 'مصادر الزيارة');
+
+            XLSX.writeFile(wb, `خدمة-العملاء-وزوار-المعرض-${todayISO()}.xlsx`);
+            log('تصدير تقارير خدمة العملاء واستقبال الزوار Excel', `${list.length} زيارة`);
+            toast(`تم تصدير 4 شيتات Excel بنجاح (${list.length} زيارة)`, 'success');
+        }
+
+        // ---- Modals: Check-In / Edit, Quick Convert (Bought), Quick Lost (Reason), Detail + Follow-Up Log ----
+        function openRecVisitModal(id = null) {
+            const existing = id ? receptionVisits.find(x => x.id === id) : null;
+            if (existing && !recCanManage()) return toast('ليس لديك صلاحية تعديل الزيارة', 'error');
+            if (!existing && !recCanCreate()) return toast('ليس لديك صلاحية تسجيل زائر جديد', 'error');
+            const v = existing || {
+                visitDate: todayISO(), customerName: '', phone: '', visitorType: REC_VISITOR_TYPES[0],
+                source: REC_SOURCES[0], interests: ['سيراميك أرضيات'], requestedDetails: '',
+                estArea: '', estBudget: '', repId: '', repName: '', temperature: 'warm',
+                status: 'in_showroom', purchaseAmt: 0, invoiceNo: '', lossReason: '', missedProduct: '',
+                nextFollowUp: addDays(todayISO(), 3), notes: ''
+            };
+            const reps = [...(appData?.custReps || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+            const selInts = new Set(Array.isArray(v.interests) ? v.interests : []);
+
+            openModal({
+                title: existing ? `تعديل ملف الزائر ${esc(v.visitNo || v.id)}` : 'تسجيل زائر جديد في المعرض',
+                size: 'xl',
+                submitText: existing ? 'حفظ التعديلات' : 'حفظ بيانات الزائر',
+                body: `<div class="space-y-4">
+                    <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-brand-700"><i class="fa-solid fa-user-plus me-1"></i>1) بيانات الزائر والاستقبال</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            ${field('اسم الزائر / العميل *', `<input name="customerName" required value="${esc(v.customerName || '')}" placeholder="الاسم بالكامل" class="${INPUT_CLS}">`)}
+                            ${field('رقم التليفون / واتساب *', `<input name="phone" required value="${esc(v.phone || '')}" maxlength="12" dir="ltr" oninput="recPhoneHintUpdate(this,'${esc(existing ? v.id : '')}')" placeholder="01xxxxxxxxx" class="${INPUT_CLS} font-mono">`)}
+                            ${field('تاريخ الزيارة *', `<input name="visitDate" type="date" required value="${esc(v.visitDate || todayISO())}" class="${INPUT_CLS}">`)}
+                            ${field('نوع الزائر', `<select name="visitorType" class="${INPUT_CLS}">${REC_VISITOR_TYPES.map(t => `<option value="${esc(t)}" ${v.visitorType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`)}
+                            ${field('كيف عرف عن الشركة؟ (المصدر)', `<select name="source" class="${INPUT_CLS}">${REC_SOURCES.map(s => `<option value="${esc(s)}" ${v.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
+                            ${field('المندوب المرافق بالمعرض', `<select name="repId" class="${INPUT_CLS}"><option value="">— استقبال مباشر / بدون مندوب —</option>${reps.map(r => `<option value="${esc(r.id)}" ${v.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`)}
+                        </div>
+                        <div id="recPhoneLookupBox" class="hidden rounded-xl bg-amber-50 border-2 border-amber-300 px-3 py-2 text-xs text-amber-900 space-y-1"></div>
+                    </div>
+
+                    <div class="rounded-2xl bg-sky-50/50 border border-sky-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-sky-800"><i class="fa-solid fa-layer-group me-1"></i>2) ما الذي يبحث عنه العميل؟ (الاهتمامات والميزانية)</p>
+                        <div class="flex flex-wrap gap-2">
+                            ${REC_INTERESTS.map(it => `<label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold cursor-pointer">
+                                <input type="checkbox" name="interests" value="${esc(it)}" ${selInts.has(it) ? 'checked' : ''} class="w-3.5 h-3.5 accent-brand-600">
+                                <span>${esc(it)}</span>
+                            </label>`).join('')}
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                            <div class="sm:col-span-2">${field('تفاصيل الصنف / الألوان / المقاس المطلوب', `<input name="requestedDetails" value="${esc(v.requestedDetails || '')}" placeholder="مثال: بورسلين 60×120 رخامي فاتح لصالة 80 متر" class="${INPUT_CLS}">`)}</div>
+                            ${field('المساحة التقديرية (م²)', `<input name="estArea" type="number" step="any" min="0" value="${esc(v.estArea)}" placeholder="0" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('الميزانية / القيمة التقديرية (ج.م)', `<input name="estBudget" type="number" step="any" min="0" value="${esc(v.estBudget)}" placeholder="0" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl bg-emerald-50/40 border border-emerald-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-emerald-900"><i class="fa-solid fa-bullseye me-1"></i>3) حالة الزائر ونتيجة الزيارة</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            ${field('درجة الجدية / الاحتمالية', `<select name="temperature" class="${INPUT_CLS}">${Object.entries(REC_TEMP).map(([k, o]) => `<option value="${k}" ${v.temperature === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                            ${field('النتيجة الحالية *', `<select name="status" onchange="el('recBoughtBox').style.display=this.value==='bought'?'':'none';el('recLostBox').style.display=this.value==='not_bought'?'':'none'" class="${INPUT_CLS}">${Object.entries(REC_STATUS).map(([k, o]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                            ${field('موعد المتابعة القادم', `<input name="nextFollowUp" type="date" value="${esc(v.nextFollowUp || addDays(todayISO(), 3))}" class="${INPUT_CLS}">`)}
+                        </div>
+                        <div id="recBoughtBox" style="${v.status === 'bought' ? '' : 'display:none'}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            ${field('قيمة الشراء الفعلية (ج.م)', `<input name="purchaseAmt" type="number" step="any" min="0" value="${numOr0(v.purchaseAmt)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('رقم فاتورة الشراء (اختياري)', `<input name="invoiceNo" value="${esc(v.invoiceNo || '')}" placeholder="مثال: 1054" class="${INPUT_CLS} font-mono">`)}
+                        </div>
+                        <div id="recLostBox" style="${v.status === 'not_bought' ? '' : 'display:none'}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            ${field('سبب عدم الشراء الرئيسي *', `<select name="lossReason" class="${INPUT_CLS}"><option value="">— اختر السبب الرئيسي —</option>${REC_LOSS_REASONS.map(r => `<option value="${esc(r)}" ${v.lossReason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>`)}
+                            ${field('صنف غير متوفر / ملاحظة المنافس', `<input name="missedProduct" value="${esc(v.missedProduct || '')}" placeholder="مثال: طلب 120×60 مطفي رمادي غير متوفر" class="${INPUT_CLS}">`)}
+                        </div>
+                        ${field('ملاحظات خدمة العملاء / الاستقبال', `<textarea name="notes" rows="2" placeholder="أي تفاصيل مهمة تساعد في المتابعة وإغلاق البيعة..." class="${INPUT_CLS}">${esc(v.notes || '')}</textarea>`)}
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const customerName = String(fd.get('customerName') || '').trim();
+                    const phone = recNormalizePhone(fd.get('phone'));
+                    if (!customerName || phone.length < 7) { toast('يرجى إدخال اسم الزائر ورقم تليفون صحيح', 'error'); return false; }
+                    const status = String(fd.get('status') || 'in_showroom');
+                    const lossReason = status === 'not_bought' ? String(fd.get('lossReason') || '').trim() : '';
+                    if (status === 'not_bought' && !lossReason) { toast('يرجى تحديد سبب عدم الشراء لتسجيل التحليل بدقة', 'error'); return false; }
+                    const repId = String(fd.get('repId') || '');
+                    const rep = reps.find(r => r.id === repId);
+                    const interests = fd.getAll('interests').map(String).filter(Boolean);
+                    const nowIso = new Date().toISOString();
+                    const actor = currentUser()?.name || 'الاستقبال';
+                    const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
+                    if (!existing) {
+                        hist.unshift({ t: nowIso, by: actor, action: 'تسجيل زيارة بالمعرض', note: `${v.source || fd.get('source')}${rep ? ' — المندوب: ' + rep.name : ''}` });
+                    } else if (existing.status !== status) {
+                        hist.unshift({ t: nowIso, by: actor, action: `تحديث النتيجة ← ${(REC_STATUS[status] || REC_STATUS.in_showroom).label}`, note: lossReason || (status === 'bought' ? `مشتريات ${fmtMoney(numOr0(fd.get('purchaseAmt')))}` : '') });
+                    }
+                    const obj = {
+                        ...v,
+                        id: existing ? v.id : uid('VIS-'),
+                        visitNo: existing ? (v.visitNo || recNextNumber()) : recNextNumber(),
+                        createdAt: existing ? v.createdAt : nowIso,
+                        createdBy: existing ? v.createdBy : actor,
+                        createdByUid: existing ? v.createdByUid : (fbUser ? fbUser.uid : ''),
+                        visitDate: String(fd.get('visitDate') || todayISO()),
+                        customerName, phone,
+                        visitorType: String(fd.get('visitorType') || REC_VISITOR_TYPES[0]),
+                        source: String(fd.get('source') || REC_SOURCES[0]),
+                        interests,
+                        requestedDetails: String(fd.get('requestedDetails') || '').trim(),
+                        estArea: r2(Math.max(0, numOr0(fd.get('estArea')))),
+                        estBudget: r2(Math.max(0, numOr0(fd.get('estBudget')))),
+                        repId: rep ? rep.id : '',
+                        repName: rep ? rep.name : '',
+                        temperature: String(fd.get('temperature') || 'warm'),
+                        status,
+                        purchaseAmt: status === 'bought' ? r2(Math.max(0, numOr0(fd.get('purchaseAmt')))) : 0,
+                        invoiceNo: status === 'bought' ? String(fd.get('invoiceNo') || '').trim() : '',
+                        boughtAt: status === 'bought' ? (v.boughtAt || nowIso) : '',
+                        lossReason,
+                        missedProduct: String(fd.get('missedProduct') || '').trim(),
+                        nextFollowUp: (status === 'bought' || status === 'not_bought') ? '' : String(fd.get('nextFollowUp') || ''),
+                        notes: String(fd.get('notes') || '').trim(),
+                        followUps: hist.slice(0, 40)
+                    };
+                    recSaveOne(obj, existing ? 'تعديل ملف زائر معرض' : 'تسجيل زائر معرض جديد');
+                    toast(existing ? 'تم حفظ التعديلات بنجاح' : `تم تسجيل الزائر ${obj.customerName} (${obj.visitNo})`, 'success');
+                    return true;
+                }
+            });
+            setTimeout(() => {
+                const inp = document.querySelector('#modalHost input[name="phone"]');
+                if (inp && inp.value) recPhoneHintUpdate(inp, existing ? existing.id : '');
+            }, 80);
+        }
+
+        function openRecQuickBoughtModal(id) {
+            if (!recCanManage()) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            const { custInvoices } = recLookupPhoneHistory(v.phone);
+            const latestInv = custInvoices[0];
+            openModal({
+                title: `تحويل الزائر لمشتري ✓ — ${esc(v.customerName)}`,
+                size: 'sm',
+                submitText: 'تأكيد الشراء ✓',
+                body: `<div class="space-y-3">
+                    ${latestInv ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-900"><b>تم العثور على فاتورة مطابقة في طلبيات العملاء:</b> رقم ${esc(custNoLabel(latestInv))} بقيمة <b>${fmtMoney(numOr0(latestInv.amount))}</b></div>` : ''}
+                    ${field('قيمة الشراء الفعلية (ج.م) *', `<input name="purchaseAmt" type="number" step="any" min="0" required value="${numOr0(latestInv?.amount || v.purchaseAmt || v.estBudget)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                    ${field('رقم الفاتورة (اختياري)', `<input name="invoiceNo" value="${esc(latestInv?.no || v.invoiceNo || '')}" placeholder="مثال: 1054" class="${INPUT_CLS} font-mono">`)}
+                    ${field('ملاحظة إغلاق البيعة', `<input name="note" placeholder="مثال: اشترى سيراميك الشقة بالكامل" class="${INPUT_CLS}">`)}
+                </div>`,
+                onSubmit: fd => {
+                    const amt = r2(Math.max(0, numOr0(fd.get('purchaseAmt'))));
+                    const inv = String(fd.get('invoiceNo') || '').trim();
+                    const note = String(fd.get('note') || '').trim();
+                    const nowIso = new Date().toISOString();
+                    const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
+                    hist.unshift({ t: nowIso, by: currentUser()?.name || 'الاستقبال', action: 'تم التحويل لمشتري ✓', note: `قيمة ${fmtMoney(amt)}${inv ? ' · فاتورة ' + inv : ''}${note ? ' — ' + note : ''}` });
+                    recSaveOne({ ...v, status: 'bought', purchaseAmt: amt, invoiceNo: inv, boughtAt: nowIso, lossReason: '', nextFollowUp: '', followUps: hist.slice(0, 40) }, 'تحويل زائر معرض لمشتري', `${v.customerName} — ${fmtMoney(amt)}`);
+                    toast(`مبروك! تم تسجيل ${v.customerName} كمشتري ✓`, 'success');
+                    return true;
+                }
+            });
+        }
+
+        function openRecQuickLostModal(id) {
+            if (!recCanManage()) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            openModal({
+                title: `تسجيل سبب عدم الشراء — ${esc(v.customerName)}`,
+                size: 'md',
+                submitText: 'حفظ السبب وإغلاق المتابعة',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900">تحديد السبب الدقيق يساعد الإدارة على معالجة نقاط الضعف واستعادة المزيد من المبيعات مستقبلاً.</div>
+                    ${field('السبب الرئيسي لعدم الشراء *', `<select name="lossReason" required class="${INPUT_CLS}"><option value="">— اختر السبب الرئيسي —</option>${REC_LOSS_REASONS.map(r => `<option value="${esc(r)}" ${v.lossReason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>`)}
+                    ${field('ما الصنف غير المتوفر أو ملاحظة السعر المنافس؟ (اختياري)', `<input name="missedProduct" value="${esc(v.missedProduct || '')}" placeholder="مثال: طلب بورسلين 60×120 هندي بسعر أقل بـ 25 جنيه" class="${INPUT_CLS}">`)}
+                    ${field('ملاحظة إضافية', `<input name="note" placeholder="تفاصيل رد العميل في المتابعة..." class="${INPUT_CLS}">`)}
+                </div>`,
+                onSubmit: fd => {
+                    const reason = String(fd.get('lossReason') || '').trim();
+                    if (!reason) { toast('اختر سبب عدم الشراء', 'error'); return false; }
+                    const mp = String(fd.get('missedProduct') || '').trim();
+                    const note = String(fd.get('note') || '').trim();
+                    const nowIso = new Date().toISOString();
+                    const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
+                    hist.unshift({ t: nowIso, by: currentUser()?.name || 'الاستقبال', action: 'لم يشترِ ✕', note: `${reason}${mp ? ' · ' + mp : ''}${note ? ' — ' + note : ''}` });
+                    recSaveOne({ ...v, status: 'not_bought', lossReason: reason, missedProduct: mp || v.missedProduct || '', nextFollowUp: '', followUps: hist.slice(0, 40) }, 'تسجيل سبب عدم شراء زائر', `${v.customerName} — ${reason}`);
+                    toast('تم حفظ سبب عدم الشراء في سجل التحليلات', 'info');
+                    return true;
+                }
+            });
+        }
+
+        function openRecDetailModal(id) {
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            const st = REC_STATUS[v.status] || REC_STATUS.in_showroom;
+            const tmp = REC_TEMP[v.temperature] || REC_TEMP.warm;
+            const { prevVisits, custInvoices } = recLookupPhoneHistory(v.phone, v.id);
+            const hist = Array.isArray(v.followUps) ? v.followUps : [];
+            const vid = esc(v.id);
+            openModal({
+                title: `ملف الزائر ${esc(v.customerName)} (${esc(v.visitNo || v.id)})`,
+                size: 'xl',
+                hideSubmit: true,
+                body: `<div class="space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-1 rounded-full text-xs font-black border ${st.cls}"><i class="fa-solid ${st.ic} me-1"></i>${esc(st.label)}</span>
+                            <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${tmp.cls}">${esc(tmp.label)}</span>
+                            ${prevVisits.length ? `<span class="px-2.5 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-900 border border-amber-300">عميل عائد (زيارة #${prevVisits.length + 1})</span>` : ''}
+                            ${custInvoices.length ? `<span class="px-2.5 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 border border-emerald-300">له ${custInvoices.length} فاتورة في طلبيات العملاء</span>` : ''}
+                        </div>
+                        <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="closeModal();openRecWaPickerModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>رسائل واتساب</button>
+                            ${recCanManage() && v.status !== 'bought' ? `<button type="button" onclick="closeModal();openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>` : ''}
+                            ${recCanManage() && v.status !== 'not_bought' ? `<button type="button" onclick="closeModal();openRecQuickLostModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
+                            ${recCanManage() ? `<button type="button" onclick="closeModal();openRecVisitModal('${vid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-pen"></i> تعديل</button>` : ''}
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div class="rounded-2xl border border-slate-200 p-3.5 space-y-1.5">
+                            <p class="font-black text-slate-800 mb-2">بيانات الزيارة</p>
+                            <p><b>العميل:</b> ${esc(v.customerName)} · <a href="tel:${esc(v.phone)}" dir="ltr" class="font-mono text-brand-700 font-bold">${esc(v.phone || '—')}</a></p>
+                            <p><b>تاريخ الزيارة:</b> ${esc(fmtDateAr(v.visitDate))} · <b>النوع:</b> ${esc(v.visitorType || '—')}</p>
+                            <p><b>مصدر الزيارة:</b> ${esc(v.source || '—')} · <b>المندوب:</b> <b>${esc(v.repName || 'استقبال مباشر')}</b></p>
+                            <p><b>موعد المتابعة القادم:</b> ${esc(fmtDateAr(v.nextFollowUp) || '—')}</p>
+                        </div>
+                        <div class="rounded-2xl border border-slate-200 p-3.5 space-y-1.5">
+                            <p class="font-black text-slate-800 mb-2">الاهتمامات والنتيجة</p>
+                            <p><b>الاهتمامات:</b> ${Array.isArray(v.interests) && v.interests.length ? esc(v.interests.join('، ')) : '—'}</p>
+                            <p><b>التفاصيل المطلوبة:</b> ${esc(v.requestedDetails || '—')}</p>
+                            <p><b>المساحة التقديرية:</b> ${fmtDigits(numOr0(v.estArea))} م² · <b>الميزانية:</b> ${fmtMoney(numOr0(v.estBudget))}</p>
+                            ${v.status === 'bought' ? `<p class="text-emerald-700 font-black">✓ قيمة الشراء: ${fmtMoney(numOr0(v.purchaseAmt))} ${v.invoiceNo ? `· فاتورة ${esc(v.invoiceNo)}` : ''}</p>` : ''}
+                            ${v.status === 'not_bought' ? `<p class="text-rose-700 font-black">✕ سبب عدم الشراء: ${esc(v.lossReason || '—')} ${v.missedProduct ? `(${esc(v.missedProduct)})` : ''}</p>` : ''}
+                        </div>
+                    </div>
+
+                    ${recCanManage() ? `<div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                        <p class="text-xs font-black text-slate-800"><i class="fa-solid fa-phone-volume text-brand-600 me-1"></i>تسجيل محاولة متابعة جديدة (اتصال / واتساب)</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <select id="recFuAction" class="${INPUT_CLS} text-xs">
+                                <option value="مكالمة — رد ومهتم">مكالمة — رد ومهتم</option>
+                                <option value="مكالمة — لم يرد">مكالمة — لم يرد</option>
+                                <option value="رسالة واتساب">رسالة واتساب</option>
+                                <option value="بانتظار رفع المقاس / الأسرة">بانتظار رفع المقاس / الأسرة</option>
+                                <option value="وعد بزيارة المعرض قريباً">وعد بزيارة المعرض قريباً</option>
+                            </select>
+                            <input id="recFuNote" type="text" placeholder="ملخص رد العميل..." class="${INPUT_CLS} sm:col-span-2 text-xs">
+                            <input id="recFuNext" type="date" value="${addDays(todayISO(), 3)}" title="موعد المتابعة القادم" class="${INPUT_CLS} text-xs">
+                        </div>
+                        <div class="flex justify-end"><button type="button" onclick="recAddFollowUp('${vid}')" class="${BTN_PRIMARY} !py-1.5 !text-xs"><i class="fa-solid fa-plus"></i> تسجيل المتابعة</button></div>
+                    </div>` : ''}
+
+                    <div class="space-y-1.5">
+                        <p class="text-xs font-black text-slate-800">سجل التواصل والمتابعات (${hist.length})</p>
+                        ${hist.length ? `<div class="space-y-1.5 max-h-48 overflow-y-auto">${hist.map(x => `<div class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                            <div><b>${esc(x.action || 'متابعة')}</b>${x.note ? ` — <span class="text-slate-600">${esc(x.note)}</span>` : ''}</div>
+                            <span class="text-[11px] text-slate-400 font-mono">${esc(x.by || '')} · ${esc(fmtDateTime(x.t))}</span>
+                        </div>`).join('')}</div>` : '<p class="text-xs text-slate-400">لا توجد متابعات مسجلة بعد</p>'}
+                    </div>
+                </div>`
+            });
+        }
+
+        function recAddFollowUp(id) {
+            if (!recCanManage()) return;
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            const action = String(el('recFuAction')?.value || 'متابعة');
+            const note = String(el('recFuNote')?.value || '').trim();
+            const nextDate = String(el('recFuNext')?.value || '');
+            const nowIso = new Date().toISOString();
+            const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
+            hist.unshift({ t: nowIso, by: currentUser()?.name || 'خدمة العملاء', action, note });
+            const nextStatus = (v.status === 'in_showroom') ? 'follow_up' : v.status;
+            recSaveOne({ ...v, status: nextStatus, nextFollowUp: nextDate || v.nextFollowUp, followUps: hist.slice(0, 40) }, 'متابعة زائر معرض', `${v.customerName} — ${action}`);
+            closeModal();
+            setTimeout(() => openRecDetailModal(id), 180);
+            toast('تم تسجيل المتابعة وتحديث الموعد القادم', 'success');
+        }
+
+        function deleteRecVisit(id) {
+            if (!recCanDelete()) return toast('ليس لديك صلاحية الحذف', 'error');
+            const v = receptionVisits.find(x => x.id === id);
+            if (!v) return;
+            openConfirm({
+                title: 'حذف سجل زائر',
+                message: `هل تريد حذف سجل الزائر «${v.customerName}» (${v.visitNo || v.id}) نهائياً؟`,
+                danger: true,
+                onConfirm: () => {
+                    rtdb.ref('receptionVisits/' + id).remove().then(() => {
+                        log('حذف سجل زائر معرض', `${v.customerName}`);
+                        toast('تم حذف سجل الزائر', 'info');
+                    }).catch(() => toast('تعذر الحذف', 'error'));
+                }
+            });
+        }
+
+        // ---- MAIN UI RENDERER (6 Executive Sub-Tabs) ----
+        function recFilteredList() {
+            const q = String(recFilter.q || '').trim().toLowerCase();
+            return recPeriodList().filter(v => {
+                if (recFilter.status !== 'all' && v.status !== recFilter.status) return false;
+                if (recFilter.temp !== 'all' && v.temperature !== recFilter.temp) return false;
+                if (recFilter.repId && v.repId !== recFilter.repId) return false;
+                if (recFilter.source && v.source !== recFilter.source) return false;
+                if (recFilter.lossReason && v.lossReason !== recFilter.lossReason) return false;
+                if (q) {
+                    const hay = `${v.visitNo} ${v.customerName} ${v.phone} ${v.repName} ${v.source} ${v.requestedDetails} ${v.lossReason} ${v.missedProduct} ${v.invoiceNo} ${(v.interests || []).join(' ')}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+        }
+
+        function recBodyHtml() {
+            if (recPermDenied) {
+                return `<div class="rounded-2xl bg-amber-50 border-2 border-amber-300 p-6 text-center space-y-2">
+                    <i class="fa-solid fa-door-open text-3xl text-amber-600"></i>
+                    <h3 class="font-black text-base text-amber-900">تفعيل قواعد قاعدة البيانات مطلوب لقسم خدمة العملاء واستقبال الزوار</h3>
+                    <p class="text-xs text-amber-800 max-w-xl mx-auto">يرجى نشر ملف <b>database.rules.json</b> المحدّث داخل لوحة Firebase Console (Realtime Database → Rules → Publish) لتفعيل مسار <code>/receptionVisits</code>.</p>
+                </div>`;
+            }
+
+            const pList = recPeriodList();
+            const a = recAnalytics(pList);
+            const allActiveDue = recVisibleAll().filter(recIsFollowUpDue);
+
+            const periodBar = `<div class="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-xs font-black text-slate-600 px-2"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>الفترة:</span>
+                    ${[['today', 'اليوم'], ['week', 'آخر 7 أيام'], ['month', 'هذا الشهر'], ['quarter', '90 يوماً'], ['all', 'الكل']].map(([k, lb]) =>
+                        `<button type="button" onclick="recPeriod='${k}';recRepaint()" class="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${recPeriod === k ? 'bg-brand-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">${lb}</button>`
+                    ).join('')}
+                </div>
+                <span class="text-xs font-bold text-slate-500 px-2">إجمالي السجل الكلي: <b>${fmtNumber(recVisibleAll().length, 0)}</b> زيارة</span>
+            </div>`;
+
+            const kpiBar = `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #0284c7">
+                    <span class="text-xs font-bold text-slate-500">زوار المعرض (الفترة)</span>
+                    <div class="text-2xl font-black text-slate-900 mt-1">${fmtNumber(a.total, 0)}</div>
+                    <span class="text-[11px] font-bold text-slate-500 mt-1">قيد المتابعة: <b class="text-amber-700">${a.activeCount}</b> · ساخنين 🔥: <b class="text-rose-700">${a.hotOpen.length}</b></span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #059669">
+                    <span class="text-xs font-bold text-slate-500">معدل التحويل (اشترى)</span>
+                    <div class="text-2xl font-black text-emerald-700 mt-1">${a.conversionRate}% <span class="text-sm font-bold text-slate-500">(${a.boughtCount})</span></div>
+                    <span class="text-[11px] font-bold text-emerald-700 mt-1">مبيعات محوّلة: ${fmtMoney(a.boughtRevenue)}</span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #e11d48">
+                    <span class="text-xs font-bold text-slate-500">لم يشترِ (صفقات ضائعة)</span>
+                    <div class="text-2xl font-black text-rose-700 mt-1">${fmtNumber(a.lostCount, 0)}</div>
+                    <span class="text-[11px] font-bold text-rose-700 mt-1">قيمة تقديرية ضائعة: ${fmtMoney(a.lostPotential)}</span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #d97706">
+                    <span class="text-xs font-bold text-slate-500">متابعات مستحقة اليوم/متأخرة</span>
+                    <div class="text-2xl font-black ${allActiveDue.length ? 'text-amber-700' : 'text-emerald-700'} mt-1">${fmtNumber(allActiveDue.length, 0)}</div>
+                    <span class="text-[11px] font-bold text-slate-500 mt-1">فرص مفتوحة بقيمة: <b>${fmtMoney(a.pipelinePotential)}</b></span>
+                </div>
+            </div>`;
+
+            const tabsList = [
+                ['list', `سجل الزوار (${a.total})`, 'fa-users'],
+                ['followups', `متابعات اليوم والساخنين (${allActiveDue.length})`, 'fa-phone-volume'],
+                recCanAnalytics() ? ['losses', `أسباب عدم الشراء (${a.lostCount})`, 'fa-magnifying-glass-chart'] : null,
+                recCanAnalytics() ? ['reps', `أداء المندوبين (${a.reps.length})`, 'fa-user-tie'] : null,
+                recCanAnalytics() ? ['sources', 'مصادر الزيارة والعائدين', 'fa-bullhorn'] : null,
+                recCanAnalytics() ? ['executive', 'قمع المبيعات والتقارير', 'fa-chart-pie'] : null
+            ].filter(Boolean);
+
+            const tabsHtml = `<div class="dtabs">
+                ${tabsList.map(([id, lbl, ic]) => `<button type="button" onclick="recTab='${id}';recRepaint()" class="dtab ${recTab === id ? 'on' : ''}"><i class="fa-solid ${ic} me-1"></i>${lbl}</button>`).join('')}
+            </div>`;
+
+            let panel = '';
+
+            // TAB 1: VISITORS LIST
+            if (recTab === 'list') {
+                const rows = recFilteredList();
+                const reps = [...(appData?.custReps || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+                panel = `<div class="space-y-3">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
+                        <input type="search" value="${esc(recFilter.q)}" oninput="recFilter.q=this.value;uiDebounce('recQ',recRepaint,140)" placeholder="بحث بالاسم، التليفون، الصنف، المندوب..." class="${INPUT_CLS} lg:col-span-2 text-xs">
+                        <select onchange="recFilter.status=this.value;recRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل الحالات</option>${Object.entries(REC_STATUS).map(([k, o]) => `<option value="${k}" ${recFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+                        <select onchange="recFilter.temp=this.value;recRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل درجات الجدية</option>${Object.entries(REC_TEMP).map(([k, o]) => `<option value="${k}" ${recFilter.temp === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+                        <select onchange="recFilter.repId=this.value;recRepaint()" class="${INPUT_CLS} text-xs"><option value="">كل المندوبين</option>${reps.map(r => `<option value="${esc(r.id)}" ${recFilter.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+                        <select onchange="recFilter.source=this.value;recRepaint()" class="${INPUT_CLS} text-xs"><option value="">كل المصادر</option>${REC_SOURCES.map(s => `<option value="${esc(s)}" ${recFilter.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+                    </div>
+                    ${!rows.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+                        <i class="fa-solid fa-door-open text-4xl text-slate-300"></i>
+                        <p class="font-bold text-slate-600">${pList.length ? 'لا يوجد زوار مطابقون للفلاتر الحالية' : 'لم يتم تسجيل زوار في هذه الفترة بعد'}</p>
+                        ${recCanCreate() ? `<div class="pt-1">${btn('openRecVisitModal()', 'تسجيل أول زائر الآن', 'fa-user-plus')}</div>` : ''}
+                    </div>` : `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold"><tr>
+                                <th class="p-3 text-start whitespace-nowrap">الزائر / التاريخ</th>
+                                <th class="p-3 text-start whitespace-nowrap">التليفون / المصدر</th>
+                                <th class="p-3 text-start">الاهتمام والميزانية</th>
+                                <th class="p-3 text-start whitespace-nowrap">المندوب</th>
+                                <th class="p-3 text-start whitespace-nowrap">الجدية</th>
+                                <th class="p-3 text-start whitespace-nowrap">الحالة / السبب</th>
+                                <th class="p-3 text-center whitespace-nowrap">إجراءات سريعة</th>
+                            </tr></thead>
+                            <tbody class="divide-y divide-slate-200">${rows.map(v => {
+                                const st = REC_STATUS[v.status] || REC_STATUS.in_showroom;
+                                const tmp = REC_TEMP[v.temperature] || REC_TEMP.warm;
+                                const due = recIsFollowUpOverdue(v);
+                                const vid = esc(v.id);
+                                return `<tr class="hover:bg-slate-50/90 ${due ? 'bg-amber-50/40' : ''}">
+                                    <td class="p-3 whitespace-nowrap">
+                                        <div class="font-extrabold text-slate-900">${esc(v.customerName)}</div>
+                                        <div class="text-[11px] text-slate-500 font-mono">${esc(v.visitNo || '')} · ${esc(fmtDateAr(v.visitDate))}</div>
+                                    </td>
+                                    <td class="p-3 whitespace-nowrap">
+                                        <div dir="ltr" class="font-mono font-bold text-slate-800">${esc(v.phone || '—')}</div>
+                                        <div class="text-[11px] text-slate-500">${esc(v.source || '—')}</div>
+                                    </td>
+                                    <td class="p-3">
+                                        <div class="font-bold text-slate-800 truncate max-w-[220px]">${esc(v.requestedDetails || (Array.isArray(v.interests) ? v.interests.join('، ') : '—'))}</div>
+                                        <div class="text-[11px] text-slate-500">${numOr0(v.estArea) > 0 ? fmtDigits(v.estArea) + ' م² · ' : ''}${numOr0(v.estBudget) > 0 ? 'ميزانية ' + fmtMoney(v.estBudget) : esc(v.visitorType || '')}</div>
+                                    </td>
+                                    <td class="p-3 whitespace-nowrap font-bold text-slate-700">${esc(v.repName || 'الاستقبال')}</td>
+                                    <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${tmp.cls}">${esc(tmp.label)}</span></td>
+                                    <td class="p-3">
+                                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${st.cls} whitespace-nowrap">${esc(st.label)}</span>
+                                        ${v.status === 'bought' && numOr0(v.purchaseAmt) > 0 ? `<div class="text-[11px] font-extrabold text-emerald-700 mt-0.5">${fmtMoney(v.purchaseAmt)}</div>` : ''}
+                                        ${v.status === 'not_bought' && v.lossReason ? `<div class="text-[11px] font-bold text-rose-700 mt-0.5 max-w-[200px] truncate" title="${esc(v.lossReason)}">${esc(v.lossReason)}</div>` : ''}
+                                        ${due ? `<div class="text-[10px] font-black text-amber-800 mt-0.5">متابعة متأخرة: ${esc(fmtDateAr(v.nextFollowUp))}</div>` : ''}
+                                    </td>
+                                    <td class="p-3 whitespace-nowrap text-center">
+                                        <div class="inline-flex items-center gap-1">
+                                            ${recCanManage() && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" title="تحويل لمشتري ✓" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                            ${recCanManage() && v.status !== 'not_bought' && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" title="تسجيل لم يشترِ + السبب" class="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-black cursor-pointer">لم يشترِ</button>` : ''}
+                                            <button type="button" onclick="openRecWaPickerModal('${vid}')" title="رسائل واتساب ذكية" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
+                                            <button type="button" onclick="openRecDetailModal('${vid}')" title="الملف وسجل المتابعات" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
+                                            ${recCanManage() ? `<button type="button" onclick="openRecVisitModal('${vid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                            ${recCanDelete() ? `<button type="button" onclick="deleteRecVisit('${vid}')" title="حذف" class="${BTN_ICON} text-rose-500 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                                        </div>
+                                    </td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>`}
+                </div>`;
+            }
+
+            // TAB 2: TODAY'S FOLLOW-UP QUEUE & HOT LEADS
+            else if (recTab === 'followups') {
+                const allAct = recVisibleAll().filter(v => v.status === 'in_showroom' || v.status === 'follow_up');
+                const ov = allAct.filter(recIsFollowUpOverdue);
+                const todayDue = allAct.filter(v => v.nextFollowUp === todayISO());
+                const hotOthers = allAct.filter(v => v.temperature === 'hot' && !recIsFollowUpDue(v));
+                const renderGroup = (title, cls, items) => !items.length ? '' : `<div class="space-y-2">
+                    <h4 class="font-black text-sm ${cls}">${title} (${items.length})</h4>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${items.map(v => {
+                        const vid = esc(v.id);
+                        const tmp = REC_TEMP[v.temperature] || REC_TEMP.warm;
+                        return `<div class="bg-white rounded-2xl border-2 border-slate-200 p-4 shadow-sm space-y-2">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="flex items-center gap-2"><b class="text-sm text-slate-900">${esc(v.customerName)}</b><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${tmp.cls}">${esc(tmp.label)}</span></div>
+                                    <p class="text-xs text-slate-500 mt-0.5"><span dir="ltr" class="font-mono font-bold text-slate-700">${esc(v.phone)}</span> · المندوب: <b>${esc(v.repName || 'الاستقبال')}</b> · متابعة: <b>${esc(fmtDateAr(v.nextFollowUp) || '—')}</b></p>
+                                    <p class="text-xs text-slate-600 mt-1">${esc(v.requestedDetails || (v.interests || []).join('، ') || '—')} ${numOr0(v.estBudget) > 0 ? `· ميزانية <b>${fmtMoney(v.estBudget)}</b>` : ''}</p>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+                                <button type="button" onclick="openRecWaPickerModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب</button>
+                                <a href="tel:${esc(v.phone)}" class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-extrabold"><i class="fa-solid fa-phone me-1"></i>اتصال</a>
+                                <button type="button" onclick="openRecDetailModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer">تسجيل نتيجة المتابعة</button>
+                                ${recCanManage() ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                ${recCanManage() ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-black cursor-pointer">لم يشترِ</button>` : ''}
+                            </div>
+                        </div>`;
+                    }).join('')}</div>
+                </div>`;
+                panel = (!ov.length && !todayDue.length && !hotOthers.length)
+                    ? '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-emerald-700 font-bold">✓ ممتاز — لا توجد متابعات متأخرة أو مستحقة اليوم حالياً</div>'
+                    : `<div class="space-y-4">
+                        ${renderGroup('🚨 متابعات متأخرة (فات موعدها — أولوية قصوى)', 'text-rose-800', ov)}
+                        ${renderGroup('📅 متابعات مستحقة اليوم', 'text-amber-800', todayDue)}
+                        ${renderGroup('🔥 عملاء ساخنون مفتوحون (فرص شراء قريبة)', 'text-brand-800', hotOthers)}
+                    </div>`;
+            }
+
+            // TAB 3: LOSS REASONS & UNMET DEMAND RADAR
+            else if (recTab === 'losses') {
+                panel = `<div class="space-y-4">
+                    ${a.insights.length ? `<div class="space-y-2">${a.insights.map(ins => `<div class="rounded-2xl border-2 ${ins.cls} p-3.5 text-xs font-extrabold flex items-start gap-2.5"><i class="fa-solid ${ins.ic} text-base mt-0.5 shrink-0"></i><span>${esc(ins.text)}</span></div>`).join('')}</div>` : ''}
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-base text-rose-900"><i class="fa-solid fa-magnifying-glass-chart text-rose-600 me-1.5"></i>تحليل أسباب عدم الشراء (${a.lostCount} عميل)</h3>
+                            ${!a.lossReasons.length ? '<p class="text-xs text-slate-400 text-center py-6">لا توجد حالات عدم شراء مسجلة في هذه الفترة</p>' : `<div class="space-y-3">${a.lossReasons.map(r => `<div class="space-y-1 text-xs">
+                                <div class="flex items-center justify-between gap-2 font-bold">
+                                    <button type="button" onclick="recFilter.status='not_bought';recFilter.lossReason='${esc(r.reason)}';recTab='list';recRepaint()" class="text-start hover:underline text-slate-800 cursor-pointer">${esc(r.reason)}</button>
+                                    <span class="whitespace-nowrap text-rose-700 font-black">${r.count} عميل (${r.pct}%) ${r.potential > 0 ? `· ${fmtMoney(r.potential)}` : ''}</span>
+                                </div>
+                                <div class="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-rose-500" style="width:${r.pct}%"></div></div>
+                            </div>`).join('')}</div>`}
+                        </div>
+
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-base text-amber-900"><i class="fa-solid fa-boxes-stacked text-amber-600 me-1.5"></i>رادار الأصناف والطلبات غير المتوفرة (${a.unmetDemand.length})</h3>
+                            <p class="text-xs text-slate-500">الأصناف والمقاسات التي طلبها الزوار ولم تكن متوفرة — مرجع ذهبي لإدارة المشتريات!</p>
+                            ${!a.unmetDemand.length ? '<p class="text-xs text-emerald-700 font-bold text-center py-6">✓ لا توجد طلبات مفقودة بسبب نقص الأصناف في هذه الفترة</p>' : `<div class="space-y-2 max-h-80 overflow-y-auto">${a.unmetDemand.map(u => `<div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs flex items-center justify-between gap-2">
+                                <div>
+                                    <p class="font-black text-amber-900">${esc(u.item)}</p>
+                                    <p class="text-amber-800 mt-0.5">${esc(u.customerName)} · ${esc(fmtDateAr(u.visitDate))} · ${esc(u.reason)}</p>
+                                </div>
+                                <div class="text-end shrink-0 font-black text-amber-900">${u.estBudget > 0 ? fmtMoney(u.estBudget) : (u.estArea > 0 ? u.estArea + ' م²' : '—')}</div>
+                            </div>`).join('')}</div>`}
+                        </div>
+                    </div>
+                </div>`;
+            }
+
+            // TAB 4: SALES REP CONVERSION LEADERBOARD
+            else if (recTab === 'reps') {
+                panel = `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                    <div class="p-4 border-b border-slate-200">
+                        <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-user-tie text-brand-600 me-1.5"></i>مؤشر أداء المندوبين وتحويل الزوار لمشترين</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">يوضح بدقة من يُغلق البيعات بكفاءة ومن يخسر زواره ولأي سبب تحديداً.</p>
+                    </div>
+                    ${!a.reps.length ? '<p class="p-8 text-center text-xs text-slate-400">لا توجد بيانات زوار للمندوبين في هذه الفترة</p>' : `
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 border-b border-slate-200 font-bold text-slate-700"><tr>
+                            <th class="p-3 text-start">#</th>
+                            <th class="p-3 text-start">المندوب</th>
+                            <th class="p-3 text-center">إجمالي الزوار</th>
+                            <th class="p-3 text-center">اشترى ✓</th>
+                            <th class="p-3 text-center">معدل التحويل</th>
+                            <th class="p-3 text-center">لم يشترِ ✕</th>
+                            <th class="p-3 text-center">متابعة / متأخرة</th>
+                            <th class="p-3 text-start">مبيعات محوّلة</th>
+                            <th class="p-3 text-start">أكثر سبب خسارة</th>
+                        </tr></thead>
+                        <tbody class="divide-y divide-slate-200">${a.reps.map((r, i) => `<tr>
+                            <td class="p-3 font-black">${i + 1}</td>
+                            <td class="p-3 font-extrabold text-slate-900">${esc(r.repName)}</td>
+                            <td class="p-3 text-center font-bold">${r.total}</td>
+                            <td class="p-3 text-center font-black text-emerald-700">${r.bought}</td>
+                            <td class="p-3 text-center">
+                                <span class="px-2.5 py-0.5 rounded-full font-black ${r.conv >= 40 ? 'bg-emerald-100 text-emerald-800' : r.conv >= 20 ? 'bg-amber-100 text-amber-900' : 'bg-rose-100 text-rose-800'}">${r.conv}%</span>
+                            </td>
+                            <td class="p-3 text-center font-bold text-rose-700">${r.lost}</td>
+                            <td class="p-3 text-center">${r.active} ${r.overdue > 0 ? `<span class="text-rose-600 font-black">(${r.overdue} متأخرة)</span>` : ''}</td>
+                            <td class="p-3 font-black text-emerald-800 whitespace-nowrap">${fmtMoney(r.revenue)}</td>
+                            <td class="p-3 text-slate-600">${esc(r.topLoss)}</td>
+                        </tr>`).join('')}</tbody>
+                    </table>`}
+                </div>`;
+            }
+
+            // TAB 5: TRAFFIC SOURCES ROI & REPEAT VISITORS
+            else if (recTab === 'sources') {
+                panel = `<div class="space-y-4">
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-bullhorn text-brand-600 me-1.5"></i>كفاءة مصادر الزيارة والتسويق</h3>
+                            ${!a.sources.length ? '<p class="text-xs text-slate-400 text-center py-6">لا توجد بيانات بعد</p>' : `<div class="overflow-x-auto"><table class="w-full text-xs">
+                                <thead class="bg-slate-50 border-b border-slate-200 font-bold"><tr><th class="p-2 text-start">المصدر</th><th class="p-2 text-center">زوار</th><th class="p-2 text-center">اشترى</th><th class="p-2 text-center">تحويل</th><th class="p-2 text-start">مبيعات</th></tr></thead>
+                                <tbody class="divide-y divide-slate-200">${a.sources.map(s => `<tr>
+                                    <td class="p-2 font-bold">${esc(s.source)}</td>
+                                    <td class="p-2 text-center">${s.total}</td>
+                                    <td class="p-2 text-center font-black text-emerald-700">${s.bought}</td>
+                                    <td class="p-2 text-center font-black">${s.conv}%</td>
+                                    <td class="p-2 font-bold whitespace-nowrap">${fmtMoney(s.revenue)}</td>
+                                </tr>`).join('')}</tbody>
+                            </table></div>`}
+                        </div>
+
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-users-viewfinder text-violet-600 me-1.5"></i>شرائح الزوار (عميل vs مهندس vs مقاول)</h3>
+                            ${!a.visitorTypes.length ? '<p class="text-xs text-slate-400 text-center py-6">لا توجد بيانات بعد</p>' : `<div class="space-y-2.5">${a.visitorTypes.map(vt => `<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs flex items-center justify-between gap-2">
+                                <div><b class="text-slate-900">${esc(vt.type)}</b><div class="text-slate-500 mt-0.5">${vt.total} زائر · اشترى ${vt.bought} (${vt.conv}%)</div></div>
+                                <b class="text-emerald-700">${fmtMoney(vt.revenue)}</b>
+                            </div>`).join('')}</div>`}
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+                        <h3 class="font-black text-base text-amber-900"><i class="fa-solid fa-rotate text-amber-600 me-1.5"></i>العملاء العائدون للمعرض أكثر من مرة (${a.repeatVisitors.length})</h3>
+                        <p class="text-xs text-slate-500">العميل الذي يزور المعرض مرتين أو أكثر لديه نية شراء عالية جداً — متابعته أولوية ذهبية!</p>
+                        ${!a.repeatVisitors.length ? '<p class="text-xs text-slate-400 text-center py-4">لا يوجد عملاء متكررون في هذه الفترة</p>' : `<div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">${a.repeatVisitors.map(rv => `<button type="button" onclick="openRecDetailModal('${esc(rv.lastId)}')" class="text-start rounded-xl bg-amber-50/70 border border-amber-200 p-3 text-xs hover:bg-amber-100/70 cursor-pointer">
+                            <div class="flex items-center justify-between"><b>${esc(rv.name)}</b><span class="px-2 py-0.5 rounded-full bg-amber-600 text-white font-black text-[10px]">${rv.visits} زيارات</span></div>
+                            <div class="text-slate-600 mt-1"><span dir="ltr" class="font-mono">${esc(rv.phone)}</span> · ${rv.bought ? 'اشترى ✓' : 'لم يُغلق بعد'}</div>
+                        </button>`).join('')}</div>`}
+                    </div>
+                </div>`;
+            }
+
+            // TAB 6: EXECUTIVE FUNNEL & PEAK DAYS
+            else if (recTab === 'executive') {
+                const funnel = [
+                    { lbl: 'إجمالي الزوار الداخلين للمعرض', cnt: a.total, pct: 100, clr: '#0284c7' },
+                    { lbl: 'قيد المتابعة النشطة', cnt: a.activeCount, pct: a.total ? Math.round((a.activeCount / a.total) * 100) : 0, clr: '#d97706' },
+                    { lbl: 'تم تحويلهم لمشترين فعليين ✓', cnt: a.boughtCount, pct: Math.round(a.conversionRate), clr: '#059669' },
+                    { lbl: 'لم يشترِ (صفقات ضائعة ✕)', cnt: a.lostCount, pct: a.total ? Math.round((a.lostCount / a.total) * 100) : 0, clr: '#e11d48' }
+                ];
+                const maxDay = Math.max(1, ...a.weekdays.map(d => d.total));
+                panel = `<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-filter text-brand-600 me-1.5"></i>قمع تحويل زوار المعرض (Funnel)</h3>
+                            <span class="text-xs font-black text-emerald-700">نسبة الإغلاق من المحسوم: ${a.winRate}%</span>
+                        </div>
+                        <div class="space-y-3">${funnel.map(f => `<div class="space-y-1 text-xs">
+                            <div class="flex justify-between font-bold"><span>${f.lbl}</span><span>${fmtNumber(f.cnt, 0)} (${f.pct}%)</span></div>
+                            <div class="h-3 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" style="width:${f.pct}%;background:${f.clr}"></div></div>
+                        </div>`).join('')}</div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                        <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-chart-column text-amber-500 me-1.5"></i>أيام الذروة وحركة الزوار في المعرض</h3>
+                        ${!a.weekdays.length ? '<p class="text-xs text-slate-400 text-center py-6">لا توجد بيانات بعد</p>' : `<div class="space-y-2.5">${a.weekdays.map(d => {
+                            const w = Math.round((d.total / maxDay) * 100);
+                            return `<div class="space-y-1 text-xs">
+                                <div class="flex justify-between font-bold"><span>${d.day}</span><span>${d.total} زائر · اشترى <b class="text-emerald-700">${d.bought}</b></span></div>
+                                <div class="h-2.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-brand-600" style="width:${w}%"></div></div>
+                            </div>`;
+                        }).join('')}</div>`}
+                    </div>
+                </div>`;
+            }
+
+            return `<div class="space-y-4">${periodBar}${kpiBar}${tabsHtml}${panel}</div>`;
+        }
+
+        function recRepaint() {
+            const host = el('recHost');
+            if (host) host.innerHTML = recBodyHtml();
+        }
+
+        function viewReception() {
+            recStart();
+            const actions = `<div class="flex flex-wrap gap-2 justify-end">
+                ${recCanCreate() ? btn('openRecVisitModal()', 'تسجيل زائر جديد', 'fa-user-plus') : ''}
+                ${recCanAnalytics() ? btn('exportReceptionXlsx()', 'تصدير Excel', 'fa-file-excel', BTN_SECONDARY) : ''}
+                ${recCanAnalytics() ? btn('printReceptionExecutiveReport()', 'تقرير المعرض A4', 'fa-print', BTN_SECONDARY) : ''}
+            </div>`;
+            return {
+                title: 'خدمة العملاء / استقبال الزوار',
+                actions,
+                html: `<div id="recHost">${recBodyHtml()}</div>`
+            };
+        }
+
+
         // ============ قسم المديونيات والتحصيل (العملاء المتأخرين والمتهربين) ============
         const DEBT_STAGES = [
             ['followup',     'متابعة ودّية',       'sky',     'fa-phone',                  '#0284c7'],
@@ -19320,6 +20406,7 @@
             customers: param => viewCustomerOrders(param),
             debts: param => param === 'log' ? viewDebtLog() : viewDebts(param),
             claims: () => viewClaims(),
+            reception: () => viewReception(),
             announcements: () => viewAnnouncements(),
             chat: param => viewChat(param),
             complaints: () => viewComplaints(),
@@ -19376,6 +20463,7 @@
             customers: 'طلبيات العملاء والجدولة والتقارير',
             debts: 'متابعة العملاء المتأخرين والمتهربين وسجل الإجراءات والإنذارات',
             claims: 'تقييم جودة المصانع (0-100) وفجوة التعويض ورادار العيوب ومطالبات العملاء',
+            reception: 'استقبال زوار المعرض وتحليل أسباب عدم الشراء وأداء المندوبين ومتابعات الواتساب',
             finance: 'الخزائن المتعددة والعملات والجرد والتقارير الدولية IFRS (سري ومقفول بالبصمة 🔒)',
             announcements: 'القرارات الإدارية والإعلانات العامة ومتابعة الموافقات والاعتراضات',
             users: 'المستخدمين والأدوار والمندوبين',
@@ -21703,6 +22791,10 @@
                 if (clmOv.length) alerts.push({ sev: 2, cls: 'bg-rose-50 border-rose-300 text-rose-800', ic: 'fa-shield-halved text-rose-600', title: `${clmOv.length} شكوى مصنع متأخرة (SLA)`, sub: 'تحتاج متابعة/استعجال مع المصنع', go: "claimsTab='sla';navigate('claims')" });
                 if (typeof claimsCanApprove === 'function' && claimsCanApprove() && clmPend.length) alerts.push({ sev: 2, cls: 'bg-amber-50 border-amber-300 text-amber-900', ic: 'fa-signature text-amber-600', title: `${clmPend.length} تعويض عميل بانتظار الاعتماد`, sub: fmtMoney(r2(clmPend.reduce((a, c) => a + numOr0(c.custCompAmt), 0))), go: "claimsTab='approvals';navigate('claims')" });
             }
+            if (typeof recCanView === 'function' && recCanView() && Array.isArray(receptionVisits) && receptionVisits.length) {
+                const recDue = recVisibleAll().filter(recIsFollowUpDue);
+                if (recDue.length) alerts.push({ sev: 2, cls: 'bg-sky-50 border-sky-300 text-sky-900', ic: 'fa-phone-volume text-sky-600', title: `${recDue.length} زائر معرض بانتظار متابعة اليوم`, sub: 'قسم خدمة العملاء / استقبال الزوار', go: "recTab='followups';navigate('reception')" });
+            }
             if (can('backup.manage') && typeof backupHealthInfo === 'function') {
                 const bh = backupHealthInfo();
                 if (bh.status === 'overdue') {
@@ -22122,6 +23214,7 @@
             // Ensure lightweight live listeners for operational modules are awake when visiting Command Center
             try { if (typeof debtStart === 'function') debtStart(); } catch (e) {}
             try { if (typeof claimsStart === 'function') claimsStart(); } catch (e) {}
+            try { if (typeof recStart === 'function') recStart(); } catch (e) {}
             try { if (typeof expStart === 'function') expStart(); } catch (e) {}
             try { if (typeof cmpCanManage === 'function' && cmpCanManage() && typeof cmpStart === 'function') cmpStart(); } catch (e) {}
             try { if (can('shipping.view') && typeof shipEnsureSubs === 'function') shipEnsureSubs(); } catch (e) {}
@@ -23715,7 +24808,7 @@
             const payload = {
                 app: 'factory-lists', version: 5, exportedAt: nowIso,
                 note: 'الشركات واللستات والشيكات والمستفيدين والطلبيات والإعدادات فقط. ملفات PDF والمستخدمين والصلاحيات لا تدخل النسخة.',
-                data: { settings: appData.settings, companies: appData.companies, partners: appData.partners, checks: appData.checks, orders: appData.orders, custReps: appData.custReps, custOrders: appData.custOrders, factoryClaims: typeof factoryClaims !== 'undefined' ? factoryClaims : [] }
+                data: { settings: appData.settings, companies: appData.companies, partners: appData.partners, checks: appData.checks, orders: appData.orders, custReps: appData.custReps, custOrders: appData.custOrders, factoryClaims: typeof factoryClaims !== 'undefined' ? factoryClaims : [], receptionVisits: typeof receptionVisits !== 'undefined' ? receptionVisits : [] }
             };
             try { localStorage.setItem('factoryLastBackup', nowIso); } catch (e) { /* blocked */ }
             if (appData && appData.settings) {
@@ -25093,6 +26186,11 @@
                         out.push({ group: 'تعويضات وشكاوى المصانع', icon: 'fa-shield-halved', title: `${c.claimNo || ''} · ${c.factoryName || ''}`, sub: `${c.customerName || ''} — ${c.defectType || ''}`, go: () => { navigate('claims'); setTimeout(() => openClaimDetailModal(c.id), 250); } });
                     }
                 });
+                if (typeof recCanView === 'function' && recCanView()) (recVisibleAll() || []).forEach(v => {
+                    if (hit(v.visitNo) || hit(v.customerName) || hit(v.phone) || hit(v.repName) || hit(v.requestedDetails)) {
+                        out.push({ group: 'خدمة العملاء / استقبال الزوار', icon: 'fa-door-open', title: `${v.customerName || ''} (${v.visitNo || ''})`, sub: `${(REC_STATUS[v.status] || REC_STATUS.in_showroom).label} · ${v.repName || 'الاستقبال'}`, go: () => { navigate('reception'); setTimeout(() => openRecDetailModal(v.id), 250); } });
+                    }
+                });
                 if (can('checks.view')) (appData.checks || []).forEach(c => {
                     if (hit(c.number) || hit(c.payeeName) || hit(c.bank)) out.push({ group: 'الشيكات', icon: 'fa-money-check-dollar', title: 'شيك ' + (c.number || ''), sub: (c.payeeName || '') + ' · ' + fmtMoney(Number(c.amount) || 0), go: () => navigate('checks') });
                 });
@@ -25326,5 +26424,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a621ca1a7a14b97c',t:'MTc5NTk1NzE2NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a621ca1a7a14b97c',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6221588bda0078b',t:'MTc5NTk2MDI1NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6221588bda0078b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
