@@ -1753,7 +1753,8 @@
                 active: u.active !== false,
                 isAdmin: admin,
                 isApprover: admin || perms.includes('expenses.approve'),
-                isComplaintMgr: admin || perms.includes('complaints.manage')
+                isComplaintMgr: admin || perms.includes('complaints.manage'),
+                isReceptionTeam: admin || perms.includes('reception.manage') || perms.includes('reception.analytics') || (perms.includes('reception.create') && !perms.includes('reception.ownRep'))
             };
         }
 
@@ -1948,7 +1949,7 @@
         // One entry is written for every saved change (and every PDF change), by the user who made it.
         // Everyone else who is signed in sees it in the bell. The activity log (logs) stays limited to logs.view.
         const NOTIF_LIMIT = 50;
-        const NOTIF_KIND = { companies: 'شركة', lists: 'لستة', partners: 'مستفيد', checks: 'شيك', orders: 'طلبية', users: 'مستخدم', roles: 'دور صلاحيات', settings: 'إعدادات النظام', custOrders: 'طلبية عميل', custReps: 'مندوب', shipping: 'شحنة', debts: 'مديونية', debtComments: 'تعليق مديونية', announcements: 'بيان وإعلان عام' };
+        const NOTIF_KIND = { companies: 'شركة', lists: 'لستة', partners: 'مستفيد', checks: 'شيك', orders: 'طلبية', users: 'مستخدم', roles: 'دور صلاحيات', settings: 'إعدادات النظام', custOrders: 'طلبية عميل', custReps: 'مندوب', shipping: 'شحنة', debts: 'مديونية', debtComments: 'تعليق مديونية', announcements: 'بيان وإعلان عام', reception: 'زائر معرض', factoryClaims: 'شكوى مصنع' };
         const NOTIF_VERB = { add: 'أضاف', edit: 'عدّل', del: 'حذف' };
         let notifs = [];                 // newest first, merged from personal inbox + permitted section feeds
         let notifUnsubs = [];
@@ -2288,6 +2289,8 @@
             if (t.col === 'custReps') return () => { if (!notifGuard('customers')) return; navigate('customers'); setTimeout(() => { if (canCust('manage')) openCustRepsModal(); }, 350); };
             if (t.col === 'shipping') return () => { if (notifGuard('shipping')) navigate('shipping'); };
             if (t.col === 'debts' || t.col === 'debtComments') return () => { if (!notifGuard('debts')) return; navigate('debts'); if (t.id) setTimeout(() => { if (t.col === 'debtComments') openDebtComments(t.id); else openDebtDetail(t.id); }, 350); };
+            if (t.col === 'reception') return () => { if (!notifGuard('reception')) return; navigate('reception'); if (t.id) setTimeout(() => openRecDetailModal(t.id), 350); };
+            if (t.col === 'factoryClaims') return () => { if (!notifGuard('claims')) return; navigate('claims'); if (t.id) setTimeout(() => openClaimDetailModal(t.id), 350); };
             // إشعارات قديمة من غير هدف محفوظ: نستنتج الوجهة من النوع والتفاصيل
             const kind = n.kind || '', detail = n.detail || '';
             const num = (detail.match(/\d+/) || [])[0];
@@ -4745,7 +4748,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete'));
+            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
@@ -4858,7 +4861,7 @@
                 await commitChunks([
                     { key: 'system/init', data: { createdAt: now, createdBy: uid } },
                     { key: 'users/' + uid, data: { name, email, roleId: 'admin', active: true, createdAt: now, lastLoginAt: now } },
-                    { key: 'userDirectory/' + uid, data: { name, roleName: 'مدير النظام', active: true, isAdmin: true, isApprover: true, isComplaintMgr: true } },
+                    { key: 'userDirectory/' + uid, data: { name, roleName: 'مدير النظام', active: true, isAdmin: true, isApprover: true, isComplaintMgr: true, isReceptionTeam: true } },
                     ...docs.filter(o => o.key.startsWith('roles/') || o.key === 'settings/main')
                 ]);
                 initExists = true;
@@ -13403,15 +13406,33 @@
             if (!claimsCanDelete()) return toast('ليس لديك صلاحية الحذف', 'error');
             const c = factoryClaims.find(x => x.id === id);
             if (!c) return;
-            openConfirm({
-                title: 'حذف مطالبة / شكوى',
-                message: `هل تريد حذف المطالبة ${c.claimNo || c.id} الخاصة بالعميل «${c.customerName}» والمصنع «${c.factoryName}» نهائياً؟`,
-                danger: true,
-                onConfirm: () => {
+            openModal({
+                title: 'تأكيد حذف مطالبة / شكوى',
+                size: 'sm',
+                submitText: 'نعم، حذف نهائياً',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-900 space-y-1">
+                        <p class="font-black text-sm">هل أنت متأكد من حذف هذه الشكوى نهائياً؟</p>
+                        <p>رقم المطالبة: <b class="font-mono">${esc(c.claimNo || c.id)}</b></p>
+                        <p>المصنع: <b>${esc(c.factoryName || '—')}</b> · العميل: <b>${esc(c.customerName || '—')}</b></p>
+                    </div>
+                </div>`,
+                onSubmit: () => {
+                    if (!rtdb || !fbUser) { toast('لا يوجد اتصال بقاعدة البيانات حالياً', 'error'); return false; }
                     rtdb.ref('factoryClaims/' + id).remove().then(() => {
+                        factoryClaims = factoryClaims.filter(x => x.id !== id);
+                        claimsRepaint();
                         log('حذف شكوى مصنع', `${c.claimNo || id} — ${c.factoryName}`);
-                        toast('تم حذف المطالبة', 'info');
-                    }).catch(() => toast('تعذر الحذف', 'error'));
+                        toast('تم حذف الشكوى بنجاح ✓', 'success');
+                    }).catch(err => {
+                        console.error(err);
+                        if (/PERMISSION_DENIED/i.test(String(err && (err.code || err.message)))) {
+                            toast('ليس لديك صلاحية الحذف في قواعد Firebase — تأكد من نشر database.rules.json', 'error', null, 6000);
+                        } else {
+                            toast('تعذر حذف الشكوى: ' + (err && err.message ? err.message : ''), 'error');
+                        }
+                    });
+                    return true;
                 }
             });
         }
@@ -13819,12 +13840,19 @@
         let recPeriod = 'month'; // today | week | month | quarter | all
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
 
-        const recCanView      = () => isSystemAdmin() || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete');
-        const recCanCreate    = () => isSystemAdmin() || can('reception.create') || can('reception.manage');
+        const recCanView      = () => isSystemAdmin() || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep');
+        const recCanCreate    = () => isSystemAdmin() || can('reception.create') || can('reception.manage') || can('reception.ownRep');
         const recCanManage    = () => isSystemAdmin() || can('reception.manage');
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics') || can('reception.manage');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recOwnRepOnly   = () => !isSystemAdmin() && can('reception.ownRep') && !can('reception.manage') && !can('reception.analytics');
+        function recCanManageVisit(v) {
+            if (recCanManage()) return true;
+            if (!v || !can('reception.ownRep')) return false;
+            const myRepId = typeof visibleRepId === 'function' ? visibleRepId() : '';
+            const myUid = fbUser ? fbUser.uid : '';
+            return !!(myRepId && v.repId === myRepId) || !!(myUid && v.createdByUid === myUid);
+        }
 
         function recStart() {
             if (recStarted || !rtdb || !fbUser || !recCanView()) return;
@@ -13971,6 +13999,109 @@
                     toast('تعذر الحفظ: ' + (err.message || ''), 'error');
                 }
             });
+        }
+
+        // ---- Two-Way Instant Notifications (Reception <-> Sales Reps) ----
+        function recResolveRepUid(repId, repName = '') {
+            const reps = appData?.custReps || [];
+            const rep = repId ? reps.find(r => r.id === repId) : null;
+            if (rep && rep.uid) return rep.uid;
+            const users = (appData?.users || []).filter(u => u && u.active !== false);
+            if (repId) {
+                const byRep = users.find(u => u.repId === repId);
+                if (byRep && byRep.id) return byRep.id;
+            }
+            const rawName = String(rep?.name || repName || '').trim();
+            const key = typeof custRepNameKey === 'function' ? custRepNameKey(rawName) : rawName.replace(/\s+/g, ' ');
+            const nmLow = key.toLowerCase();
+            if (nmLow) {
+                // Search public colleague directory (available to ALL active roles, including Receptionists)
+                const dir = typeof directoryUsers === 'function' ? directoryUsers() : [];
+                const byDir = dir.find(u => {
+                    const uk = (typeof custRepNameKey === 'function' ? custRepNameKey(u.name) : String(u.name || '').trim().replace(/\s+/g, ' ')).toLowerCase();
+                    return uk === nmLow;
+                });
+                if (byDir && byDir.id) return byDir.id;
+                const byName = users.find(u => String(u.name || '').trim().replace(/\s+/g, ' ').toLowerCase() === nmLow);
+                if (byName && byName.id) return byName.id;
+            }
+            return '';
+        }
+
+        function recTeamUserIds() {
+            const meUid = fbUser ? fbUser.uid : '';
+            const out = new Set();
+            // 1. Public colleague directory (available to Sales Reps and all active users!)
+            const dir = typeof directoryUsers === 'function' ? directoryUsers() : [];
+            dir.forEach(u => {
+                if (!u || !u.id || u.id === meUid || u.active === false) return;
+                const rn = String(u.roleName || '');
+                const byRoleName = /خدمة\s*العملاء|الاستقبال|استقبال|سكرتار/i.test(rn);
+                if (u.isAdmin || u.isReceptionTeam || byRoleName) out.add(u.id);
+            });
+            // 2. Full users + roles map (when available to Admin / users.manage)
+            const rolesObj = (appData && appData.roles && typeof appData.roles === 'object') ? appData.roles : {};
+            const users = (appData?.users || []).filter(u => u && u.active !== false && u.id && u.id !== meUid);
+            users.forEach(u => {
+                const role = Array.isArray(rolesObj) ? rolesObj.find(r => r && r.id === u.roleId) : rolesObj[u.roleId];
+                const isAdm = u.roleId === 'admin' || !!(role && role.locked);
+                const perms = Array.isArray(role?.permissions) ? role.permissions : [];
+                const isCsStaff = perms.includes('reception.manage') || perms.includes('reception.analytics')
+                    || (perms.includes('reception.create') && !perms.includes('reception.ownRep'));
+                if (isAdm || isCsStaff) out.add(u.id);
+            });
+            return [...out];
+        }
+
+        function recSendTwoWayNotifs(obj, { isNew = false, prevRepId = '', statusChanged = false } = {}) {
+            if (!rtdb || !fbUser || !obj) return { notifiedRep: false, notifiedTeamCount: 0 };
+            const meUid = fbUser.uid;
+            const myRep = typeof currentRepRecord === 'function' ? currentRepRecord() : null;
+            const actorIsRep = !!(myRep || recOwnRepOnly());
+            const ints = Array.isArray(obj.interests) && obj.interests.length ? obj.interests.join('، ') : '';
+            const summary = `${obj.customerName || ''} (${obj.phone || '—'})${obj.requestedDetails ? ' · ' + obj.requestedDetails : (ints ? ' · ' + ints : '')} · ${(REC_TEMP[obj.temperature] || REC_TEMP.warm).label}`;
+
+            let notifiedRep = false;
+            let notifiedTeamCount = 0;
+
+            // Direction 1: Reception / Admin assigns a Sales Rep -> instant alert to that Rep!
+            if (obj.repId && (isNew || obj.repId !== prevRepId)) {
+                const repUid = recResolveRepUid(obj.repId, obj.repName);
+                if (repUid && repUid !== meUid) {
+                    notifyUser(repUid, {
+                        id: 'recRep-' + obj.id + '-' + Date.now().toString(36),
+                        verb: 'حوّل لك زائر معرض للمتابعة',
+                        kind: 'خدمة العملاء / استقبال الزوار',
+                        detail: summary,
+                        target: { col: 'reception', id: obj.id }
+                    });
+                    notifiedRep = true;
+                }
+            }
+
+            // Direction 2: Sales Rep registers a new visitor (or updates outcome) -> instant alert to Customer Service / Reception team!
+            if (actorIsRep && (isNew || statusChanged)) {
+                const teamIds = recTeamUserIds();
+                const repLabel = myRep?.name || obj.repName || currentUser()?.name || 'المندوب';
+                const verb = isNew
+                    ? 'سجّل زائر معرض جديد (من المندوب)'
+                    : `حدّث نتيجة زائر ← ${(REC_STATUS[obj.status] || REC_STATUS.in_showroom).label}`;
+                const extra = (!isNew && obj.status === 'not_bought' && obj.lossReason)
+                    ? ` · السبب: ${obj.lossReason}`
+                    : (!isNew && obj.status === 'bought' && numOr0(obj.purchaseAmt) > 0 ? ` · قيمة الشراء: ${fmtMoney(obj.purchaseAmt)}` : '');
+                teamIds.forEach(uid => {
+                    notifyUser(uid, {
+                        id: 'recTeam-' + obj.id + '-' + uid + '-' + Date.now().toString(36),
+                        verb,
+                        kind: 'خدمة العملاء / استقبال الزوار',
+                        detail: `المندوب ${repLabel}: ${summary}${extra}`,
+                        target: { col: 'reception', id: obj.id }
+                    });
+                    notifiedTeamCount++;
+                });
+            }
+
+            return { notifiedRep, notifiedTeamCount };
         }
 
         // ---- HIGH-THINKING ANALYTICS ENGINES ----
@@ -14212,17 +14343,19 @@
         // ---- Modals: Check-In / Edit, Quick Convert (Bought), Quick Lost (Reason), Detail + Follow-Up Log ----
         function openRecVisitModal(id = null) {
             const existing = id ? receptionVisits.find(x => x.id === id) : null;
-            if (existing && !recCanManage()) return toast('ليس لديك صلاحية تعديل الزيارة', 'error');
+            if (existing && !recCanManageVisit(existing)) return toast('ليس لديك صلاحية تعديل الزيارة', 'error');
             if (!existing && !recCanCreate()) return toast('ليس لديك صلاحية تسجيل زائر جديد', 'error');
+            const myRep = typeof currentRepRecord === 'function' ? currentRepRecord() : null;
             const v = existing || {
                 visitDate: todayISO(), customerName: '', phone: '', visitorType: REC_VISITOR_TYPES[0],
                 source: REC_SOURCES[0], interests: ['سيراميك أرضيات'], requestedDetails: '',
-                estArea: '', estBudget: '', repId: '', repName: '', temperature: 'warm',
+                estArea: '', estBudget: '', repId: myRep ? myRep.id : '', repName: myRep ? myRep.name : '', temperature: 'warm',
                 status: 'in_showroom', purchaseAmt: 0, invoiceNo: '', lossReason: '', missedProduct: '',
                 nextFollowUp: addDays(todayISO(), 3), notes: ''
             };
             const reps = [...(appData?.custReps || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
             const selInts = new Set(Array.isArray(v.interests) ? v.interests : []);
+            const lockRepSelect = !!(myRep && recOwnRepOnly());
 
             openModal({
                 title: existing ? `تعديل ملف الزائر ${esc(v.visitNo || v.id)}` : 'تسجيل زائر جديد في المعرض',
@@ -14237,7 +14370,9 @@
                             ${field('تاريخ الزيارة *', `<input name="visitDate" type="date" required value="${esc(v.visitDate || todayISO())}" class="${INPUT_CLS}">`)}
                             ${field('نوع الزائر', `<select name="visitorType" class="${INPUT_CLS}">${REC_VISITOR_TYPES.map(t => `<option value="${esc(t)}" ${v.visitorType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`)}
                             ${field('كيف عرف عن الشركة؟ (المصدر)', `<select name="source" class="${INPUT_CLS}">${REC_SOURCES.map(s => `<option value="${esc(s)}" ${v.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`)}
-                            ${field('المندوب المرافق بالمعرض', `<select name="repId" class="${INPUT_CLS}"><option value="">— استقبال مباشر / بدون مندوب —</option>${reps.map(r => `<option value="${esc(r.id)}" ${v.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`)}
+                            ${lockRepSelect
+                                ? field('المندوب المسجّل للزيارة', `<input type="hidden" name="repId" value="${esc(myRep.id)}"><input type="text" readonly value="${esc(myRep.name)}" class="${INPUT_CLS} bg-slate-100 font-bold">`)
+                                : field('المندوب المرافق بالمعرض (يُرسل له إشعار فوري 🔔)', `<select name="repId" class="${INPUT_CLS}"><option value="">— استقبال مباشر / بدون مندوب —</option>${reps.map(r => `<option value="${esc(r.id)}" ${v.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`)}
                         </div>
                         <div id="recPhoneLookupBox" class="hidden rounded-xl bg-amber-50 border-2 border-amber-300 px-3 py-2 text-xs text-amber-900 space-y-1"></div>
                     </div>
@@ -14284,13 +14419,15 @@
                     if (status === 'not_bought' && !lossReason) { toast('يرجى تحديد سبب عدم الشراء لتسجيل التحليل بدقة', 'error'); return false; }
                     const repId = String(fd.get('repId') || '');
                     const rep = reps.find(r => r.id === repId);
+                    const prevRepId = existing ? (existing.repId || '') : '';
+                    const statusChanged = !!(existing && existing.status !== status);
                     const interests = fd.getAll('interests').map(String).filter(Boolean);
                     const nowIso = new Date().toISOString();
                     const actor = currentUser()?.name || 'الاستقبال';
                     const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
                     if (!existing) {
-                        hist.unshift({ t: nowIso, by: actor, action: 'تسجيل زيارة بالمعرض', note: `${v.source || fd.get('source')}${rep ? ' — المندوب: ' + rep.name : ''}` });
-                    } else if (existing.status !== status) {
+                        hist.unshift({ t: nowIso, by: actor, action: 'تسجيل زيارة بالمعرض', note: `${fd.get('source') || v.source}${rep ? ' — المندوب: ' + rep.name : ''}` });
+                    } else if (statusChanged) {
                         hist.unshift({ t: nowIso, by: actor, action: `تحديث النتيجة ← ${(REC_STATUS[status] || REC_STATUS.in_showroom).label}`, note: lossReason || (status === 'bought' ? `مشتريات ${fmtMoney(numOr0(fd.get('purchaseAmt')))}` : '') });
                     }
                     const obj = {
@@ -14322,7 +14459,15 @@
                         followUps: hist.slice(0, 40)
                     };
                     recSaveOne(obj, existing ? 'تعديل ملف زائر معرض' : 'تسجيل زائر معرض جديد');
-                    toast(existing ? 'تم حفظ التعديلات بنجاح' : `تم تسجيل الزائر ${obj.customerName} (${obj.visitNo})`, 'success');
+                    const nRes = recSendTwoWayNotifs(obj, { isNew: !existing, prevRepId, statusChanged });
+                    const nMsg = nRes.notifiedRep && nRes.notifiedTeamCount
+                        ? ` · تم إرسال إشعار فوري للمندوب وقسم خدمة العملاء 🔔`
+                        : nRes.notifiedRep
+                            ? ` · تم إرسال إشعار فوري للمندوب أ/ ${obj.repName} 🔔`
+                            : nRes.notifiedTeamCount
+                                ? ` · تم إرسال إشعار فوري لقسم خدمة العملاء والاستقبال 🔔`
+                                : '';
+                    toast((existing ? 'تم حفظ التعديلات بنجاح' : `تم تسجيل الزائر ${obj.customerName} (${obj.visitNo})`) + nMsg, 'success', null, 5000);
                     return true;
                 }
             });
@@ -14333,9 +14478,8 @@
         }
 
         function openRecQuickBoughtModal(id) {
-            if (!recCanManage()) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             const v = receptionVisits.find(x => x.id === id);
-            if (!v) return;
+            if (!v || !recCanManageVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             const { custInvoices } = recLookupPhoneHistory(v.phone);
             const latestInv = custInvoices[0];
             openModal({
@@ -14355,7 +14499,9 @@
                     const nowIso = new Date().toISOString();
                     const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
                     hist.unshift({ t: nowIso, by: currentUser()?.name || 'الاستقبال', action: 'تم التحويل لمشتري ✓', note: `قيمة ${fmtMoney(amt)}${inv ? ' · فاتورة ' + inv : ''}${note ? ' — ' + note : ''}` });
-                    recSaveOne({ ...v, status: 'bought', purchaseAmt: amt, invoiceNo: inv, boughtAt: nowIso, lossReason: '', nextFollowUp: '', followUps: hist.slice(0, 40) }, 'تحويل زائر معرض لمشتري', `${v.customerName} — ${fmtMoney(amt)}`);
+                    const updated = { ...v, status: 'bought', purchaseAmt: amt, invoiceNo: inv, boughtAt: nowIso, lossReason: '', nextFollowUp: '', followUps: hist.slice(0, 40) };
+                    recSaveOne(updated, 'تحويل زائر معرض لمشتري', `${v.customerName} — ${fmtMoney(amt)}`);
+                    recSendTwoWayNotifs(updated, { isNew: false, prevRepId: v.repId || '', statusChanged: true });
                     toast(`مبروك! تم تسجيل ${v.customerName} كمشتري ✓`, 'success');
                     return true;
                 }
@@ -14363,9 +14509,8 @@
         }
 
         function openRecQuickLostModal(id) {
-            if (!recCanManage()) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             const v = receptionVisits.find(x => x.id === id);
-            if (!v) return;
+            if (!v || !recCanManageVisit(v)) return toast('ليس لديك صلاحية تحديث النتيجة', 'error');
             openModal({
                 title: `تسجيل سبب عدم الشراء — ${esc(v.customerName)}`,
                 size: 'md',
@@ -14384,7 +14529,9 @@
                     const nowIso = new Date().toISOString();
                     const hist = Array.isArray(v.followUps) ? [...v.followUps] : [];
                     hist.unshift({ t: nowIso, by: currentUser()?.name || 'الاستقبال', action: 'لم يشترِ ✕', note: `${reason}${mp ? ' · ' + mp : ''}${note ? ' — ' + note : ''}` });
-                    recSaveOne({ ...v, status: 'not_bought', lossReason: reason, missedProduct: mp || v.missedProduct || '', nextFollowUp: '', followUps: hist.slice(0, 40) }, 'تسجيل سبب عدم شراء زائر', `${v.customerName} — ${reason}`);
+                    const updated = { ...v, status: 'not_bought', lossReason: reason, missedProduct: mp || v.missedProduct || '', nextFollowUp: '', followUps: hist.slice(0, 40) };
+                    recSaveOne(updated, 'تسجيل سبب عدم شراء زائر', `${v.customerName} — ${reason}`);
+                    recSendTwoWayNotifs(updated, { isNew: false, prevRepId: v.repId || '', statusChanged: true });
                     toast('تم حفظ سبب عدم الشراء في سجل التحليلات', 'info');
                     return true;
                 }
@@ -14399,6 +14546,7 @@
             const { prevVisits, custInvoices } = recLookupPhoneHistory(v.phone, v.id);
             const hist = Array.isArray(v.followUps) ? v.followUps : [];
             const vid = esc(v.id);
+            const canEditThis = recCanManageVisit(v);
             openModal({
                 title: `ملف الزائر ${esc(v.customerName)} (${esc(v.visitNo || v.id)})`,
                 size: 'xl',
@@ -14413,9 +14561,9 @@
                         </div>
                         <div class="flex flex-wrap gap-1.5">
                             <button type="button" onclick="closeModal();openRecWaPickerModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>رسائل واتساب</button>
-                            ${recCanManage() && v.status !== 'bought' ? `<button type="button" onclick="closeModal();openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>` : ''}
-                            ${recCanManage() && v.status !== 'not_bought' ? `<button type="button" onclick="closeModal();openRecQuickLostModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
-                            ${recCanManage() ? `<button type="button" onclick="closeModal();openRecVisitModal('${vid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-pen"></i> تعديل</button>` : ''}
+                            ${canEditThis && v.status !== 'bought' ? `<button type="button" onclick="closeModal();openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-check me-1"></i>اشترى ✓</button>` : ''}
+                            ${canEditThis && v.status !== 'not_bought' ? `<button type="button" onclick="closeModal();openRecQuickLostModal('${vid}')" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>لم يشترِ</button>` : ''}
+                            ${canEditThis ? `<button type="button" onclick="closeModal();openRecVisitModal('${vid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-pen"></i> تعديل</button>` : ''}
                         </div>
                     </div>
 
@@ -14437,7 +14585,7 @@
                         </div>
                     </div>
 
-                    ${recCanManage() ? `<div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                    ${canEditThis ? `<div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
                         <p class="text-xs font-black text-slate-800"><i class="fa-solid fa-phone-volume text-brand-600 me-1"></i>تسجيل محاولة متابعة جديدة (اتصال / واتساب)</p>
                         <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
                             <select id="recFuAction" class="${INPUT_CLS} text-xs">
@@ -14465,9 +14613,8 @@
         }
 
         function recAddFollowUp(id) {
-            if (!recCanManage()) return;
             const v = receptionVisits.find(x => x.id === id);
-            if (!v) return;
+            if (!v || !recCanManageVisit(v)) return;
             const action = String(el('recFuAction')?.value || 'متابعة');
             const note = String(el('recFuNote')?.value || '').trim();
             const nextDate = String(el('recFuNext')?.value || '');
@@ -14485,15 +14632,28 @@
             if (!recCanDelete()) return toast('ليس لديك صلاحية الحذف', 'error');
             const v = receptionVisits.find(x => x.id === id);
             if (!v) return;
-            openConfirm({
-                title: 'حذف سجل زائر',
-                message: `هل تريد حذف سجل الزائر «${v.customerName}» (${v.visitNo || v.id}) نهائياً؟`,
-                danger: true,
-                onConfirm: () => {
+            openModal({
+                title: 'تأكيد حذف سجل زائر',
+                size: 'sm',
+                submitText: 'نعم، حذف نهائياً',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-900 space-y-1">
+                        <p class="font-black text-sm">هل أنت متأكد من حذف سجل هذا الزائر نهائياً؟</p>
+                        <p>الزائر: <b>${esc(v.customerName || '—')}</b> (${esc(v.visitNo || v.id)})</p>
+                    </div>
+                </div>`,
+                onSubmit: () => {
+                    if (!rtdb || !fbUser) { toast('لا يوجد اتصال بقاعدة البيانات حالياً', 'error'); return false; }
                     rtdb.ref('receptionVisits/' + id).remove().then(() => {
+                        receptionVisits = receptionVisits.filter(x => x.id !== id);
+                        recRepaint();
                         log('حذف سجل زائر معرض', `${v.customerName}`);
-                        toast('تم حذف سجل الزائر', 'info');
-                    }).catch(() => toast('تعذر الحذف', 'error'));
+                        toast('تم حذف سجل الزائر بنجاح ✓', 'success');
+                    }).catch(err => {
+                        console.error(err);
+                        toast('تعذر حذف سجل الزائر: ' + (err && err.message ? err.message : ''), 'error');
+                    });
+                    return true;
                 }
             });
         }
@@ -14631,11 +14791,11 @@
                                     </td>
                                     <td class="p-3 whitespace-nowrap text-center">
                                         <div class="inline-flex items-center gap-1">
-                                            ${recCanManage() && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" title="تحويل لمشتري ✓" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اشترى ✓</button>` : ''}
-                                            ${recCanManage() && v.status !== 'not_bought' && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" title="تسجيل لم يشترِ + السبب" class="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-black cursor-pointer">لم يشترِ</button>` : ''}
+                                            ${recCanManageVisit(v) && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" title="تحويل لمشتري ✓" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                            ${recCanManageVisit(v) && v.status !== 'not_bought' && v.status !== 'bought' ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" title="تسجيل لم يشترِ + السبب" class="px-2 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[11px] font-black cursor-pointer">لم يشترِ</button>` : ''}
                                             <button type="button" onclick="openRecWaPickerModal('${vid}')" title="رسائل واتساب ذكية" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
                                             <button type="button" onclick="openRecDetailModal('${vid}')" title="الملف وسجل المتابعات" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
-                                            ${recCanManage() ? `<button type="button" onclick="openRecVisitModal('${vid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                            ${recCanManageVisit(v) ? `<button type="button" onclick="openRecVisitModal('${vid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
                                             ${recCanDelete() ? `<button type="button" onclick="deleteRecVisit('${vid}')" title="حذف" class="${BTN_ICON} text-rose-500 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                                         </div>
                                     </td>
@@ -14669,8 +14829,8 @@
                                 <button type="button" onclick="openRecWaPickerModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب</button>
                                 <a href="tel:${esc(v.phone)}" class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-extrabold"><i class="fa-solid fa-phone me-1"></i>اتصال</a>
                                 <button type="button" onclick="openRecDetailModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold cursor-pointer">تسجيل نتيجة المتابعة</button>
-                                ${recCanManage() ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black cursor-pointer">اشترى ✓</button>` : ''}
-                                ${recCanManage() ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-black cursor-pointer">لم يشترِ</button>` : ''}
+                                ${recCanManageVisit(v) ? `<button type="button" onclick="openRecQuickBoughtModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black cursor-pointer">اشترى ✓</button>` : ''}
+                                ${recCanManageVisit(v) ? `<button type="button" onclick="openRecQuickLostModal('${vid}')" class="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-black cursor-pointer">لم يشترِ</button>` : ''}
                             </div>
                         </div>`;
                     }).join('')}</div>
@@ -26424,5 +26584,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6221588bda0078b',t:'MTc5NTk2MDI1NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6221588bda0078b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6227711593ac0ae',t:'MTc5NTk2NDI0OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6227711593ac0ae',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
