@@ -15220,11 +15220,16 @@
         // Strict server-side isolation: employees with hr.self read ONLY /hrSelf/{uid}
         // =========================================================================
         const HR_CATEGORIES = {
-            admin:     { label: 'إداري / مكتب',       ic: 'fa-building-user', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
-            sales:     { label: 'مندوب مبيعات',       ic: 'fa-user-tie',      cls: 'bg-sky-100 text-sky-800 border-sky-200' },
-            driver:    { label: 'سائق / توزيع ونقل',   ic: 'fa-truck',         cls: 'bg-amber-100 text-amber-900 border-amber-300' },
-            warehouse: { label: 'عامل مخزن / تحميل',  ic: 'fa-boxes-stacked', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+            sales:      { label: 'مندوب مبيعات',               short: 'مناديب',    ic: 'fa-user-tie',       cls: 'bg-sky-100 text-sky-800 border-sky-200',         hasVehicle: false, hasNightShift: false, hasSalesCalc: true,  hasTrips: false, hasWorkExcellence: false, hasExtraIncentive: false },
+            warehouse:  { label: 'عامل مخزن / تحميل',          short: 'المخازن',   ic: 'fa-boxes-stacked',  cls: 'bg-emerald-100 text-emerald-800 border-emerald-200', hasVehicle: false, hasNightShift: true,  hasSalesCalc: false, hasTrips: false, hasWorkExcellence: true,  hasExtraIncentive: false },
+            driver:     { label: 'سائق / توزيع ونقل',          short: 'السائقين',  ic: 'fa-truck',          cls: 'bg-amber-100 text-amber-900 border-amber-300',   hasVehicle: true,  hasNightShift: true,  hasSalesCalc: false, hasTrips: true,  hasWorkExcellence: true,  hasExtraIncentive: false },
+            data_entry: { label: 'إدخال بيانات (Data Entry)',  short: 'داتا إنتري', ic: 'fa-keyboard',      cls: 'bg-violet-100 text-violet-800 border-violet-200', hasVehicle: false, hasNightShift: false, hasSalesCalc: false, hasTrips: false, hasWorkExcellence: false, hasExtraIncentive: true  },
+            cashier:    { label: 'خزينة ومحاسبة',              short: 'الخزينة',   ic: 'fa-vault',          cls: 'bg-teal-100 text-teal-800 border-teal-200',      hasVehicle: false, hasNightShift: false, hasSalesCalc: false, hasTrips: false, hasWorkExcellence: false, hasExtraIncentive: true  },
+            security:   { label: 'أمن وحراسة',                 short: 'الأمن',     ic: 'fa-shield-halved',  cls: 'bg-slate-200 text-slate-800 border-slate-300',   hasVehicle: false, hasNightShift: true,  hasSalesCalc: false, hasTrips: false, hasWorkExcellence: true,  hasExtraIncentive: false },
+            services:   { label: 'الضيافة والبوفيه والنظافة',  short: 'بوفيه ونظافة', ic: 'fa-mug-hot',     cls: 'bg-pink-100 text-pink-800 border-pink-200',      hasVehicle: false, hasNightShift: false, hasSalesCalc: false, hasTrips: false, hasWorkExcellence: true,  hasExtraIncentive: true  },
+            admin:      { label: 'إداري / استقبال ومعرض',      short: 'إدارة',     ic: 'fa-building-user',  cls: 'bg-indigo-100 text-indigo-800 border-indigo-200', hasVehicle: false, hasNightShift: false, hasSalesCalc: false, hasTrips: false, hasWorkExcellence: false, hasExtraIncentive: true  }
         };
+        const HR_CAT_META = cat => HR_CATEGORIES[cat] || HR_CATEGORIES.admin;
         const HR_EMP_STATUS = {
             active:   { label: 'على رأس العمل', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
             vacation: { label: 'في إجازة',      cls: 'bg-amber-100 text-amber-800 border-amber-200' },
@@ -15240,20 +15245,26 @@
         };
         const HR_MOV_TYPES = {
             // Additions (+)
-            night_shift:          { dir: 'add', label: 'حافز سهرة مخزن / عمل ليلي 🌙', group: 'night',      cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
-            driver_trip:          { dir: 'add', label: 'بدل نقلات / رحلات سائق 🚛',   group: 'driver',     cls: 'bg-amber-100 text-amber-900 border-amber-200' },
-            incentive:            { dir: 'add', label: 'حافز أداء / مكافأة 🏆',        group: 'incentive',  cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
-            commission:           { dir: 'add', label: 'عمولة مبيعات / تحصيل 💰',      group: 'commission', cls: 'bg-teal-100 text-teal-800 border-teal-200' },
-            other_add:            { dir: 'add', label: 'بدل / مستحق إضافي ➕',         group: 'other_add',  cls: 'bg-sky-100 text-sky-800 border-sky-200' },
+            ceramic_incentive:    { dir: 'add', label: 'حافز مبيعات السيراميك (أمتار × ج.م) 🧱', group: 'commission', cats: ['sales'], cls: 'bg-sky-100 text-sky-800 border-sky-200' },
+            sanitary_incentive:   { dir: 'add', label: 'حافز الأدوات الصحية (نسبة %) 🚿',        group: 'commission', cats: ['sales'], cls: 'bg-cyan-100 text-cyan-800 border-cyan-200' },
+            doors_incentive:      { dir: 'add', label: 'حافز مبيعات الأبواب (عدد × ج.م) 🚪',     group: 'commission', cats: ['sales'], cls: 'bg-blue-100 text-blue-800 border-blue-200' },
+            night_shift:          { dir: 'add', label: 'سهرة / عمل يوم إجازة 🌙',                group: 'night',      cats: ['warehouse', 'driver', 'security'], cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+            work_excellence:      { dir: 'add', label: 'مكافأة شغل أفضل / تميّز أداء ⭐',        group: 'incentive',  cats: ['warehouse', 'driver', 'security', 'services'], cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+            driver_trip:          { dir: 'add', label: 'بدل نقلات / رحلات سائق 🚛',              group: 'driver',     cats: ['driver'], cls: 'bg-amber-100 text-amber-900 border-amber-200' },
+            extra_incentive:      { dir: 'add', label: 'حافز إضافي ✨',                          group: 'incentive',  cats: ['data_entry', 'cashier', 'admin', 'services', 'sales', 'warehouse', 'driver', 'security'], cls: 'bg-violet-100 text-violet-800 border-violet-200' },
+            incentive:            { dir: 'add', label: 'حافز أداء / مكافأة عامة 🏆',             group: 'incentive',  cats: null, cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+            commission:           { dir: 'add', label: 'عمولة مبيعات / تحصيل 💰',                group: 'commission', cats: ['sales', 'admin', 'cashier'], cls: 'bg-teal-100 text-teal-800 border-teal-200' },
+            other_add:            { dir: 'add', label: 'بدل / مستحق إضافي آخر ➕',               group: 'other_add',  cats: null, cls: 'bg-sky-100 text-sky-800 border-sky-200' },
             // Deductions (-)
-            late_pen:             { dir: 'ded', label: 'خصم تأخير إضافي ⏰',           group: 'late',       cls: 'bg-amber-100 text-amber-900 border-amber-300' },
-            absent_unexcused_pen: { dir: 'ded', label: 'خصم غياب بدون إذن 🚨',         group: 'unexcused',  cls: 'bg-rose-100 text-rose-800 border-rose-300' },
-            absent_excused_pen:   { dir: 'ded', label: 'خصم غياب بإذن 📄',             group: 'excused',    cls: 'bg-orange-100 text-orange-800 border-orange-200' },
-            penalty:              { dir: 'ded', label: 'جزاء إداري / مخالفة ⚠️',       group: 'penalty',    cls: 'bg-rose-100 text-rose-800 border-rose-200' },
-            damage:               { dir: 'ded', label: 'عجز عهدة / تلف / مخالفة مرور', group: 'damage',     cls: 'bg-red-100 text-red-800 border-red-200' },
-            other_ded:            { dir: 'ded', label: 'خصم إضافي آخر ➖',             group: 'other_ded',  cls: 'bg-slate-200 text-slate-800 border-slate-300' }
+            late_pen:             { dir: 'ded', label: 'خصم تأخير إضافي ⏰',                     group: 'late',       cats: null, cls: 'bg-amber-100 text-amber-900 border-amber-300' },
+            absent_unexcused_pen: { dir: 'ded', label: 'خصم غياب بدون إذن 🚨',                   group: 'unexcused',  cats: null, cls: 'bg-rose-100 text-rose-800 border-rose-300' },
+            absent_excused_pen:   { dir: 'ded', label: 'خصم غياب بإذن 📄',                       group: 'excused',    cats: null, cls: 'bg-orange-100 text-orange-800 border-orange-200' },
+            penalty:              { dir: 'ded', label: 'جزاء إداري / مخالفة ⚠️',                 group: 'penalty',    cats: null, cls: 'bg-rose-100 text-rose-800 border-rose-200' },
+            damage:               { dir: 'ded', label: 'عجز عهدة / تلف / مخالفة مرور',          group: 'damage',     cats: null, cls: 'bg-red-100 text-red-800 border-red-200' },
+            other_ded:            { dir: 'ded', label: 'خصم إضافي آخر ➖',                       group: 'other_ded',  cats: null, cls: 'bg-slate-200 text-slate-800 border-slate-300' }
         };
         const HR_PAY_METHODS = ['نقدي (خزينة)', 'تحويل بنكي', 'إنستاباي', 'محفظة إلكترونية'];
+        const HR_WEEKDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
         const HR_DEFAULT_CFG = {
             workDaysPerMonth: 30,
             workHoursPerDay: 8,
@@ -15263,7 +15274,10 @@
             absentExcusedMult: 1,
             absentUnexcusedMult: 2,
             defaultNightShiftRate: 150,
-            defaultTripRate: 100
+            defaultTripRate: 100,
+            ceramicRatePerSqm: 2,
+            sanitaryPercent: 0.5,
+            doorRatePerUnit: 100
         };
 
         // HR Live State
@@ -15599,28 +15613,84 @@
             };
         }
 
-        // ---- Automatic Isolated Sync to /hrSelf/{linkedUid} ----
-        function hrSyncEmployeeSelf(empId, ym = hrCurMonth()) {
-            if (!rtdb || !fbUser) return Promise.resolve();
-            const emp = hrEmployees.find(x => x.id === empId);
-            if (!emp || !emp.linkedUid) return Promise.resolve();
-            const uid = String(emp.linkedUid).trim();
-            if (!uid) return Promise.resolve();
-            const m = String(ym || hrCurMonth());
-            const calc = hrComputeEmpMonth(emp, m);
-            const profile = {
+        function hrEmpCeramicRate(emp, cfg = hrConfig) {
+            return numOr0(emp?.ceramicRate) > 0 ? r2(numOr0(emp.ceramicRate)) : r2(numOr0(cfg.ceramicRatePerSqm) || 2);
+        }
+        function hrEmpSanitaryPct(emp, cfg = hrConfig) {
+            return numOr0(emp?.sanitaryPercent) > 0 ? numOr0(emp.sanitaryPercent) : (numOr0(cfg.sanitaryPercent) || 0.5);
+        }
+        function hrEmpDoorRate(emp, cfg = hrConfig) {
+            return numOr0(emp?.doorRate) > 0 ? r2(numOr0(emp.doorRate)) : r2(numOr0(cfg.doorRatePerUnit) || 100);
+        }
+        function hrRandomToken(len = 24) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+            const arr = new Uint8Array(len);
+            if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(arr);
+            else for (let i = 0; i < len; i++) arr[i] = Math.floor(Math.random() * 256);
+            return Array.from(arr, b => chars[b % chars.length]).join('');
+        }
+        async function hrSha256Hex(str) {
+            const input = String(str || '');
+            if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+                try {
+                    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+                    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+                } catch (e) {}
+            }
+            // Deterministic fallback hash if crypto.subtle is unavailable on non-HTTPS localhost
+            let h1 = 0xdeadbeef ^ input.length, h2 = 0x41c6ce57 ^ input.length;
+            for (let i = 0; i < input.length; i++) {
+                const ch = input.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return ((h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0')).repeat(2);
+        }
+        function hrPublicSlipUrl(token) {
+            const base = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+                ? `${location.origin}${location.pathname}`
+                : 'https://alikhalfali1.github.io/List-of-Factories/';
+            return `${base}#hr-slip/${encodeURIComponent(String(token || ''))}`;
+        }
+
+        function hrBuildIsolatedProfile(emp) {
+            return {
                 empId: emp.id, empCode: emp.empCode || '', name: emp.name || '',
                 category: emp.category || 'admin', jobTitle: emp.jobTitle || '',
                 department: emp.department || '', hireDate: emp.hireDate || '',
+                weeklyOffDay: emp.weeklyOffDay || '',
                 status: emp.status || 'active', baseSalary: r2(numOr0(emp.baseSalary)),
                 allowTransport: r2(numOr0(emp.allowTransport)), allowHousing: r2(numOr0(emp.allowHousing)),
                 allowNature: r2(numOr0(emp.allowNature)), dailyRate: hrDailyRate(emp),
                 nightShiftRate: hrEmpNightRate(emp), tripRate: hrEmpTripRate(emp),
+                systemName: appData?.settings?.systemName || 'مؤسسة الرحمة',
                 updatedAt: new Date().toISOString()
             };
+        }
+
+        // ---- Automatic Isolated Sync to /hrSelf/{linkedUid} AND /hrPublicSlips/{mobileSlipKey} ----
+        function hrSyncEmployeeSelf(empId, ym = hrCurMonth()) {
+            if (!rtdb || !fbUser) return Promise.resolve();
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return Promise.resolve();
+            const uid = String(emp.linkedUid || '').trim();
+            const slipKey = String(emp.mobileSlipKey || '').trim();
+            if (!uid && !slipKey) return Promise.resolve();
+            const m = String(ym || hrCurMonth());
+            const calc = hrComputeEmpMonth(emp, m);
+            const profile = hrBuildIsolatedProfile(emp);
+            const now = new Date().toISOString();
             const updates = {};
-            updates[`hrSelf/${uid}/profile`] = profile;
-            updates[`hrSelf/${uid}/months/${m}`] = { ...calc, syncedAt: new Date().toISOString() };
+            if (uid) {
+                updates[`hrSelf/${uid}/profile`] = profile;
+                updates[`hrSelf/${uid}/months/${m}`] = { ...calc, syncedAt: now };
+            }
+            if (slipKey) {
+                updates[`hrPublicSlips/${slipKey}/profile`] = profile;
+                updates[`hrPublicSlips/${slipKey}/months/${m}`] = { ...calc, syncedAt: now };
+            }
             return rtdb.ref().update(updates).catch(err => console.warn('hrSelf sync err:', err));
         }
 
@@ -15630,21 +15700,20 @@
             const updates = {};
             const now = new Date().toISOString();
             hrEmployees.forEach(emp => {
-                if (!emp || !emp.linkedUid) return;
-                const uid = String(emp.linkedUid).trim();
-                if (!uid) return;
+                if (!emp) return;
+                const uid = String(emp.linkedUid || '').trim();
+                const slipKey = String(emp.mobileSlipKey || '').trim();
+                if (!uid && !slipKey) return;
                 const calc = hrComputeEmpMonth(emp, m);
-                updates[`hrSelf/${uid}/profile`] = {
-                    empId: emp.id, empCode: emp.empCode || '', name: emp.name || '',
-                    category: emp.category || 'admin', jobTitle: emp.jobTitle || '',
-                    department: emp.department || '', hireDate: emp.hireDate || '',
-                    status: emp.status || 'active', baseSalary: r2(numOr0(emp.baseSalary)),
-                    allowTransport: r2(numOr0(emp.allowTransport)), allowHousing: r2(numOr0(emp.allowHousing)),
-                    allowNature: r2(numOr0(emp.allowNature)), dailyRate: hrDailyRate(emp),
-                    nightShiftRate: hrEmpNightRate(emp), tripRate: hrEmpTripRate(emp),
-                    updatedAt: now
-                };
-                updates[`hrSelf/${uid}/months/${m}`] = { ...calc, syncedAt: now };
+                const profile = hrBuildIsolatedProfile(emp);
+                if (uid) {
+                    updates[`hrSelf/${uid}/profile`] = profile;
+                    updates[`hrSelf/${uid}/months/${m}`] = { ...calc, syncedAt: now };
+                }
+                if (slipKey) {
+                    updates[`hrPublicSlips/${slipKey}/profile`] = profile;
+                    updates[`hrPublicSlips/${slipKey}/months/${m}`] = { ...calc, syncedAt: now };
+                }
             });
             if (!Object.keys(updates).length) return Promise.resolve();
             return rtdb.ref().update(updates).catch(err => console.warn('hrSelf bulk sync err:', err));
@@ -15863,55 +15932,110 @@
             toast(`تم تصدير ملف رواتب شهر ${hrMonthLabel(ym)} بنجاح ✓`, 'success');
         }
 
-        // ---- Modals: Add/Edit Employee, Attendance, Movements, Bulk Night Shift, Advances, Payroll Pay, Settings ----
-        function openHrEmployeeModal(id = null) {
+        // ---- Modals: Dynamic Add/Edit Employee, Import Reps, Sales Incentive Calculator, Mobile PIN Slip ----
+        function hrEmpModalCategoryChanged() {
+            const cat = el('hrEmpCatSel')?.value || 'admin';
+            const meta = HR_CAT_META(cat);
+            const vehBox = el('hrEmpDriverFields');
+            const nightBox = el('hrEmpNightFields');
+            const salesBox = el('hrEmpSalesFields');
+            const extraHint = el('hrEmpExtraHint');
+            if (vehBox) vehBox.classList.toggle('hidden', !meta.hasVehicle);
+            if (nightBox) nightBox.classList.toggle('hidden', !meta.hasNightShift);
+            if (salesBox) salesBox.classList.toggle('hidden', !meta.hasSalesCalc);
+            if (extraHint) {
+                const hints = {
+                    sales: 'للمندوب: تُحسب حوافز السيراميك (أمتار × ج.م) والأدوات الصحية (%) والأبواب (عدد × ج.م) تلقائياً من «حاسبة حوافز المناديب 🧮».',
+                    warehouse: 'لعامل المخزن: يُحسب له بدل السهرات وعمل يوم الإجازة الأسبوعية (مثل الأحد) + مكافأة الشغل الأفضل.',
+                    driver: 'للسائق: تظهر له بيانات السيارة والرخصة وبدل النقلة/الرحلة بالإضافة إلى السهرات الليلية.',
+                    data_entry: 'لقسم إدخال البيانات (Data Entry): يُضاف لهم «حافز إضافي» (فواتير / طلبيات / أداء) مباشرة في الحوافز.',
+                    cashier: 'لقسم الخزينة والمحاسبة: يُضاف لهم «حافز إضافي» أو بدل عهدة وخزينة.',
+                    security: 'لقسم الأمن والحراسة: يُحسب لهم الشيفتات والسهرات الإضافية وحافز الانضباط.',
+                    services: 'لقسم الضيافة والبوفيه والنظافة: يُحسب لهم الراتب والبدلات ومكافأة الشغل الأفضل والحافز الإضافي.',
+                    admin: 'للإدارة والاستقبال: الراتب والبدلات الثابتة والحافز الإضافي.'
+                };
+                extraHint.textContent = hints[cat] || '';
+            }
+        }
+
+        function openHrEmployeeModal(id = null, presetCat = null) {
             if (!hrCanEmployees()) return toast('ليس لديك صلاحية إدارة ملفات الموظفين', 'error');
             const existing = id ? hrEmployees.find(x => x.id === id) : null;
             const e = existing || {
-                empCode: hrNextEmpCode(), name: '', phone: '', category: 'admin',
+                empCode: hrNextEmpCode(), name: '', phone: '', category: presetCat || 'sales',
                 jobTitle: '', department: '', hireDate: todayISO(), status: 'active',
-                linkedUid: '', baseSalary: 0, allowTransport: 0, allowHousing: 0, allowNature: 0,
-                dailyRateOverride: 0, nightShiftRate: 0, tripRate: 0, vehicleInfo: '', notes: ''
+                linkedUid: '', linkedRepId: '', weeklyOffDay: 'الأحد',
+                baseSalary: 0, allowTransport: 0, allowHousing: 0, allowNature: 0,
+                dailyRateOverride: 0, nightShiftRate: 0, tripRate: 0,
+                ceramicRate: 0, sanitaryPercent: 0, doorRate: 0,
+                vehicleInfo: '', notes: ''
             };
             const dirUsers = typeof directoryUsers === 'function' ? directoryUsers({ includeInactive: false }) : [];
             const takenUids = new Set(hrEmployees.filter(x => x.id !== e.id && x.linkedUid).map(x => x.linkedUid));
+            const sysReps = Array.isArray(appData?.custReps) ? appData.custReps : [];
+            const meta = HR_CAT_META(e.category);
 
             openModal({
-                title: existing ? `تعديل ملف موظف — ${esc(e.name)}` : 'إضافة موظف / سائق / عامل مخزن جديد',
+                title: existing ? `تعديل ملف موظف — ${esc(e.name)}` : 'إضافة موظف / مندوب / سائق / عامل مخزن جديد',
                 size: 'xl',
                 submitText: existing ? 'حفظ التعديلات' : 'حفظ ملف الموظف',
                 body: `<div class="space-y-4">
                     <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
-                        <p class="text-xs font-black text-brand-700"><i class="fa-solid fa-id-card me-1"></i>1) البيانات الأساسية والتصنيف الوظيفي</p>
+                        <p class="text-xs font-black text-brand-700"><i class="fa-solid fa-id-card me-1"></i>1) البيانات الأساسية والقسم / الفرع الوظيفي</p>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             ${field('الكود الوظيفي *', `<input name="empCode" required value="${esc(e.empCode || hrNextEmpCode())}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                            ${field('اسم الموظف / السائق / العامل *', `<input name="name" required value="${esc(e.name || '')}" placeholder="الاسم بالكامل" class="${INPUT_CLS}">`)}
+                            ${field('الاسم بالكامل *', `<input name="name" required value="${esc(e.name || '')}" placeholder="اسم الموظف / المندوب / السائق / العامل" class="${INPUT_CLS}">`)}
                             ${field('رقم التليفون / واتساب', `<input name="phone" value="${esc(e.phone || '')}" dir="ltr" maxlength="14" placeholder="01xxxxxxxxx" class="${INPUT_CLS} font-mono">`)}
-                            ${field('الفئة الوظيفية *', `<select name="category" class="${INPUT_CLS}">${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${e.category === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
-                            ${field('المسمى الوظيفي', `<input name="jobTitle" value="${esc(e.jobTitle || '')}" placeholder="مثال: سائق نقل ثقيل / عامل تحميل / محاسب" class="${INPUT_CLS}">`)}
-                            ${field('القسم / الفرع', `<input name="department" value="${esc(e.department || '')}" placeholder="المخزن الرئيسي / المعرض / التوزيع" class="${INPUT_CLS}">`)}
+                            ${field('القسم / الفرع الوظيفي *', `<select id="hrEmpCatSel" name="category" onchange="hrEmpModalCategoryChanged()" class="${INPUT_CLS}">${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${e.category === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                            ${field('المسمى الوظيفي', `<input name="jobTitle" value="${esc(e.jobTitle || '')}" placeholder="مثال: مندوب معرض / عامل تحميل / بوفيه ونظافة / أمن" class="${INPUT_CLS}">`)}
+                            ${field('الفرع / موقع العمل', `<input name="department" value="${esc(e.department || '')}" placeholder="المعرض الرئيسي / المخزن / التوزيع" class="${INPUT_CLS}">`)}
                             ${field('تاريخ التعيين', `<input name="hireDate" type="date" value="${esc(e.hireDate || todayISO())}" class="${INPUT_CLS}">`)}
                             ${field('الحالة الوظيفية', `<select name="status" class="${INPUT_CLS}">${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${e.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
-                            ${field('ربط بحساب دخول في النظام (ليشاهد مرتبه فقط 🔒)', `<select name="linkedUid" class="${INPUT_CLS}"><option value="">— بدون حساب دخول (مثال: عامل مخزن / سائق) —</option>${dirUsers.map(u => `<option value="${esc(u.id)}" ${e.linkedUid === u.id ? 'selected' : ''} ${takenUids.has(u.id) ? 'disabled' : ''}>${esc(u.name)} (${esc(u.roleName || 'مستخدم')})${takenUids.has(u.id) ? ' — مربوط بموظف آخر' : ''}</option>`).join('')}</select>`)}
+                            ${field('ربط بحساب دخول على النظام (اختياري 🔒)', `<select name="linkedUid" class="${INPUT_CLS}"><option value="">— بدون حساب (يمكن تفعيل رابط الموبايل بـ PIN 📱) —</option>${dirUsers.map(u => `<option value="${esc(u.id)}" ${e.linkedUid === u.id ? 'selected' : ''} ${takenUids.has(u.id) ? 'disabled' : ''}>${esc(u.name)} (${esc(u.roleName || 'مستخدم')})${takenUids.has(u.id) ? ' — مربوط بموظف آخر' : ''}</option>`).join('')}</select>`)}
                         </div>
+                        <p id="hrEmpExtraHint" class="text-[11px] font-bold text-brand-800 bg-brand-50/80 border border-brand-200 rounded-xl px-3 py-2"></p>
                     </div>
 
                     <div class="rounded-2xl bg-emerald-50/50 border border-emerald-200 p-3.5 space-y-3">
-                        <p class="text-xs font-black text-emerald-900"><i class="fa-solid fa-money-bill-wave me-1"></i>2) الهيكل المالي والبدلات ومعدلات السهرات والنقلات</p>
+                        <p class="text-xs font-black text-emerald-900"><i class="fa-solid fa-money-bill-wave me-1"></i>2) الراتب الأساسي والبدلات الثابتة</p>
                         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
                             ${field('الراتب الأساسي الشهري (ج.م) *', `<input name="baseSalary" type="number" step="any" min="0" required value="${numOr0(e.baseSalary)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
                             ${field('بدل انتقال شهري', `<input name="allowTransport" type="number" step="any" min="0" value="${numOr0(e.allowTransport)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('بدل سكن / وجبات', `<input name="allowHousing" type="number" step="any" min="0" value="${numOr0(e.allowHousing)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('بدل طبيعة عمل / أخرى', `<input name="allowNature" type="number" step="any" min="0" value="${numOr0(e.allowNature)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            ${field(`سعر السهرة الليلية (الافتراضي: ${fmtMoney(hrConfig.defaultNightShiftRate)})`, `<input name="nightShiftRate" type="number" step="any" min="0" value="${numOr0(e.nightShiftRate)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                            ${field(`بدل النقلة / الرحلة للسائق (الافتراضي: ${fmtMoney(hrConfig.defaultTripRate)})`, `<input name="tripRate" type="number" step="any" min="0" value="${numOr0(e.tripRate)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                            ${field('أجر اليوم اليدوي (0 = يُحسب تلقائياً الأساسي ÷ ' + (hrConfig.workDaysPerMonth || 30) + ')', `<input name="dailyRateOverride" type="number" step="any" min="0" value="${numOr0(e.dailyRateOverride)}" placeholder="0 = تلقائي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            ${field('أجر اليوم اليدوي (0 = الأساسي ÷ ' + (hrConfig.workDaysPerMonth || 30) + ' تلقائياً)', `<input name="dailyRateOverride" type="number" step="any" min="0" value="${numOr0(e.dailyRateOverride)}" placeholder="0 = تلقائي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('ملاحظات إدارية', `<input name="notes" value="${esc(e.notes || '')}" placeholder="أي تفاصيل أو اتفاقات خاصة..." class="${INPUT_CLS}">`)}
                         </div>
+                    </div>
+
+                    <!-- Dynamic Section: Sales Reps Only -->
+                    <div id="hrEmpSalesFields" class="${meta.hasSalesCalc ? '' : 'hidden'} rounded-2xl bg-sky-50/70 border border-sky-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-sky-900"><i class="fa-solid fa-calculator me-1"></i>3) إعدادات حوافز مندوب المبيعات (سيراميك / صحي / أبواب)</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                            ${field(`حافز متر السيراميك (افتراضي ${hrConfig.ceramicRatePerSqm || 2} ج.م)`, `<input name="ceramicRate" type="number" step="any" min="0" value="${numOr0(e.ceramicRate)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field(`نسبة الأدوات الصحية % (افتراضي ${hrConfig.sanitaryPercent || 0.5}%)`, `<input name="sanitaryPercent" type="number" step="any" min="0" value="${numOr0(e.sanitaryPercent)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field(`حافز الباب الواحد (افتراضي ${hrConfig.doorRatePerUnit || 100} ج.م)`, `<input name="doorRate" type="number" step="any" min="0" value="${numOr0(e.doorRate)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('ربط بملف المندوب بالنظام', `<select name="linkedRepId" class="${INPUT_CLS}"><option value="">— اختياري —</option>${sysReps.map(r => `<option value="${esc(r.id)}" ${e.linkedRepId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`)}
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Section: Warehouse / Driver / Security (Night Shifts & Weekly Off Day) -->
+                    <div id="hrEmpNightFields" class="${meta.hasNightShift ? '' : 'hidden'} rounded-2xl bg-indigo-50/70 border border-indigo-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>إعدادات السهرات وعمل يوم الإجازة الأسبوعية (المخازن / السائقين / الأمن فقط)</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            ${field(`سعر السهرة / عمل يوم الإجازة (افتراضي: ${fmtMoney(hrConfig.defaultNightShiftRate)})`, `<input name="nightShiftRate" type="number" step="any" min="0" value="${numOr0(e.nightShiftRate)}" placeholder="0 = الافتراضي (مثلاً 100 أو 150)" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('يوم الإجازة الأسبوعية (مثل الأحد)', `<select name="weeklyOffDay" class="${INPUT_CLS}">${HR_WEEKDAYS.map(day => `<option value="${day}" ${(e.weeklyOffDay || 'الأحد') === day ? 'selected' : ''}>${day}</option>`).join('')}</select>`)}
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Section: Drivers ONLY -->
+                    <div id="hrEmpDriverFields" class="${meta.hasVehicle ? '' : 'hidden'} rounded-2xl bg-amber-50/70 border border-amber-300 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-amber-900"><i class="fa-solid fa-truck me-1"></i>بيانات السيارة والرخصة وبدل النقلات (للسائقين فقط)</p>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             ${field('بيانات السيارة / الرخصة (للسائقين — اختياري)', `<input name="vehicleInfo" value="${esc(e.vehicleInfo || '')}" placeholder="مثال: ربع نقل أ ب ج 1234 — رخصة درجة ثانية" class="${INPUT_CLS}">`)}
-                            ${field('ملاحظات إدارية', `<input name="notes" value="${esc(e.notes || '')}" placeholder="أي تفاصيل أو اتفاقات خاصة..." class="${INPUT_CLS}">`)}
+                            ${field(`بدل النقلة / الرحلة للسائق (افتراضي: ${fmtMoney(hrConfig.defaultTripRate)})`, `<input name="tripRate" type="number" step="any" min="0" value="${numOr0(e.tripRate)}" placeholder="0 = الافتراضي" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
                         </div>
                     </div>
                 </div>`,
@@ -15919,6 +16043,8 @@
                     const name = String(fd.get('name') || '').trim();
                     const empCode = String(fd.get('empCode') || '').trim() || hrNextEmpCode();
                     if (!name) { toast('يرجى إدخال اسم الموظف', 'error'); return false; }
+                    const cat = String(fd.get('category') || 'admin');
+                    const cMeta = HR_CAT_META(cat);
                     const prevUid = existing?.linkedUid || '';
                     const linkedUid = String(fd.get('linkedUid') || '').trim();
                     const obj = {
@@ -15926,20 +16052,25 @@
                         id: existing ? e.id : uid('EMP-'),
                         empCode, name,
                         phone: String(fd.get('phone') || '').trim(),
-                        category: String(fd.get('category') || 'admin'),
+                        category: cat,
                         jobTitle: String(fd.get('jobTitle') || '').trim(),
                         department: String(fd.get('department') || '').trim(),
                         hireDate: String(fd.get('hireDate') || todayISO()),
                         status: String(fd.get('status') || 'active'),
                         linkedUid,
+                        linkedRepId: cMeta.hasSalesCalc ? String(fd.get('linkedRepId') || '').trim() : '',
+                        weeklyOffDay: cMeta.hasNightShift ? String(fd.get('weeklyOffDay') || 'الأحد') : '',
                         baseSalary: r2(Math.max(0, numOr0(fd.get('baseSalary')))),
                         allowTransport: r2(Math.max(0, numOr0(fd.get('allowTransport')))),
                         allowHousing: r2(Math.max(0, numOr0(fd.get('allowHousing')))),
                         allowNature: r2(Math.max(0, numOr0(fd.get('allowNature')))),
-                        nightShiftRate: r2(Math.max(0, numOr0(fd.get('nightShiftRate')))),
-                        tripRate: r2(Math.max(0, numOr0(fd.get('tripRate')))),
+                        nightShiftRate: cMeta.hasNightShift ? r2(Math.max(0, numOr0(fd.get('nightShiftRate')))) : 0,
+                        tripRate: cMeta.hasVehicle ? r2(Math.max(0, numOr0(fd.get('tripRate')))) : 0,
+                        ceramicRate: cMeta.hasSalesCalc ? r2(Math.max(0, numOr0(fd.get('ceramicRate')))) : 0,
+                        sanitaryPercent: cMeta.hasSalesCalc ? Math.max(0, numOr0(fd.get('sanitaryPercent'))) : 0,
+                        doorRate: cMeta.hasSalesCalc ? r2(Math.max(0, numOr0(fd.get('doorRate')))) : 0,
                         dailyRateOverride: r2(Math.max(0, numOr0(fd.get('dailyRateOverride')))),
-                        vehicleInfo: String(fd.get('vehicleInfo') || '').trim(),
+                        vehicleInfo: cMeta.hasVehicle ? String(fd.get('vehicleInfo') || '').trim() : '',
                         notes: String(fd.get('notes') || '').trim(),
                         updatedAt: new Date().toISOString()
                     };
@@ -15948,7 +16079,7 @@
                         const i = hrEmployees.findIndex(x => x.id === obj.id);
                         if (i >= 0) hrEmployees[i] = obj; else hrEmployees.push(obj);
                         if (prevUid && prevUid !== linkedUid) rtdb.ref('hrSelf/' + prevUid).remove().catch(() => {});
-                        if (linkedUid) hrSyncEmployeeSelf(obj.id, hrCurMonth());
+                        if (linkedUid || obj.mobileSlipKey) hrSyncEmployeeSelf(obj.id, hrCurMonth());
                         hrRepaint();
                         log(existing ? 'تعديل ملف موظف HR' : 'إضافة موظف HR جديد', `${obj.name} (${obj.empCode})`);
                         toast(existing ? 'تم تحديث ملف الموظف بنجاح ✓' : `تم إضافة ${obj.name} بنجاح ✓`, 'success');
@@ -15959,6 +16090,7 @@
                     return true;
                 }
             });
+            setTimeout(hrEmpModalCategoryChanged, 30);
         }
 
         function deleteHrEmployee(id) {
@@ -15971,11 +16103,12 @@
                 submitText: 'نعم، حذف نهائياً',
                 body: `<div class="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-900 space-y-1">
                     <p class="font-black text-sm">هل تريد حذف ملف الموظف «${esc(e.name)}» (${esc(e.empCode)})؟</p>
-                    <p>سيتم إزالة بطاقته وبيانات عرضه الفردية من النظام.</p>
+                    <p>سيتم إزالة بطاقته وبيانات عرضه الفردية ورابط الموبايل الخاص به نهائياً.</p>
                 </div>`,
                 onSubmit: () => {
                     rtdb.ref('hrEmployees/' + id).remove().then(() => {
                         if (e.linkedUid) rtdb.ref('hrSelf/' + e.linkedUid).remove().catch(() => {});
+                        if (e.mobileSlipKey) rtdb.ref('hrPublicSlips/' + e.mobileSlipKey).remove().catch(() => {});
                         hrEmployees = hrEmployees.filter(x => x.id !== id);
                         hrRepaint();
                         log('حذف ملف موظف HR', e.name);
@@ -15984,6 +16117,516 @@
                     return true;
                 }
             });
+        }
+
+        // ---- Import Existing System Sales Reps into HR with 1 Click ----
+        function openHrImportRepsModal() {
+            if (!hrCanEmployees()) return toast('ليس لديك صلاحية إضافة موظفين', 'error');
+            const sysReps = Array.isArray(appData?.custReps) ? appData.custReps : [];
+            if (!sysReps.length) return toast('لا يوجد مناديب مسجلون في النظام حالياً', 'info');
+            const existingNames = new Set(hrEmployees.map(e => String(e.name || '').trim().toLowerCase()));
+            const existingRepIds = new Set(hrEmployees.map(e => e.linkedRepId).filter(Boolean));
+            const dirUsers = typeof directoryUsers === 'function' ? directoryUsers({ includeInactive: false }) : [];
+            const takenUids = new Set(hrEmployees.map(e => e.linkedUid).filter(Boolean));
+
+            const candidates = sysReps.filter(r => r && r.name && !existingRepIds.has(r.id) && !existingNames.has(String(r.name).trim().toLowerCase()));
+            if (!candidates.length) return toast('جميع المناديب المسجلين في النظام مضافون بالفعل في قسم HR ✓', 'info');
+
+            const matchUid = r => {
+                if (r.uid && !takenUids.has(r.uid)) return r.uid;
+                const rk = typeof custRepNameKey === 'function' ? custRepNameKey(r.name) : String(r.name || '').trim().toLowerCase();
+                const u = dirUsers.find(x => !takenUids.has(x.id) && ((typeof custRepNameKey === 'function' ? custRepNameKey(x.name) : String(x.name || '').trim().toLowerCase()) === rk));
+                return u ? u.id : '';
+            };
+
+            openModal({
+                title: `استيراد المناديب المسجلين في النظام (${candidates.length} مندوب)`,
+                size: 'lg',
+                submitText: 'استيراد المناديب المختارين لـ HR ✓',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-sky-50 border border-sky-200 p-3 text-xs text-sky-900">
+                        سيتم إضافة المناديب المختارين في قسم <b>«مناديب المبيعات»</b> مع ربط كل مندوب تلقائياً بحساب دخوله في النظام (إن وُجد) ليتمكن من رؤية مرتبه وحوافز السيراميك والصحي والأبواب الخاصة به فقط 🔒.
+                    </div>
+                    ${field('الراتب الأساسي المبدئي (يمكن تعديله لاحقاً لكل مندوب)', `<input name="defSalary" type="number" step="any" min="0" value="0" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                    <div class="space-y-1.5 max-h-64 overflow-y-auto p-1">
+                        ${candidates.map(r => {
+                            const autoUid = matchUid(r);
+                            return `<label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-sky-50/50 cursor-pointer text-xs">
+                                <span class="flex items-center gap-2">
+                                    <input type="checkbox" name="repIds" value="${esc(r.id)}" checked class="w-4 h-4 accent-brand-600">
+                                    <b>${esc(r.name)}</b>
+                                    ${r.phone ? `<span class="text-slate-500 font-mono">${esc(r.phone)}</span>` : ''}
+                                </span>
+                                ${autoUid ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">سيُربط تلقائياً بحسابه 🔒</span>' : '<span class="text-[10px] text-slate-400">بدون حساب مطابق</span>'}
+                            </label>`;
+                        }).join('')}
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const selectedIds = fd.getAll('repIds').map(String).filter(Boolean);
+                    if (!selectedIds.length) { toast('اختر مندوباً واحداً على الأقل', 'error'); return false; }
+                    const defSalary = r2(Math.max(0, numOr0(fd.get('defSalary'))));
+                    const updates = {};
+                    const now = new Date().toISOString();
+                    let nextNum = 0;
+                    hrEmployees.forEach(e => { const m = String(e.empCode || '').match(/(\d+)$/); if (m) nextNum = Math.max(nextNum, parseInt(m[1], 10)); });
+                    const added = [];
+                    selectedIds.forEach(rid => {
+                        const r = candidates.find(x => x.id === rid);
+                        if (!r) return;
+                        nextNum++;
+                        const autoUid = matchUid(r);
+                        if (autoUid) takenUids.add(autoUid);
+                        const obj = {
+                            id: uid('EMP-'),
+                            empCode: 'EMP-' + String(nextNum).padStart(3, '0'),
+                            name: String(r.name || '').trim(),
+                            phone: String(r.phone || '').trim(),
+                            category: 'sales',
+                            jobTitle: 'مندوب مبيعات معرض',
+                            department: 'المبيعات والمعرض',
+                            hireDate: todayISO(),
+                            status: 'active',
+                            linkedUid: autoUid,
+                            linkedRepId: r.id,
+                            weeklyOffDay: '',
+                            baseSalary: defSalary,
+                            allowTransport: 0, allowHousing: 0, allowNature: 0,
+                            dailyRateOverride: 0, nightShiftRate: 0, tripRate: 0,
+                            ceramicRate: 0, sanitaryPercent: 0, doorRate: 0,
+                            vehicleInfo: '', notes: 'تم الاستيراد من مناديب النظام',
+                            updatedAt: now
+                        };
+                        updates['hrEmployees/' + obj.id] = obj;
+                        added.push(obj);
+                    });
+                    rtdb.ref().update(updates).then(() => {
+                        added.forEach(o => hrEmployees.push(o));
+                        added.forEach(o => { if (o.linkedUid) hrSyncEmployeeSelf(o.id, hrCurMonth()); });
+                        hrRepaint();
+                        log('استيراد مناديب النظام لـ HR', `${added.length} مندوب`);
+                        toast(`تم استيراد ${added.length} مندوب بنجاح إلى قسم HR ✓`, 'success');
+                    }).catch(err => toast('تعذر الاستيراد: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        // ---- Automatic Sales Rep Incentive Calculator (Ceramic sqm + Sanitary % + Doors + Bonus) ----
+        function hrSalesCalcRecalc() {
+            const cerSqm = Math.max(0, numOr0(el('hrSC_cerSqm')?.value));
+            const cerRate = Math.max(0, numOr0(el('hrSC_cerRate')?.value));
+            const cerTot = r2(cerSqm * cerRate);
+
+            const sanSales = Math.max(0, numOr0(el('hrSC_sanSales')?.value));
+            const sanPct = Math.max(0, numOr0(el('hrSC_sanPct')?.value));
+            const sanTot = r2(sanSales * (sanPct / 100));
+
+            const doorQty = Math.max(0, numOr0(el('hrSC_doorQty')?.value));
+            const doorRate = Math.max(0, numOr0(el('hrSC_doorRate')?.value));
+            const doorTot = r2(doorQty * doorRate);
+
+            const extraAmt = Math.max(0, numOr0(el('hrSC_extraAmt')?.value));
+            const grand = r2(cerTot + sanTot + doorTot + extraAmt);
+
+            if (el('hrSC_cerTot')) el('hrSC_cerTot').textContent = fmtMoney(cerTot);
+            if (el('hrSC_sanTot')) el('hrSC_sanTot').textContent = fmtMoney(sanTot);
+            if (el('hrSC_doorTot')) el('hrSC_doorTot').textContent = fmtMoney(doorTot);
+            if (el('hrSC_grand')) el('hrSC_grand').textContent = fmtMoney(grand);
+        }
+
+        function hrSalesCalcEmpChanged() {
+            const empId = el('hrSC_empSel')?.value || '';
+            const ym = el('hrSC_month')?.value || hrCurMonth();
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return;
+            const movMap = hrMovByMonth[ym] || {};
+            const cerMv = movMap[`SC_${empId}_cer`];
+            const sanMv = movMap[`SC_${empId}_san`];
+            const doorMv = movMap[`SC_${empId}_door`];
+            const extMv = movMap[`SC_${empId}_ext`];
+
+            if (el('hrSC_cerSqm')) el('hrSC_cerSqm').value = cerMv ? numOr0(cerMv.qty) : 0;
+            if (el('hrSC_cerRate')) el('hrSC_cerRate').value = cerMv ? numOr0(cerMv.unitRate) : hrEmpCeramicRate(emp);
+            if (el('hrSC_sanSales')) el('hrSC_sanSales').value = sanMv ? numOr0(sanMv.salesBase) : 0;
+            if (el('hrSC_sanPct')) el('hrSC_sanPct').value = sanMv ? numOr0(sanMv.pctRate) : hrEmpSanitaryPct(emp);
+            if (el('hrSC_doorQty')) el('hrSC_doorQty').value = doorMv ? numOr0(doorMv.qty) : 0;
+            if (el('hrSC_doorRate')) el('hrSC_doorRate').value = doorMv ? numOr0(doorMv.unitRate) : hrEmpDoorRate(emp);
+            if (el('hrSC_extraAmt')) el('hrSC_extraAmt').value = extMv ? numOr0(extMv.amount) : 0;
+            if (el('hrSC_extraNote')) el('hrSC_extraNote').value = extMv ? String(extMv.note || '') : '';
+            hrSalesCalcRecalc();
+        }
+
+        function openHrSalesIncentiveCalcModal(presetEmpId = '') {
+            if (!hrCanMovements()) return toast('ليس لديك صلاحية إضافة حوافز', 'error');
+            const reps = hrEmployees.filter(e => e.status !== 'inactive' && e.category === 'sales');
+            const allActive = hrEmployees.filter(e => e.status !== 'inactive');
+            const list = reps.length ? reps : allActive;
+            if (!list.length) return toast('أضف مناديب المبيعات أولاً (أو اضغط «استيراد المناديب من النظام»)', 'info');
+            const initEmp = (presetEmpId && list.find(e => e.id === presetEmpId)) || list[0];
+            const m = hrCurMonth();
+
+            openModal({
+                title: 'حاسبة حوافز مناديب المبيعات التلقائية (سيراميك + صحي + أبواب) 🧮',
+                size: 'xl',
+                submitText: 'اعتماد ونزول الحوافز تلقائياً في المرتب ✓',
+                body: `<div class="space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-2xl border border-slate-200 p-3">
+                        ${field('اختر المندوب *', `<select id="hrSC_empSel" name="empId" onchange="hrSalesCalcEmpChanged()" required class="${INPUT_CLS} font-bold">${list.map(e => `<option value="${esc(e.id)}" ${e.id === initEmp.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.empCode)})</option>`).join('')}</select>`)}
+                        ${field('شهر الاحتساب *', `<input id="hrSC_month" name="month" type="month" value="${esc(m)}" onchange="hrSalesCalcEmpChanged()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                    </div>
+
+                    <!-- 1. Ceramic -->
+                    <div class="rounded-2xl bg-sky-50/80 border border-sky-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-sky-900"><i class="fa-solid fa-border-all me-1"></i>1) حافز مبيعات السيراميك (بالمتر المربع) 🧱</span>
+                            <span id="hrSC_cerTot" class="font-mono font-black text-sm text-sky-800 bg-white px-2.5 py-1 rounded-xl border border-sky-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            ${field('إجمالي أمتار السيراميك المباعة (م²)', `<input id="hrSC_cerSqm" name="cerSqm" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('قيمة الحافز لكل متر (ج.م)', `<input id="hrSC_cerRate" name="cerRate" type="number" step="any" min="0" value="${hrEmpCeramicRate(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        </div>
+                    </div>
+
+                    <!-- 2. Sanitary Ware -->
+                    <div class="rounded-2xl bg-cyan-50/80 border border-cyan-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-cyan-900"><i class="fa-solid fa-faucet-drip me-1"></i>2) حافز مبيعات الأدوات الصحية (نسبة مئوية %) 🚿</span>
+                            <span id="hrSC_sanTot" class="font-mono font-black text-sm text-cyan-800 bg-white px-2.5 py-1 rounded-xl border border-cyan-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            ${field('إجمالي قيمة مبيعات الصحي الشهرية (ج.م)', `<input id="hrSC_sanSales" name="sanSales" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('نسبة الحافز المئوية (%)', `<input id="hrSC_sanPct" name="sanPct" type="number" step="any" min="0" value="${hrEmpSanitaryPct(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        </div>
+                    </div>
+
+                    <!-- 3. Doors -->
+                    <div class="rounded-2xl bg-blue-50/80 border border-blue-200 p-3.5 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-blue-900"><i class="fa-solid fa-door-closed me-1"></i>3) حافز مبيعات الأبواب (بالعدد) 🚪</span>
+                            <span id="hrSC_doorTot" class="font-mono font-black text-sm text-blue-800 bg-white px-2.5 py-1 rounded-xl border border-blue-200">0 ج.م</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            ${field('عدد الأبواب المباعة', `<input id="hrSC_doorQty" name="doorQty" type="number" step="1" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('الحافز لكل باب (ج.م)', `<input id="hrSC_doorRate" name="doorRate" type="number" step="any" min="0" value="${hrEmpDoorRate(initEmp)}" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        </div>
+                    </div>
+
+                    <!-- 4. Optional Target Bonus -->
+                    <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-2">
+                        <span class="text-xs font-black text-emerald-900"><i class="fa-solid fa-trophy me-1"></i>4) بونص تارجت / حافز إضافي اختياري (ج.م)</span>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            ${field('قيمة الحافز الإضافي (إن وُجد)', `<input id="hrSC_extraAmt" name="extraAmt" type="number" step="any" min="0" value="0" oninput="hrSalesCalcRecalc()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('بيان الحافز الإضافي', `<input id="hrSC_extraNote" name="extraNote" placeholder="مثال: تحقيق التارجت الشهري / إغلاق عميل كبير" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl bg-gradient-to-l from-brand-700 to-brand-900 text-white p-4 flex items-center justify-between gap-2 shadow">
+                        <div>
+                            <div class="text-xs font-bold text-brand-100">إجمالي الحوافز الشهرية المحسوبة تلقائياً</div>
+                            <div class="text-[11px] text-brand-200">تنزل كل فئة ببند منفصل ومفصّل داخل مرتب المندوب وبوابته الفردية (ويمكن تعديلها في أي وقت دون تكرار)</div>
+                        </div>
+                        <div id="hrSC_grand" class="font-mono font-black text-2xl shrink-0">0 ج.م</div>
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const empId = String(fd.get('empId') || '');
+                    const ym = String(fd.get('month') || hrCurMonth());
+                    const emp = hrEmployees.find(x => x.id === empId);
+                    if (!emp) return false;
+
+                    const cerSqm = r2(Math.max(0, numOr0(fd.get('cerSqm'))));
+                    const cerRate = r2(Math.max(0, numOr0(fd.get('cerRate'))));
+                    const cerTot = r2(cerSqm * cerRate);
+
+                    const sanSales = r2(Math.max(0, numOr0(fd.get('sanSales'))));
+                    const sanPct = Math.max(0, numOr0(fd.get('sanPct')));
+                    const sanTot = r2(sanSales * (sanPct / 100));
+
+                    const doorQty = Math.max(0, Math.round(numOr0(fd.get('doorQty'))));
+                    const doorRate = r2(Math.max(0, numOr0(fd.get('doorRate'))));
+                    const doorTot = r2(doorQty * doorRate);
+
+                    const extraAmt = r2(Math.max(0, numOr0(fd.get('extraAmt'))));
+                    const extraNote = String(fd.get('extraNote') || '').trim() || 'حافز تحقيق تارجت مبيعات';
+
+                    const grand = r2(cerTot + sanTot + doorTot + extraAmt);
+                    if (grand <= 0) { toast('أدخل قيمة واحدة على الأقل (سيراميك أو صحي أو أبواب)', 'error'); return false; }
+
+                    const dateStr = todayISO().startsWith(ym) ? todayISO() : ym + '-28';
+                    const now = new Date().toISOString();
+                    const by = currentUser()?.name || '';
+                    const updates = {};
+                    if (!hrMovByMonth[ym]) hrMovByMonth[ym] = {};
+
+                    const setOrDel = (key, rec) => {
+                        updates[`hrMovements/${ym}/${key}`] = rec;
+                        if (rec) hrMovByMonth[ym][key] = rec;
+                        else delete hrMovByMonth[ym][key];
+                    };
+
+                    setOrDel(`SC_${empId}_cer`, cerTot > 0 ? {
+                        id: `SC_${empId}_cer`, empId, empName: emp.name, type: 'ceramic_incentive', dir: 'add',
+                        date: dateStr, month: ym, qty: cerSqm, unitRate: cerRate, amount: cerTot,
+                        note: `سيراميك: ${cerSqm} متر × ${fmtMoney(cerRate)}`, createdAt: now, by
+                    } : null);
+
+                    setOrDel(`SC_${empId}_san`, sanTot > 0 ? {
+                        id: `SC_${empId}_san`, empId, empName: emp.name, type: 'sanitary_incentive', dir: 'add',
+                        date: dateStr, month: ym, qty: 1, unitRate: sanTot, salesBase: sanSales, pctRate: sanPct, amount: sanTot,
+                        note: `أدوات صحية: ${sanPct}% من مبيعات ${fmtMoney(sanSales)}`, createdAt: now, by
+                    } : null);
+
+                    setOrDel(`SC_${empId}_door`, doorTot > 0 ? {
+                        id: `SC_${empId}_door`, empId, empName: emp.name, type: 'doors_incentive', dir: 'add',
+                        date: dateStr, month: ym, qty: doorQty, unitRate: doorRate, amount: doorTot,
+                        note: `أبواب: ${doorQty} باب × ${fmtMoney(doorRate)}`, createdAt: now, by
+                    } : null);
+
+                    setOrDel(`SC_${empId}_ext`, extraAmt > 0 ? {
+                        id: `SC_${empId}_ext`, empId, empName: emp.name, type: 'extra_incentive', dir: 'add',
+                        date: dateStr, month: ym, qty: 1, unitRate: extraAmt, amount: extraAmt,
+                        note: extraNote, createdAt: now, by
+                    } : null);
+
+                    rtdb.ref().update(updates).then(() => {
+                        hrSyncEmployeeSelf(empId, ym);
+                        if (emp.linkedUid && emp.linkedUid !== fbUser.uid) {
+                            notifyUser(emp.linkedUid, {
+                                id: `hrSC-${empId}-${ym}-${Date.now()}`,
+                                verb: 'تم احتساب وإضافة حوافز مبيعاتك الشهرية 🧮',
+                                kind: 'شؤون الموظفين والرواتب (HR)',
+                                detail: `إجمالي حوافز ${hrMonthLabel(ym)}: ${fmtMoney(grand)} (سيراميك ${fmtMoney(cerTot)} · صحي ${fmtMoney(sanTot)} · أبواب ${fmtMoney(doorTot)})`,
+                                target: { col: 'hr', id: ym }
+                            });
+                        }
+                        hrRepaint();
+                        log('احتساب حوافز مندوب HR', `${emp.name} (${ym}): ${fmtMoney(grand)}`);
+                        toast(`تم احتساب وإدراج حوافز ${emp.name} (${fmtMoney(grand)}) تلقائياً ✓`, 'success');
+                    }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+            setTimeout(hrSalesCalcEmpChanged, 30);
+        }
+
+        // ---- Mobile Passwordless PIN Payslip Pass (For Warehouse Workers & Drivers WITHOUT System Accounts) ----
+        function openHrMobilePassModal(empId) {
+            if (!hrCanEmployees() && !hrCanPayroll()) return toast('ليس لديك صلاحية إدارة روابط الموبايل', 'error');
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return;
+            const hasPass = !!(emp.mobileSlipToken && emp.mobileSlipKey);
+            const slipUrl = hasPass ? hrPublicSlipUrl(emp.mobileSlipToken) : '';
+            const defaultPin = String(Math.floor(1000 + Math.random() * 9000));
+
+            openModal({
+                title: `رابط كشف المرتب للموبايل بدون حساب — ${esc(emp.name)} 📱🔑`,
+                size: 'md',
+                submitText: hasPass ? 'تحديث الرمز السري (PIN) وتوليد رابط جديد' : 'تفعيل رابط الموبايل السري الآن ✓',
+                body: `<div class="space-y-3.5">
+                    <div class="rounded-2xl bg-indigo-50 border border-indigo-200 p-3 text-xs text-indigo-950 space-y-1">
+                        <p class="font-black"><i class="fa-solid fa-shield-halved me-1"></i>كيف يعمل بدون إنشاء حساب على النظام؟</p>
+                        <p>يفتح العامل/السائق الرابط من موبايله ويكتب <b>الرقم السري (PIN من 4 أرقام)</b> فيرى <b>مرتبه وحضوره وسهراته وخصوماته فقط</b>، ولا يمكنه فتح أي صفحة أخرى في النظام أو رؤية مرتب أي عامل آخر!</p>
+                        <p class="text-[11px] text-indigo-800">🔒 الحماية على مستوى السيرفر: البيانات مشفّرة بمفتاح مشتق من (الرابط + SHA-256 للرقم السري).</p>
+                    </div>
+                    ${hasPass ? `<div class="rounded-2xl bg-emerald-50 border border-emerald-300 p-3 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-black text-emerald-900">✓ الرابط مُفعّل حالياً لهذا الموظف</span>
+                            ${emp.mobileSlipPinDisplay ? `<span class="px-2.5 py-0.5 rounded-lg bg-white border border-emerald-300 font-mono font-black text-sm text-emerald-900">PIN: ${esc(emp.mobileSlipPinDisplay)}</span>` : ''}
+                        </div>
+                        <input type="text" readonly value="${esc(slipUrl)}" dir="ltr" onclick="this.select()" class="${INPUT_CLS} !text-[11px] font-mono bg-white">
+                        <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="navigator.clipboard?.writeText('${esc(slipUrl)}');toast('تم نسخ رابط المرتب ✓','success')" class="flex-1 px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-copy me-1"></i>نسخ الرابط</button>
+                            <button type="button" onclick="hrSendMobilePassWhatsApp('${esc(emp.id)}')" class="flex-1 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>إرسال على واتساب</button>
+                            <button type="button" onclick="hrRevokeMobilePass('${esc(emp.id)}')" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-black cursor-pointer"><i class="fa-solid fa-ban me-1"></i>إلغاء الرابط</button>
+                        </div>
+                    </div>` : ''}
+                    ${field(hasPass ? 'تغيير الرقم السري PIN (4 إلى 6 أرقام)' : 'اختر الرقم السري PIN للعامل (4 إلى 6 أرقام) *', `<input name="pin" type="text" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" required value="${esc(emp.mobileSlipPinDisplay || defaultPin)}" dir="ltr" class="${INPUT_CLS} font-mono text-lg font-black text-center tracking-widest">`)}
+                </div>`,
+                onSubmit: fd => {
+                    const pin = String(fd.get('pin') || '').replace(/\D/g, '');
+                    if (pin.length < 4 || pin.length > 6) { toast('يرجى إدخال رقم سري من 4 إلى 6 أرقام فقط', 'error'); return false; }
+                    const oldKey = emp.mobileSlipKey || '';
+                    const token = hrRandomToken(24);
+                    hrSha256Hex(`${token}:${pin}`).then(hash => {
+                        const slipKey = `${token}_${hash}`;
+                        const nextEmp = { ...emp, mobileSlipToken: token, mobileSlipKey: slipKey, mobileSlipPinDisplay: pin, updatedAt: new Date().toISOString() };
+                        const m = hrCurMonth();
+                        const calc = hrComputeEmpMonth(nextEmp, m);
+                        const profile = hrBuildIsolatedProfile(nextEmp);
+                        const now = new Date().toISOString();
+                        const updates = {};
+                        updates['hrEmployees/' + emp.id] = nextEmp;
+                        updates[`hrPublicSlips/${slipKey}/profile`] = profile;
+                        updates[`hrPublicSlips/${slipKey}/months/${m}`] = { ...calc, syncedAt: now };
+                        if (oldKey && oldKey !== slipKey) updates[`hrPublicSlips/${oldKey}`] = null;
+                        return rtdb.ref().update(updates).then(() => {
+                            const idx = hrEmployees.findIndex(x => x.id === emp.id);
+                            if (idx >= 0) hrEmployees[idx] = nextEmp;
+                            hrRepaint();
+                            log('تفعيل رابط مرتب موبايل HR', emp.name);
+                            toast(`تم تفعيل رابط الموبايل السري لـ ${emp.name} (PIN: ${pin}) ✓`, 'success', null, 5000);
+                            setTimeout(() => openHrMobilePassModal(emp.id), 150);
+                        });
+                    }).catch(err => toast('تعذر التفعيل: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrSendMobilePassWhatsApp(empId) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp || !emp.mobileSlipToken) return toast('فعّل رابط الموبايل أولاً', 'error');
+            const phone = String(emp.phone || '').replace(/\D/g, '');
+            const url = hrPublicSlipUrl(emp.mobileSlipToken);
+            const msg = [
+                `السلام عليكم يا *${emp.name}* 👋`,
+                `يمكنك الآن متابعة مفردات مرتبك وحضورك وسهراتك وحوافزك من موبايلك في أي وقت بدون حساب:`,
+                ``,
+                `🔗 *رابط كشف المرتب الخاص بك:*`,
+                url,
+                ``,
+                `🔑 *الرقم السري (PIN):* ${emp.mobileSlipPinDisplay || '(الرمز المسلم لك من الإدارة)'}`,
+                ``,
+                `🔒 هذا الرابط سري وخاص بمرتبك وحدك.`
+            ].join('\n');
+            const target = phone ? (phone.startsWith('20') ? phone : (phone.startsWith('0') ? '2' + phone : phone)) : '';
+            window.open(`https://wa.me/${target}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        }
+
+        function hrRevokeMobilePass(empId) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp || !emp.mobileSlipKey) return;
+            const updates = {};
+            updates[`hrPublicSlips/${emp.mobileSlipKey}`] = null;
+            updates[`hrEmployees/${emp.id}/mobileSlipToken`] = '';
+            updates[`hrEmployees/${emp.id}/mobileSlipKey`] = '';
+            updates[`hrEmployees/${emp.id}/mobileSlipPinDisplay`] = '';
+            rtdb.ref().update(updates).then(() => {
+                emp.mobileSlipToken = ''; emp.mobileSlipKey = ''; emp.mobileSlipPinDisplay = '';
+                closeModal();
+                hrRepaint();
+                toast('تم إلغاء رابط الموبايل وحذف بياناته الفورية ✓', 'success');
+            }).catch(err => toast('تعذر الإلغاء: ' + (err?.message || ''), 'error'));
+        }
+
+        // ---- Standalone Passwordless Mobile Payslip Viewer (#hr-slip/{token}) ----
+        let hrPubState = { token: '', data: null, month: '', loading: false, error: '' };
+        function hrParsePublicSlipHash() {
+            const h = String((typeof location !== 'undefined' && location.hash) || '');
+            const m = h.match(/^#\/?hr-slip\/([A-Za-z0-9_-]{12,64})/);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+        function hrOpenPublicSlipScreen() {
+            const token = hrParsePublicSlipHash();
+            if (!token) return false;
+            hrPubState = { token, data: null, month: todayISO().slice(0, 7), loading: false, error: '' };
+            let box = document.getElementById('hrPublicSlipOverlay');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'hrPublicSlipOverlay';
+                box.className = 'fixed inset-0 z-[9999] bg-slate-100 overflow-y-auto p-3 sm:p-6';
+                document.body.appendChild(box);
+            }
+            hrRenderPublicSlipScreen();
+            return true;
+        }
+        function hrClosePublicSlipScreen() {
+            const box = document.getElementById('hrPublicSlipOverlay');
+            if (box) box.remove();
+            if (typeof location !== 'undefined' && /^#\/?hr-slip\//.test(location.hash || '')) location.hash = '#home';
+        }
+        async function hrSubmitPublicSlipPin(ev) {
+            if (ev) ev.preventDefault();
+            const pin = String(document.getElementById('hrPubPinInp')?.value || '').replace(/\D/g, '');
+            if (pin.length < 4) { hrPubState.error = 'يرجى إدخال الرقم السري (4 إلى 6 أرقام)'; hrRenderPublicSlipScreen(); return; }
+            if (!rtdb) { hrPubState.error = 'جاري تهيئة الاتصال بالسيرفر، حاول بعد لحظة'; hrRenderPublicSlipScreen(); return; }
+            hrPubState.loading = true; hrPubState.error = ''; hrRenderPublicSlipScreen();
+            try {
+                const hash = await hrSha256Hex(`${hrPubState.token}:${pin}`);
+                const snap = await rtdb.ref(`hrPublicSlips/${hrPubState.token}_${hash}`).once('value');
+                const val = snap.val();
+                if (!val || !val.profile) {
+                    hrPubState.loading = false;
+                    hrPubState.error = 'الرقم السري غير صحيح أو تم إلغاء الرابط من الإدارة';
+                    hrRenderPublicSlipScreen();
+                    return;
+                }
+                const months = Object.keys(val.months || {}).sort().reverse();
+                hrPubState.data = val;
+                hrPubState.month = months[0] || todayISO().slice(0, 7);
+                hrPubState.loading = false;
+                hrRenderPublicSlipScreen();
+            } catch (err) {
+                hrPubState.loading = false;
+                hrPubState.error = 'تعذر الاتصال بالخادم، تأكد من الإنترنت وحاول مرة أخرى';
+                hrRenderPublicSlipScreen();
+            }
+        }
+        function hrRenderPublicSlipScreen() {
+            const box = document.getElementById('hrPublicSlipOverlay');
+            if (!box) return;
+            if (!hrPubState.data) {
+                box.innerHTML = `<div class="min-h-full flex items-center justify-center">
+                    <form onsubmit="hrSubmitPublicSlipPin(event)" class="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-xl p-6 space-y-4 text-center">
+                        <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 text-white flex items-center justify-center text-2xl shadow">
+                            <i class="fa-solid fa-lock"></i>
+                        </div>
+                        <div>
+                            <h2 class="font-black text-lg text-slate-900">بوابة كشف المرتب السرية 🔒</h2>
+                            <p class="text-xs text-slate-500 mt-1">أدخل الرقم السري الخاص بك (PIN) للاطلاع على مفردات مرتبك وحضورك وسهراتك وحوافزك.</p>
+                        </div>
+                        <input id="hrPubPinInp" type="password" inputmode="numeric" maxlength="6" placeholder="• • • •" dir="ltr" autofocus class="w-full px-4 py-3 rounded-2xl border-2 border-slate-300 focus:border-brand-600 outline-none text-center font-mono text-2xl font-black tracking-[0.5em]">
+                        ${hrPubState.error ? `<div class="rounded-xl bg-rose-50 border border-rose-200 p-2.5 text-xs font-bold text-rose-700">${esc(hrPubState.error)}</div>` : ''}
+                        <button type="submit" ${hrPubState.loading ? 'disabled' : ''} class="w-full py-3 rounded-2xl bg-brand-600 hover:bg-brand-700 text-white font-black text-sm shadow cursor-pointer">
+                            ${hrPubState.loading ? '<i class="fa-solid fa-spinner fa-spin me-1"></i>جاري التحقق...' : '<i class="fa-solid fa-key me-1"></i>عرض كشف مرتبي'}
+                        </button>
+                        <p class="text-[11px] text-slate-400">عرض فردي مشفّر — لا يمكن الاطلاع على أي بيانات أخرى</p>
+                    </form>
+                </div>`;
+                return;
+            }
+            const prof = hrPubState.data.profile || {};
+            const monthsMap = hrPubState.data.months || {};
+            const monthsKeys = Object.keys(monthsMap).sort().reverse();
+            const m = hrPubState.month || monthsKeys[0] || todayISO().slice(0, 7);
+            const calc = monthsMap[m] || null;
+            const cat = HR_CAT_META(prof.category);
+            box.innerHTML = `<div class="max-w-3xl mx-auto space-y-4 pb-8">
+                <div class="rounded-3xl bg-gradient-to-l from-slate-900 via-brand-900 to-slate-900 text-white p-5 shadow-lg space-y-3">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                            <div class="text-[11px] font-bold text-brand-200">${esc(prof.systemName || 'بوابة الموظف')} · 🔒 كشف مرتب سري</div>
+                            <h2 class="text-xl font-black mt-0.5">${esc(prof.name)}</h2>
+                            <div class="text-xs text-slate-300 mt-0.5">${esc(cat.label)}${prof.jobTitle ? ' · ' + esc(prof.jobTitle) : ''} · كود ${esc(prof.empCode)}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            ${monthsKeys.length > 1 ? `<select onchange="hrPubState.month=this.value;hrRenderPublicSlipScreen()" class="px-2.5 py-1.5 rounded-xl bg-white/15 text-white text-xs font-bold border border-white/20">${monthsKeys.map(mk => `<option value="${esc(mk)}" class="text-slate-900" ${mk === m ? 'selected' : ''}>${esc(hrMonthLabel(mk))}</option>`).join('')}</select>` : `<span class="px-2.5 py-1 rounded-xl bg-white/15 text-xs font-bold">${esc(hrMonthLabel(m))}</span>`}
+                            ${calc ? `<button type="button" onclick="printHtml('<style>@page{size:A4 portrait;margin:12mm}</style>'+hrPayslipHtml(hrPubState.data.months[hrPubState.month]))" class="px-3 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة</button>` : ''}
+                            <button type="button" onclick="hrPubState.data=null;hrRenderPublicSlipScreen()" class="px-2.5 py-1.5 rounded-xl bg-rose-500/80 text-white text-xs font-bold cursor-pointer" title="قفل الشاشة"><i class="fa-solid fa-lock"></i></button>
+                        </div>
+                    </div>
+                    ${calc ? `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-white/15">
+                        <div class="rounded-2xl bg-white/10 p-2.5"><div class="text-[10px] text-slate-300">الأساسي + البدلات</div><div class="font-mono font-black text-sm mt-0.5">${fmtMoney(calc.fixedTotal)}</div></div>
+                        <div class="rounded-2xl bg-emerald-500/20 p-2.5"><div class="text-[10px] text-emerald-200">الحوافز والسهرات (+)</div><div class="font-mono font-black text-sm text-emerald-300 mt-0.5">+${fmtMoney(calc.totalAdditions)}</div></div>
+                        <div class="rounded-2xl bg-rose-500/20 p-2.5"><div class="text-[10px] text-rose-200">الخصومات والسلف (-)</div><div class="font-mono font-black text-sm text-rose-300 mt-0.5">-${fmtMoney(calc.totalDeductions)}</div></div>
+                        <div class="rounded-2xl bg-white text-slate-900 p-2.5"><div class="text-[10px] text-slate-500 font-bold">صافي المرتب المستحق</div><div class="font-mono font-black text-base text-emerald-700 mt-0.5">${fmtMoney(calc.netSalary)}</div></div>
+                    </div>` : '<p class="text-xs text-slate-300">لا توجد بيانات مرتب مسجلة لهذا الشهر بعد.</p>'}
+                </div>
+                ${calc ? `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">أيام الحضور</div><div class="font-black text-lg text-emerald-700">${calc.presentDays}</div></div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">التأخيرات</div><div class="font-black text-lg text-amber-700">${calc.lateDays} <span class="text-[11px]">(${calc.lateMinsTotal} د)</span></div></div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">غياب بإذن</div><div class="font-black text-lg text-sky-700">${calc.excusedDays}</div></div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3"><div class="text-[11px] text-slate-500">غياب بدون إذن</div><div class="font-black text-lg text-rose-700">${calc.unexcusedDays}</div></div>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
+                    <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-list-check text-brand-600 me-1"></i>تفاصيل حركات وسهرات وخصومات الشهر (${esc(hrMonthLabel(m))})</h3>
+                    ${(calc.timeline || []).length ? `<div class="divide-y divide-slate-100">${calc.timeline.map(t => `<div class="py-2 flex items-center justify-between gap-2 text-xs">
+                        <div><div class="font-bold text-slate-800">${esc(t.title)}</div><div class="text-[11px] text-slate-500">${esc(fmtDateAr(t.date))}${t.note ? ' · ' + esc(t.note) : ''}</div></div>
+                        ${t.amount > 0 ? `<span class="font-mono font-black ${t.kind === 'add' ? 'text-emerald-700' : 'text-rose-700'}">${t.kind === 'add' ? '+' : '-'}${fmtMoney(t.amount)}</span>` : ''}
+                    </div>`).join('')}</div>` : '<p class="text-xs text-slate-400 text-center py-4">لا توجد حركات إضافية أو خصومات هذا الشهر</p>'}
+                </div>` : ''}
+            </div>`;
         }
 
         // ---- Attendance Entry (Quick + Detailed Modal + Bulk Mark All Present) ----
@@ -16052,6 +16695,7 @@
             const initStatus = forceStatus || cur.status || 'present';
             const daily = hrDailyRate(emp);
             const nRate = hrEmpNightRate(emp);
+            const allowNight = HR_CAT_META(emp.category).hasNightShift;
 
             openModal({
                 title: `تفاصيل يوم ${fmtDateAr(d)} — ${esc(emp.name)}`,
@@ -16061,29 +16705,29 @@
                     <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs flex flex-wrap justify-between gap-2">
                         <span>أجر اليوم: <b>${fmtMoney(daily)}</b></span>
                         <span>غياب بدون إذن (×${hrConfig.absentUnexcusedMult || 2}): <b class="text-rose-700">${fmtMoney(r2(daily * (hrConfig.absentUnexcusedMult || 2)))}</b></span>
-                        <span>قيمة السهرة: <b class="text-indigo-700">${fmtMoney(nRate)}</b></span>
+                        ${allowNight ? `<span>قيمة السهرة: <b class="text-indigo-700">${fmtMoney(nRate)}</b></span>` : ''}
                     </div>
                     ${field('حالة الحضور لليوم *', `<select id="hrAttStSel" name="status" onchange="hrAttModalRecalc('${esc(empId)}')" class="${INPUT_CLS}">${Object.entries(HR_ATT_STATUS).map(([k, o]) => `<option value="${k}" ${initStatus === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
                     <div class="grid grid-cols-2 gap-3">
                         ${field('دقائق التأخير (إن وُجد)', `<input id="hrAttLateInp" name="lateMins" type="number" min="0" value="${numOr0(cur.lateMins)}" oninput="hrAttModalRecalc('${esc(empId)}')" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         ${field('الخصم المحتسب لليوم (ج.م)', `<input id="hrAttDedInp" name="deduction" type="number" step="any" min="0" value="${numOr0(cur.deduction)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-rose-700">`)}
                     </div>
-                    <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 space-y-2">
-                        <p class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>سهرة ليلية / وردية إضافية في نفس اليوم (اختياري)</p>
+                    ${allowNight ? `<div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 space-y-2">
+                        <p class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>سهرة ليلية / عمل يوم الإجازة (${esc(emp.weeklyOffDay || 'الأحد')}) (اختياري)</p>
                         <div class="grid grid-cols-2 gap-3">
                             ${field('عدد السهرات', `<input id="hrAttNightCnt" name="nightShiftCount" type="number" min="0" step="0.5" value="${numOr0(cur.nightShiftCount)}" oninput="const c=numOr0(this.value);el('hrAttNightAmt').value=c>0?r2(c*${nRate}):0" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('حافز السهرة (ج.م)', `<input id="hrAttNightAmt" name="nightShiftBonus" type="number" step="any" min="0" value="${numOr0(cur.nightShiftBonus)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-indigo-700">`)}
                         </div>
-                        ${field('سبب السهرة / ملاحظة', `<input name="nightNote" value="${esc(cur.nightNote || '')}" placeholder="مثال: تحميل سيارة نقل ليلي / جرد مخزن" class="${INPUT_CLS}">`)}
-                    </div>
+                        ${field('سبب السهرة / ملاحظة', `<input name="nightNote" value="${esc(cur.nightNote || '')}" placeholder="مثال: حضور يوم الإجازة / تحميل ليلي" class="${INPUT_CLS}">`)}
+                    </div>` : ''}
                     ${field('ملاحظة إضافية', `<input name="note" value="${esc(cur.note || '')}" placeholder="أي تفاصيل إضافية..." class="${INPUT_CLS}">`)}
                 </div>`,
                 onSubmit: fd => {
                     const status = String(fd.get('status') || 'present');
                     const lateMins = Math.max(0, Math.round(numOr0(fd.get('lateMins'))));
                     const deduction = r2(Math.max(0, numOr0(fd.get('deduction'))));
-                    const nightShiftCount = r2(Math.max(0, numOr0(fd.get('nightShiftCount'))));
-                    const nightShiftBonus = r2(Math.max(0, numOr0(fd.get('nightShiftBonus'))));
+                    const nightShiftCount = allowNight ? r2(Math.max(0, numOr0(fd.get('nightShiftCount')))) : 0;
+                    const nightShiftBonus = allowNight ? r2(Math.max(0, numOr0(fd.get('nightShiftBonus')))) : 0;
                     const obj = {
                         id: recId, empId, date: d, month: m, status,
                         lateMins, deduction, nightShiftCount, nightShiftBonus,
@@ -16120,32 +16764,61 @@
             }
         }
 
-        // ---- Movements Modal (Incentives, Night Shifts, Driver Trips, Penalties, Deductions) + Bulk Warehouse Night Shift ----
-        function openHrMovementModal(presetDir = 'add', presetType = '') {
+        // ---- Movements Modal (Category-Aware Incentives, Night Shifts, Driver Trips, Penalties) + Bulk Warehouse Night Shift ----
+        function hrMovOptionsHtml(empCat = '', selectedType = '') {
+            const matchesCat = v => !empCat || !Array.isArray(v.cats) || v.cats.includes(empCat);
+            const adds = Object.entries(HR_MOV_TYPES).filter(([, v]) => v.dir === 'add' && matchesCat(v));
+            const deds = Object.entries(HR_MOV_TYPES).filter(([, v]) => v.dir === 'ded' && matchesCat(v));
+            return `<optgroup label="مستحقات وحوافز (+)">${adds.map(([k, v]) => `<option value="${k}" ${selectedType === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>
+                <optgroup label="خصومات واستقطاعات (-)">${deds.map(([k, v]) => `<option value="${k}" ${selectedType === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>`;
+        }
+
+        function hrMovEmpChanged() {
+            const emp = hrEmployees.find(x => x.id === el('hrMovEmpSel')?.value);
+            const sel = el('hrMovTypeSel');
+            const banner = el('hrMovSalesShortcut');
+            if (emp && sel) {
+                const cur = sel.value;
+                const cat = emp.category || 'admin';
+                const defForCat = cur && HR_MOV_TYPES[cur] && (!HR_MOV_TYPES[cur].cats || HR_MOV_TYPES[cur].cats.includes(cat))
+                    ? cur
+                    : (cat === 'warehouse' ? 'night_shift' : cat === 'driver' ? 'driver_trip' : cat === 'data_entry' || cat === 'cashier' ? 'extra_incentive' : cat === 'services' ? 'work_excellence' : 'incentive');
+                sel.innerHTML = hrMovOptionsHtml(cat, defForCat);
+            }
+            if (banner) {
+                banner.classList.toggle('hidden', !(emp && emp.category === 'sales'));
+                const btnEl = el('hrMovSalesCalcBtn');
+                if (btnEl && emp) btnEl.setAttribute('onclick', `closeModal();openHrSalesIncentiveCalcModal('${esc(emp.id)}')`);
+            }
+            hrMovAutoRate();
+        }
+
+        function openHrMovementModal(presetDir = 'add', presetType = '', presetEmpId = '') {
             if (!hrCanMovements()) return toast('ليس لديك صلاحية إضافة حوافز أو خصومات', 'error');
             const active = hrEmployees.filter(e => e.status !== 'inactive');
             if (!active.length) return toast('أضف موظفاً أولاً قبل تسجيل الحركات', 'info');
             const m = hrCurMonth();
             const defType = presetType || (presetDir === 'ded' ? 'penalty' : 'incentive');
             openModal({
-                title: presetDir === 'ded' ? 'تسجيل خصم / جزاء على موظف' : 'تسجيل حافز / سهرة مخزن / بدل نقلة سائق',
+                title: presetDir === 'ded' ? 'تسجيل خصم / جزاء على موظف' : 'تسجيل حافز / سهرة مخزن / بدل نقلة / حافز إضافي',
                 size: 'md',
                 submitText: 'حفظ الحركة المالية ✓',
                 body: `<div class="space-y-3">
-                    ${field('الموظف / السائق / العامل *', `<select id="hrMovEmpSel" name="empId" onchange="hrMovAutoRate()" required class="${INPUT_CLS}"><option value="">— اختر الموظف —</option>${active.map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc((HR_CATEGORIES[e.category] || HR_CATEGORIES.admin).label)})</option>`).join('')}</select>`)}
+                    ${field('الموظف / المندوب / السائق / العامل *', `<select id="hrMovEmpSel" name="empId" onchange="hrMovEmpChanged()" required class="${INPUT_CLS}"><option value="">— اختر الموظف —</option>${active.map(e => `<option value="${esc(e.id)}" ${presetEmpId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(HR_CAT_META(e.category).label)})</option>`).join('')}</select>`)}
+                    <div id="hrMovSalesShortcut" class="hidden rounded-xl bg-sky-50 border border-sky-200 p-2.5 flex items-center justify-between gap-2 text-xs">
+                        <span class="font-bold text-sky-900">💡 هذا مندوب مبيعات — يمكنك حساب السيراميك والصحي والأبواب تلقائياً!</span>
+                        <button id="hrMovSalesCalcBtn" type="button" onclick="closeModal();openHrSalesIncentiveCalcModal()" class="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white font-black cursor-pointer shrink-0"><i class="fa-solid fa-calculator me-1"></i>حاسبة المناديب</button>
+                    </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${field('بند الحركة *', `<select id="hrMovTypeSel" name="type" onchange="hrMovAutoRate()" required class="${INPUT_CLS}">
-                            <optgroup label="مستحقات وإضافات (+)">${Object.entries(HR_MOV_TYPES).filter(([, v]) => v.dir === 'add').map(([k, v]) => `<option value="${k}" ${defType === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>
-                            <optgroup label="خصومات واستقطاعات (-)">${Object.entries(HR_MOV_TYPES).filter(([, v]) => v.dir === 'ded').map(([k, v]) => `<option value="${k}" ${defType === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</optgroup>
-                        </select>`)}
+                        ${field('بند الحركة (يتخصص تلقائياً حسب القسم) *', `<select id="hrMovTypeSel" name="type" onchange="hrMovAutoRate()" required class="${INPUT_CLS}">${hrMovOptionsHtml('', defType)}</select>`)}
                         ${field('التاريخ *', `<input name="date" type="date" required value="${todayISO().startsWith(m) ? todayISO() : m + '-01'}" class="${INPUT_CLS}">`)}
                     </div>
                     <div class="grid grid-cols-3 gap-2.5">
-                        ${field('العدد (سهرات / نقلات)', `<input id="hrMovQty" name="qty" type="number" step="0.5" min="0.5" value="1" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                        ${field('سعر الوحدة (ج.م)', `<input id="hrMovUnit" name="unitRate" type="number" step="any" min="0" value="0" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('العدد (سهرات / نقلات / أبواب)', `<input id="hrMovQty" name="qty" type="number" step="0.5" min="0.5" value="1" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('القيمة / الوحدة (ج.م)', `<input id="hrMovUnit" name="unitRate" type="number" step="any" min="0" value="0" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         ${field('الإجمالي (ج.م) *', `<input id="hrMovAmt" name="amount" type="number" step="any" min="0.01" required value="0" dir="ltr" class="${INPUT_CLS} font-mono font-black">`)}
                     </div>
-                    ${field('السبب / البيان التفصيلي (يظهر للموظف بشفافية) *', `<input name="note" required placeholder="مثال: سهرة تحميل عربية الإسكندرية / 3 نقلات توصيل / حافز التزام" class="${INPUT_CLS}">`)}
+                    ${field('السبب / البيان التفصيلي (يظهر للموظف بشفافية) *', `<input name="note" required placeholder="مثال: 4 سهرات يوم الأحد × 150ج / مكافأة شغل أفضل / حافز إضافي فواتير / 3 نقلات" class="${INPUT_CLS}">`)}
                 </div>`,
                 onSubmit: fd => {
                     const empId = String(fd.get('empId') || '');
@@ -16185,6 +16858,7 @@
                     return true;
                 }
             });
+            if (presetEmpId) setTimeout(hrMovEmpChanged, 30);
         }
 
         function hrMovAutoRate() {
@@ -16194,6 +16868,8 @@
             if (!emp || !unitEl) return;
             if (t === 'night_shift') unitEl.value = hrEmpNightRate(emp);
             else if (t === 'driver_trip') unitEl.value = hrEmpTripRate(emp);
+            else if (t === 'ceramic_incentive') unitEl.value = hrEmpCeramicRate(emp);
+            else if (t === 'doors_incentive') unitEl.value = hrEmpDoorRate(emp);
             else if (t === 'absent_unexcused_pen') unitEl.value = r2(hrDailyRate(emp) * (numOr0(hrConfig.absentUnexcusedMult) || 2));
             else if (t === 'absent_excused_pen') unitEl.value = r2(hrDailyRate(emp) * (numOr0(hrConfig.absentExcusedMult) || 1));
             hrMovAutoCalcAmt();
@@ -16206,31 +16882,31 @@
 
         function openHrBulkNightShiftModal() {
             if (!hrCanMovements()) return toast('ليس لديك صلاحية تسجيل السهرات', 'error');
-            const list = hrEmployees.filter(e => e.status === 'active');
-            const wh = list.filter(e => e.category === 'warehouse' || e.category === 'driver');
-            const others = list.filter(e => e.category !== 'warehouse' && e.category !== 'driver');
+            const eligible = hrEmployees.filter(e => e.status === 'active' && HR_CAT_META(e.category).hasNightShift);
+            const wh = eligible.filter(e => e.category === 'warehouse');
+            const others = eligible.filter(e => e.category !== 'warehouse');
             const ordered = [...wh, ...others];
-            if (!ordered.length) return toast('لا يوجد موظفون نشطون', 'info');
+            if (!ordered.length) return toast('لا يوجد عمال مخازن أو سائقين أو أمن نشطون (السهرات مخصصة للمخازن والسائقين والأمن فقط)', 'info');
             const m = hrCurMonth();
             openModal({
-                title: 'تسجيل سهرة ليلية جماعية (عمال المخازن والسائقين) 🌙',
+                title: 'تسجيل سهرات / عمل يوم الإجازة (عمال المخازن والسائقين والأمن فقط) 🌙',
                 size: 'lg',
-                submitText: 'اعتماد السهرة للعمال المختارين ✓',
+                submitText: 'اعتماد السهرات وحسابها تلقائياً ✓',
                 body: `<div class="space-y-3">
                     <div class="rounded-xl bg-indigo-50 border border-indigo-200 p-3 text-xs text-indigo-900">
-                        اختر العمال أو السائقين الذين سهروا اليوم، وسيُضاف حافز السهرة فوراً لمرتب كل عامل حسب سعر السهرة الخاص به (أو السعر المحدد أدناه).
+                        مخصّص لـ <b>عمال المخازن والسائقين والأمن فقط</b> (لا يظهر للمناديب أو الموظفين الإداريين). أدخل <b>عدد السهرات / أيام الإجازة</b> (مثلاً 4 سهرات يوم الأحد) × <b>القيمة</b> (مثلاً 100 أو 150 ج.م) ليُضرب وينزل تلقائياً في مرتب كل عامل!
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        ${field('تاريخ السهرة *', `<input name="date" type="date" required value="${todayISO().startsWith(m) ? todayISO() : m + '-01'}" class="${INPUT_CLS}">`)}
-                        ${field('عدد السهرات لكل عامل', `<input name="qty" type="number" step="0.5" min="0.5" value="1" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                        ${field('سعر موحد اختياري (0 = سعر كل عامل)', `<input name="overrideRate" type="number" step="any" min="0" value="0" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('التاريخ *', `<input name="date" type="date" required value="${todayISO().startsWith(m) ? todayISO() : m + '-01'}" class="${INPUT_CLS}">`)}
+                        ${field('عدد السهرات / أيام الإجازة (مثال: 4) *', `<input id="hrBlkNightQty" name="qty" type="number" step="0.5" min="0.5" value="1" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                        ${field('قيمة السهرة الموحدة (0 = سعر كل عامل)', `<input id="hrBlkNightRate" name="overrideRate" type="number" step="any" min="0" value="${numOr0(hrConfig.defaultNightShiftRate) || 150}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-indigo-700">`)}
                     </div>
-                    ${field('سبب السهرة / البيان *', `<input name="note" required placeholder="مثال: سهرة تحميل وتجهيز طلبيات الفجر" class="${INPUT_CLS}">`)}
+                    ${field('السبب / البيان *', `<input name="note" required value="سهرة / حضور يوم الإجازة الأسبوعية (الأحد)" placeholder="مثال: حضور يوم الإجازة (الأحد) / سهرة تحميل مخزن" class="${INPUT_CLS}">`)}
                     <div class="space-y-1.5">
-                        <p class="text-xs font-black text-slate-700">اختر العمال المشاركين في السهرة:</p>
+                        <p class="text-xs font-black text-slate-700">اختر عمال المخازن / السائقين المشاركين (${ordered.length}):</p>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto p-1">
                             ${ordered.map(e => `<label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50/50 cursor-pointer text-xs">
-                                <span class="flex items-center gap-2"><input type="checkbox" name="empIds" value="${esc(e.id)}" ${e.category === 'warehouse' ? 'checked' : ''} class="w-4 h-4 accent-brand-600"><b>${esc(e.name)}</b> <span class="text-[10px] text-slate-500">(${esc((HR_CATEGORIES[e.category] || HR_CATEGORIES.admin).label)})</span></span>
+                                <span class="flex items-center gap-2"><input type="checkbox" name="empIds" value="${esc(e.id)}" ${e.category === 'warehouse' ? 'checked' : ''} class="w-4 h-4 accent-brand-600"><b>${esc(e.name)}</b> <span class="text-[10px] text-slate-500">(${esc(HR_CAT_META(e.category).short)}${e.weeklyOffDay ? ' · إجازة ' + esc(e.weeklyOffDay) : ''})</span></span>
                                 <span class="font-mono font-bold text-indigo-700">${fmtMoney(hrEmpNightRate(e))}</span>
                             </label>`).join('')}
                         </div>
@@ -16254,15 +16930,16 @@
                         const rate = ovRate > 0 ? ovRate : hrEmpNightRate(emp);
                         const amount = r2(qty * rate);
                         const id = uid('MOV-');
-                        const obj = { id, empId: eid, empName: emp.name, type: 'night_shift', dir: 'add', date, month: targetMonth, qty, unitRate: rate, amount, note, createdAt: now, by };
+                        const fullNote = `${note} (${qty} × ${fmtMoney(rate)})`;
+                        const obj = { id, empId: eid, empName: emp.name, type: 'night_shift', dir: 'add', date, month: targetMonth, qty, unitRate: rate, amount, note: fullNote, createdAt: now, by };
                         updates[`hrMovements/${targetMonth}/${id}`] = obj;
                         hrMovByMonth[targetMonth][id] = obj;
                     });
                     rtdb.ref().update(updates).then(() => {
                         empIds.forEach(eid => hrSyncEmployeeSelf(eid, targetMonth));
                         hrRepaint();
-                        log('تسجيل سهرة جماعية HR', `${empIds.length} عمال — ${note}`);
-                        toast(`تم إضافة حافز السهرة لـ ${empIds.length} عمال بنجاح 🌙✓`, 'success');
+                        log('تسجيل سهرة جماعية HR', `${empIds.length} عمال (${qty} سهرة) — ${note}`);
+                        toast(`تم إضافة ${qty} سهرة لـ ${empIds.length} عمال بنجاح 🌙✓`, 'success');
                     }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
                     return true;
                 }
@@ -16535,7 +17212,10 @@
                 absentExcusedMult: Math.max(0, numOr0(fd.get('absentExcusedMult'))),
                 absentUnexcusedMult: Math.max(1, numOr0(fd.get('absentUnexcusedMult')) || 2),
                 defaultNightShiftRate: r2(Math.max(0, numOr0(fd.get('defaultNightShiftRate')))),
-                defaultTripRate: r2(Math.max(0, numOr0(fd.get('defaultTripRate'))))
+                defaultTripRate: r2(Math.max(0, numOr0(fd.get('defaultTripRate')))),
+                ceramicRatePerSqm: r2(Math.max(0, numOr0(fd.get('ceramicRatePerSqm')) || 2)),
+                sanitaryPercent: Math.max(0, numOr0(fd.get('sanitaryPercent')) || 0.5),
+                doorRatePerUnit: r2(Math.max(0, numOr0(fd.get('doorRatePerUnit')) || 100))
             };
             rtdb.ref('hrConfig').set(next).then(() => {
                 hrConfig = next;
@@ -16729,8 +17409,9 @@
                 </div>
                 ${isMgr ? `<div class="flex flex-wrap gap-1.5">
                     ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrBulkNightShiftModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-moon me-1"></i>سهرة مخزن جماعية</button>` : ''}
-                    ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('add','incentive')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>حافز / نقلة</button>` : ''}
+                    ${hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal()" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calculator me-1"></i>حاسبة حوافز المناديب</button>` : ''}
+                    ${hrCanMovements() ? `<button type="button" onclick="openHrBulkNightShiftModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-moon me-1"></i>سهرات المخازن</button>` : ''}
+                    ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('add','incentive')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>حافز / نقلة / إضافي</button>` : ''}
                     ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('ded','penalty')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-minus me-1"></i>خصم / جزاء</button>` : ''}
                 </div>` : ''}
             </div>`;
@@ -16797,20 +17478,42 @@
                     if (q && !`${e.name} ${e.empCode} ${e.phone} ${e.jobTitle} ${e.department}`.toLowerCase().includes(q)) return false;
                     return true;
                 });
+                const catCounts = {};
+                hrEmployees.forEach(e => { if (hrEmpFilter.status === 'all' || e.status === hrEmpFilter.status) catCounts[e.category] = (catCounts[e.category] || 0) + 1; });
+                const sysRepsCount = Array.isArray(appData?.custReps) ? appData.custReps.length : 0;
+                const hrEmpRateCell = e => {
+                    const cm = HR_CAT_META(e.category);
+                    if (cm.hasSalesCalc) return `<span class="text-sky-800">🧱 ${hrEmpCeramicRate(e)}ج/م · 🚿 ${hrEmpSanitaryPct(e)}% · 🚪 ${hrEmpDoorRate(e)}ج</span>`;
+                    if (cm.hasVehicle) return `<span class="text-amber-900">🚛 ${fmtMoney(hrEmpTripRate(e))} · 🌙 ${fmtMoney(hrEmpNightRate(e))}</span>${e.vehicleInfo ? `<div class="text-[10px] text-slate-500 truncate max-w-[180px]">${esc(e.vehicleInfo)}</div>` : ''}`;
+                    if (cm.hasNightShift) return `<span class="text-indigo-800">🌙 سهرة ${fmtMoney(hrEmpNightRate(e))}</span>${e.weeklyOffDay ? `<div class="text-[10px] text-slate-500">إجازة: ${esc(e.weeklyOffDay)}</div>` : ''}`;
+                    return `<span class="text-violet-800">✨ حافز إضافي</span>`;
+                };
                 panel = `<div class="space-y-3">
-                    <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrEmpFilter.q=this.value;uiDebounce('hrEmpQ',hrRepaint,120)" placeholder="بحث بالاسم، الكود، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-2 text-xs">
-                        <select onchange="hrEmpFilter.cat=this.value;hrRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل الفئات (إداري / مناديب / سائقين / مخازن)</option>${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.cat === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
-                        <select onchange="hrEmpFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل الحالات</option>${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+                    <!-- Department / Branch Quick Pills + Import System Reps -->
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap gap-1.5">
+                                <button type="button" onclick="hrEmpFilter.cat='all';hrRepaint()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${hrEmpFilter.cat === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'}">الكل (${hrEmployees.filter(e => hrEmpFilter.status === 'all' || e.status === hrEmpFilter.status).length})</button>
+                                ${Object.entries(HR_CATEGORIES).map(([k, o]) => `<button type="button" onclick="hrEmpFilter.cat='${k}';hrRepaint()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${hrEmpFilter.cat === k ? 'bg-brand-600 text-white border-brand-600' : o.cls}"><i class="fa-solid ${o.ic} me-1"></i>${esc(o.short)} (${catCounts[k] || 0})</button>`).join('')}
+                            </div>
+                            ${hrCanEmployees() && sysRepsCount > 0 ? `<button type="button" onclick="openHrImportRepsModal()" class="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 text-xs font-black cursor-pointer shrink-0"><i class="fa-solid fa-file-import me-1"></i>استيراد المناديب من النظام (${sysRepsCount})</button>` : ''}
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrEmpFilter.q=this.value;uiDebounce('hrEmpQ',hrRepaint,120)" placeholder="بحث بالاسم، الكود، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-2 text-xs">
+                            <select onchange="hrEmpFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل الحالات</option>${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+                        </div>
                     </div>
                     ${!list.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
                         <i class="fa-solid fa-users text-4xl text-slate-300"></i>
-                        <p class="font-bold text-slate-600">${hrEmployees.length ? 'لا يوجد موظفون مطابقون للبحث' : 'لم يتم إضافة أي موظف أو سائق أو عامل مخزن بعد'}</p>
-                        ${hrCanEmployees() ? `<div class="pt-1">${btn('openHrEmployeeModal()', 'إضافة أول موظف الآن', 'fa-user-plus')}</div>` : ''}
+                        <p class="font-bold text-slate-600">${hrEmployees.length ? 'لا يوجد موظفون في هذا القسم أو مطابقون للبحث' : 'لم يتم إضافة أي موظف أو مندوب أو سائق أو عامل مخزن بعد'}</p>
+                        <div class="pt-1 flex flex-wrap justify-center gap-2">
+                            ${hrCanEmployees() ? btn(`openHrEmployeeModal(null, '${hrEmpFilter.cat === 'all' ? 'sales' : hrEmpFilter.cat}')`, 'إضافة موظف الآن', 'fa-user-plus') : ''}
+                            ${hrCanEmployees() && sysRepsCount > 0 ? btn('openHrImportRepsModal()', 'استيراد المناديب من النظام', 'fa-file-import', BTN_SECONDARY) : ''}
+                        </div>
                     </div>` : `
                     <!-- Mobile Cards -->
                     <div class="lg:hidden space-y-3">${list.map(e => {
-                        const cat = HR_CATEGORIES[e.category] || HR_CATEGORIES.admin;
+                        const cat = HR_CAT_META(e.category);
                         const st = HR_EMP_STATUS[e.status] || HR_EMP_STATUS.active;
                         const calc = hrComputeEmpMonth(e, m);
                         const eid = esc(e.id);
@@ -16822,17 +17525,20 @@
                                         <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${cat.cls}"><i class="fa-solid ${cat.ic} me-1"></i>${esc(cat.label)}</span>
                                     </div>
                                     <h4 class="font-black text-sm text-slate-900 mt-0.5">${esc(e.name)}</h4>
-                                    <p class="text-[11px] text-slate-500">${esc(e.jobTitle || '—')}${e.department ? ' · ' + esc(e.department) : ''}${e.linkedUid ? ' · <span class="text-emerald-700 font-bold">مربوط بحساب 🔒</span>' : ''}</p>
+                                    <p class="text-[11px] text-slate-500">${esc(e.jobTitle || '—')}${e.department ? ' · ' + esc(e.department) : ''}${e.linkedUid ? ' · <span class="text-emerald-700 font-bold">حساب 🔒</span>' : (e.mobileSlipToken ? ' · <span class="text-indigo-700 font-bold">موبايل PIN 📱</span>' : '')}</p>
                                 </div>
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${st.cls}">${esc(st.label)}</span>
                             </div>
                             <div class="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl border border-slate-200 p-2">
                                 <div><div class="text-[10px] text-slate-500">الأساسي+بدلات</div><div class="text-xs font-black text-slate-900">${fmtMoney(calc.fixedTotal)}</div></div>
-                                <div><div class="text-[10px] text-slate-500">${e.category === 'driver' ? 'سعر النقلة' : 'سعر السهرة'}</div><div class="text-xs font-black text-indigo-700">${fmtMoney(e.category === 'driver' ? hrEmpTripRate(e) : hrEmpNightRate(e))}</div></div>
+                                <div><div class="text-[10px] text-slate-500">إضافات الشهر</div><div class="text-xs font-black text-indigo-700">+${fmtMoney(calc.totalAdditions)}</div></div>
                                 <div><div class="text-[10px] text-slate-500">صافي الشهر</div><div class="text-xs font-black text-emerald-700">${fmtMoney(calc.netSalary)}</div></div>
                             </div>
+                            <div class="text-[11px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-100">${hrEmpRateCell(e)}</div>
                             <div class="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">
-                                <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" class="flex-1 px-2.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold cursor-pointer text-center"><i class="fa-solid fa-file-invoice-dollar me-1"></i>مفردات المرتب</button>
+                                ${cat.hasSalesCalc && hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal('${eid}')" class="px-2.5 py-2 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calculator me-1"></i>حوافز</button>` : ''}
+                                ${(hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2.5 py-2 rounded-xl ${e.mobileSlipToken ? 'bg-indigo-600 text-white' : 'bg-indigo-50 border border-indigo-200 text-indigo-800'} text-xs font-extrabold cursor-pointer" title="رابط كشف المرتب للموبايل بدون حساب (PIN)"><i class="fa-solid fa-mobile-screen-button me-1"></i>PIN</button>` : ''}
+                                <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" class="flex-1 px-2.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-extrabold cursor-pointer text-center"><i class="fa-solid fa-file-invoice-dollar me-1"></i>مفردات</button>
                                 <button type="button" onclick="hrWhatsAppPayslip('${eid}','${esc(m)}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp"></i></button>
                                 ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal('${eid}')" class="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"><i class="fa-solid fa-pen"></i></button>` : ''}
                                 ${hrCanDelete() ? `<button type="button" onclick="deleteHrEmployee('${eid}')" class="px-2.5 py-2 rounded-xl bg-rose-50 text-rose-600 text-xs font-bold cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>` : ''}
@@ -16845,16 +17551,16 @@
                         <table class="w-full text-xs">
                             <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold"><tr>
                                 <th class="p-3 text-start">الكود / الموظف</th>
-                                <th class="p-3 text-start">الفئة والوظيفة</th>
+                                <th class="p-3 text-start">القسم والوظيفة</th>
                                 <th class="p-3 text-start">الراتب الأساسي</th>
                                 <th class="p-3 text-start">البدلات الثابتة</th>
-                                <th class="p-3 text-start">سهرة / نقلة</th>
+                                <th class="p-3 text-start">نظام حوافز / بدلات القسم</th>
                                 <th class="p-3 text-start">صافي الشهر الحالي</th>
-                                <th class="p-3 text-start">ربط الحساب</th>
+                                <th class="p-3 text-start">عرض المرتب للموظف</th>
                                 <th class="p-3 text-center">إجراءات</th>
                             </tr></thead>
                             <tbody class="divide-y divide-slate-200">${list.map(e => {
-                                const cat = HR_CATEGORIES[e.category] || HR_CATEGORIES.admin;
+                                const cat = HR_CAT_META(e.category);
                                 const calc = hrComputeEmpMonth(e, m);
                                 const eid = esc(e.id);
                                 return `<tr class="hover:bg-slate-50">
@@ -16862,10 +17568,12 @@
                                     <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${cat.cls}"><i class="fa-solid ${cat.ic} me-1"></i>${esc(cat.label)}</span><div class="text-[11px] text-slate-500 mt-0.5">${esc(e.jobTitle || '—')}</div></td>
                                     <td class="p-3 font-mono font-bold whitespace-nowrap">${fmtMoney(e.baseSalary)}</td>
                                     <td class="p-3 font-mono whitespace-nowrap">${fmtMoney(hrFixedAllowances(e))}</td>
-                                    <td class="p-3 whitespace-nowrap text-[11px]">🌙 ${fmtMoney(hrEmpNightRate(e))} · 🚛 ${fmtMoney(hrEmpTripRate(e))}</td>
+                                    <td class="p-3 text-[11px] font-bold">${hrEmpRateCell(e)}</td>
                                     <td class="p-3 font-mono font-black text-emerald-700 whitespace-nowrap">${fmtMoney(calc.netSalary)}</td>
-                                    <td class="p-3 whitespace-nowrap">${e.linkedUid ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">مربوط 🔒</span>' : '<span class="text-[11px] text-slate-400">بدون حساب</span>'}</td>
+                                    <td class="p-3 whitespace-nowrap"><div class="flex flex-col gap-1 items-start">${e.linkedUid ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">حساب نظام 🔒</span>' : ''}${e.mobileSlipToken ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 hover:bg-indigo-200 cursor-pointer">رابط موبايل PIN 📱</button>` : (!e.linkedUid && (hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 hover:bg-indigo-100 hover:text-indigo-800 cursor-pointer">+ تفعيل رابط موبايل</button>` : '')}</div></td>
                                     <td class="p-3 whitespace-nowrap text-center"><div class="inline-flex gap-1">
+                                        ${cat.hasSalesCalc && hrCanMovements() ? `<button type="button" onclick="openHrSalesIncentiveCalcModal('${eid}')" title="حاسبة حوافز المندوب (سيراميك / صحي / أبواب)" class="${BTN_ICON} text-sky-600 hover:bg-sky-50"><i class="fa-solid fa-calculator"></i></button>` : ''}
+                                        ${(hrCanEmployees() || hrCanPayroll()) ? `<button type="button" onclick="openHrMobilePassModal('${eid}')" title="رابط كشف المرتب للموبايل بدون حساب (PIN)" class="${BTN_ICON} text-indigo-600 hover:bg-indigo-50"><i class="fa-solid fa-mobile-screen-button"></i></button>` : ''}
                                         <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" title="طباعة مفردات المرتب" class="${BTN_ICON} text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-file-invoice-dollar"></i></button>
                                         <button type="button" onclick="hrWhatsAppPayslip('${eid}','${esc(m)}')" title="إرسال واتساب" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
                                         ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal('${eid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
@@ -16921,7 +17629,7 @@
                                 <button type="button" onclick="hrQuickSetAttendance('${eid}','${esc(d)}','late')" class="px-2.5 py-1.5 rounded-xl text-xs font-black cursor-pointer ${rec?.status === 'late' ? 'bg-amber-600 text-white' : 'bg-amber-50 border border-amber-200 text-amber-900'}">تأخير ⏰</button>
                                 <button type="button" onclick="hrQuickSetAttendance('${eid}','${esc(d)}','absent_excused')" class="px-2.5 py-1.5 rounded-xl text-xs font-black cursor-pointer ${rec?.status === 'absent_excused' ? 'bg-sky-600 text-white' : 'bg-sky-50 border border-sky-200 text-sky-800'}">غياب بإذن</button>
                                 <button type="button" onclick="hrQuickSetAttendance('${eid}','${esc(d)}','absent_unexcused')" class="px-2.5 py-1.5 rounded-xl text-xs font-black cursor-pointer ${rec?.status === 'absent_unexcused' ? 'bg-rose-600 text-white' : 'bg-rose-50 border border-rose-200 text-rose-800'}">بدون إذن 🚨</button>
-                                <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-50 border border-indigo-200 text-indigo-800 cursor-pointer"><i class="fa-solid fa-moon me-1"></i>تفاصيل / سهرة</button>
+                                <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold ${cat.hasNightShift ? 'bg-indigo-50 border border-indigo-200 text-indigo-800' : 'bg-slate-100 border border-slate-200 text-slate-700'} cursor-pointer">${cat.hasNightShift ? '<i class="fa-solid fa-moon me-1"></i>تفاصيل / سهرة' : '<i class="fa-solid fa-sliders me-1"></i>تفاصيل'}</button>
                             </div>` : ''}
                         </div>`;
                     }).join('') || '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 font-bold">لا يوجد موظفون نشطون للرصد</div>'}</div>
@@ -17163,8 +17871,11 @@
                         ${field('معامل خصم التأخير (مثلاً 1.5 = مرة ونصف)', `<input name="lateMultiplier" type="number" step="0.1" min="0.5" max="5" value="${hrConfig.lateMultiplier || 1.5}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         ${field('معامل خصم الغياب بإذن (مثلاً 1 = يوم)', `<input name="absentExcusedMult" type="number" step="0.5" min="0" max="3" value="${numOr0(hrConfig.absentExcusedMult)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         ${field('معامل خصم الغياب بدون إذن (مثلاً 2 = يومان!) 🚨', `<input name="absentUnexcusedMult" type="number" step="0.5" min="1" max="5" value="${hrConfig.absentUnexcusedMult || 2}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-rose-700">`)}
-                        ${field('قيمة السهرة الليلية الافتراضية للمخازن (ج.م) 🌙', `<input name="defaultNightShiftRate" type="number" step="any" min="0" value="${numOr0(hrConfig.defaultNightShiftRate)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-indigo-700">`)}
+                        ${field('قيمة السهرة الليلية / يوم الإجازة للمخازن (ج.م) 🌙', `<input name="defaultNightShiftRate" type="number" step="any" min="0" value="${numOr0(hrConfig.defaultNightShiftRate)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-indigo-700">`)}
                         ${field('قيمة النقلة الافتراضية للسائقين (ج.م) 🚛', `<input name="defaultTripRate" type="number" step="any" min="0" value="${numOr0(hrConfig.defaultTripRate)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-amber-800">`)}
+                        ${field('حافز متر السيراميك الافتراضي للمناديب (ج.م) 🧱', `<input name="ceramicRatePerSqm" type="number" step="any" min="0" value="${numOr0(hrConfig.ceramicRatePerSqm) || 2}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-sky-800">`)}
+                        ${field('نسبة حافز الأدوات الصحية للمناديب (%) 🚿', `<input name="sanitaryPercent" type="number" step="any" min="0" value="${numOr0(hrConfig.sanitaryPercent) || 0.5}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-cyan-800">`)}
+                        ${field('حافز الباب الواحد الافتراضي للمناديب (ج.م) 🚪', `<input name="doorRatePerUnit" type="number" step="any" min="0" value="${numOr0(hrConfig.doorRatePerUnit) || 100}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-blue-800">`)}
                     </div>
                     <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                         <input type="checkbox" name="lateDeductAfterGraceOnly" value="1" ${hrConfig.lateDeductAfterGraceOnly !== false ? 'checked' : ''} class="w-4 h-4 accent-brand-600">
@@ -28827,6 +29538,10 @@
                     fbAuth.useEmulator(FIREBASE_EMULATORS.auth);
                     rtdb.useEmulator(...FIREBASE_EMULATORS.database);
                 }
+                if (typeof hrParsePublicSlipHash === 'function') {
+                    window.addEventListener('hashchange', () => { if (hrParsePublicSlipHash()) hrOpenPublicSlipScreen(); });
+                    if (hrParsePublicSlipHash()) hrOpenPublicSlipScreen();
+                }
             } catch (err) {
                 console.error(err);
                 showAuth('login');
@@ -28939,5 +29654,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62353dfd824e220',t:'MTc5NTk3MzI5NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62353dfd824e220',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6239683a861e1a6',t:'MTc5NTk3NjAyMw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6239683a861e1a6',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
