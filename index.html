@@ -952,6 +952,15 @@
                 ['debts.delete', 'حذف ملفات المديونيات'],
                 ['debts.popup', 'عرض القائمة المنبثقة للمديونيات على الشاشة الرئيسية']
             ] },
+            { title: 'تعويضات العملاء وشكاوى المصانع', items: [
+                ['claims.view', 'عرض سجل شكاوى المصانع وتعويضات العملاء والطباعة'],
+                ['claims.create', 'تسجيل شكوى مصنع أو طلب تعويض عميل جديد'],
+                ['claims.manage', 'متابعة الشكاوى والتواصل مع المصانع وتحديث المراحل وقرارات المصنع'],
+                ['claims.approve', 'اعتماد أو رفض صرف تعويض للعميل إدارياً'],
+                ['claims.analytics', 'عرض ذكاء وتقييم المصانع (0-100) ومقارنة المصانع ورادار العيوب وتصدير Excel'],
+                ['claims.delete', 'حذف ملفات الشكاوى والتعويضات'],
+                ['claims.ownOnly', 'تقييد العرض بالشكاوى التي سجلها المستخدم فقط (للمندوبين)']
+            ] },
             { title: 'البيانات والإعلانات العامة', items: [
                 ['announcements.manage', 'إضافة وتعديل البيانات والإعلانات العامة وتحديد الأدوار المستهدفة وعرض تقارير الموافقات والاعتراضات']
             ] },
@@ -977,6 +986,7 @@
             orders: { title: 'الطلبيات', icon: 'fa-truck-ramp-box', perm: 'orders.view' },
             customers: { title: 'طلبيات العملاء', icon: 'fa-user-tie', perm: 'custorders.view' },
             debts: { title: 'المديونيات والتحصيل', icon: 'fa-scale-balanced', perm: 'debts.view' },
+            claims: { title: 'تعويضات وشكاوى المصانع', icon: 'fa-shield-halved', perm: 'claims.view' },
             announcements: { title: 'البيانات والإعلانات', icon: 'fa-bullhorn', perm: null },
             chat: { title: 'المحادثات', icon: 'fa-comments', perm: 'chat.use' },
             complaints: { title: 'الشكاوي والتقييم', icon: 'fa-clipboard-check', perm: 'complaints.file' },
@@ -987,7 +997,7 @@
             shipping: { title: 'الشحن والنقل', icon: 'fa-truck', perm: 'shipping.view' },
             settings: { title: 'الإعدادات', icon: 'fa-gear', perm: 'settings.manage', alt: 'backup.manage' }
         };
-        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
+        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'claims', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
 
         // ============ STATE ============
         let appData = null;
@@ -2511,6 +2521,7 @@
             chatStop(); chatStart();
             expStop(); expStart();
             debtStop(); debtStart();
+            if (typeof claimsStop === 'function') { claimsStop(); claimsStart(); }
             debtPopupCfgStop(); debtPopupCfgStart();
             storageCfgStop(); storageCfgStart();
             annStop(); annStart();
@@ -2546,6 +2557,7 @@
             cmpStop();
             expStop();
             debtStop();
+            if (typeof claimsStop === 'function') claimsStop();
             debtPopupCfgStop();
             storageCfgStop();
             annStop();
@@ -4721,6 +4733,7 @@
             if (name === 'complaints') return can('complaints.file') || can('complaints.manage');
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
+            if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
@@ -12639,6 +12652,1115 @@
         }
 
 
+        // =========================================================================
+        // MODULE: Customer Compensations & Factory Claims Intelligence (#/claims)
+        // =========================================================================
+        const CLAIM_STAGES = [
+            { id: 'new',             label: 'جديدة / مراجعة',    ic: 'fa-file-circle-plus', bg: 'bg-sky-100 text-sky-800 border-sky-200',         bar: '#0284c7' },
+            { id: 'inspecting',      label: 'فحص ومعاينة',       ic: 'fa-magnifying-glass', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200', bar: '#4f46e5' },
+            { id: 'sent_factory',    label: 'مرفوعة للمصنع',     ic: 'fa-industry',         bg: 'bg-amber-100 text-amber-800 border-amber-200',   bar: '#d97706' },
+            { id: 'factory_decided', label: 'صدر قرار المصنع',   ic: 'fa-gavel',            bg: 'bg-violet-100 text-violet-800 border-violet-200', bar: '#7c3aed' },
+            { id: 'settled',         label: 'تم التسوية والتعويض', ic: 'fa-circle-check',   bg: 'bg-emerald-100 text-emerald-800 border-emerald-200', bar: '#059669' },
+            { id: 'rejected',        label: 'مرفوضة / مغلقة',    ic: 'fa-circle-xmark',     bg: 'bg-rose-100 text-rose-800 border-rose-200',      bar: '#e11d48' }
+        ];
+        const CLAIM_DEFECT_TYPES = [
+            'كسر / شرخ', 'تفاوت مقاس (كاليبر)', 'اختلاف تون / درجة لون',
+            'تقوّس / اعوجاج', 'عيب جليز / سطح', 'نقص كمية / كراتين',
+            'خطأ فرز', 'سوء تحميل / نقل', 'أخرى'
+        ];
+        const CLAIM_GRADES = ['فرز أول', 'فرز ثاني', 'فرز ثالث', 'تجاري', 'غير محدد'];
+        const CLAIM_UNITS = ['م²', 'كرتونة', 'قطعة', 'طقم', 'شيكارة'];
+        const CLAIM_CUST_COMP_TYPES = ['بضاعة بديلة', 'خصم على الفاتورة', 'رصيد دائن للعميل', 'رد مبلغ نقدي', 'استبدال كامل', 'بدون تعويض'];
+        const CLAIM_FACT_COMP_TYPES = ['بضاعة بديلة', 'خصم على الحساب', 'إشعار دائن', 'تعويض نقدي', 'بدون تعويض'];
+        const CLAIM_SEVERITY = {
+            low:      { label: 'منخفضة', cls: 'bg-slate-100 text-slate-700 border-slate-200', w: 1 },
+            medium:   { label: 'متوسطة', cls: 'bg-amber-100 text-amber-800 border-amber-200', w: 2 },
+            high:     { label: 'عالية',  cls: 'bg-orange-100 text-orange-800 border-orange-200', w: 3 },
+            critical: { label: 'حرجة',   cls: 'bg-rose-100 text-rose-800 border-rose-200', w: 4 }
+        };
+
+        let factoryClaims = [];
+        let claimsStarted = false;
+        let claimsPermDenied = false;
+        let claimsUnsub = null;
+        let claimsTab = 'list'; // list | intelligence | compare | approvals | sla
+        let claimsFilter = { q: '', factory: '', stage: 'all', defect: '', approval: '' };
+        let claimsCompareIds = [];
+
+        const claimsCanView      = () => isSystemAdmin() || can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete');
+        const claimsCanCreate    = () => isSystemAdmin() || can('claims.create') || can('claims.manage');
+        const claimsCanManage    = () => isSystemAdmin() || can('claims.manage');
+        const claimsCanApprove   = () => isSystemAdmin() || can('claims.approve');
+        const claimsCanAnalytics = () => isSystemAdmin() || can('claims.analytics') || can('claims.manage') || can('claims.approve');
+        const claimsCanDelete    = () => isSystemAdmin() || can('claims.delete');
+        const claimsOwnOnly      = () => !isSystemAdmin() && can('claims.ownOnly') && !can('claims.manage') && !can('claims.approve');
+
+        function claimsStart() {
+            if (claimsStarted || !rtdb || !fbUser || !claimsCanView()) return;
+            claimsStarted = true;
+            claimsPermDenied = false;
+            const ref = rtdb.ref('factoryClaims');
+            const cb = snap => {
+                claimsPermDenied = false;
+                const val = snap.val() || {};
+                factoryClaims = Object.entries(val)
+                    .map(([id, x]) => ({ id, ...(x || {}) }))
+                    .sort((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')));
+                if (parseRoute().name === 'claims') claimsRepaint();
+                else if (parseRoute().name === 'dashboard' && typeof refreshDashBody === 'function') refreshDashBody();
+            };
+            const errCb = err => {
+                console.warn('factoryClaims listener error:', err && err.code);
+                if (err && /PERMISSION_DENIED/i.test(String(err.code || err.message || ''))) {
+                    claimsPermDenied = true;
+                    if (parseRoute().name === 'claims') claimsRepaint();
+                }
+            };
+            ref.on('value', cb, errCb);
+            claimsUnsub = () => { try { ref.off('value', cb); } catch (e) {} };
+        }
+
+        function claimsStop() {
+            if (claimsUnsub) { try { claimsUnsub(); } catch (e) {} claimsUnsub = null; }
+            claimsStarted = false;
+            claimsPermDenied = false;
+            factoryClaims = [];
+        }
+
+        function claimsVisibleList() {
+            const list = Array.isArray(factoryClaims) ? factoryClaims : [];
+            if (!claimsOwnOnly()) return list;
+            const myUid = fbUser ? fbUser.uid : '';
+            const myName = (currentUser()?.name || '').trim();
+            return list.filter(c => (myUid && c.createdByUid === myUid) || (myName && c.createdBy === myName));
+        }
+
+        function claimStageObj(id) {
+            return CLAIM_STAGES.find(s => s.id === id) || CLAIM_STAGES[0];
+        }
+        function claimNetGap(c) {
+            return r2(numOr0(c.custCompAmt) - numOr0(c.factoryCompAmt));
+        }
+        function claimRecoveryPct(c) {
+            const cc = numOr0(c.custCompAmt);
+            if (cc <= 0) return numOr0(c.factoryCompAmt) > 0 ? 100 : null;
+            return r2((numOr0(c.factoryCompAmt) / cc) * 100);
+        }
+        function claimAgeDays(c) {
+            const start = c.sentFactoryDate || c.date || (c.createdAt ? c.createdAt.slice(0, 10) : todayISO());
+            const end = (c.stage === 'settled' || c.stage === 'rejected')
+                ? (c.closedAt ? c.closedAt.slice(0, 10) : (c.factoryDecisionDate || todayISO()))
+                : todayISO();
+            return Math.max(0, daysBetween(start, end));
+        }
+        function claimIsSlaOverdue(c) {
+            if (c.stage === 'settled' || c.stage === 'rejected') return false;
+            const today = todayISO();
+            if (c.followUpDate && c.followUpDate < today) return true;
+            if ((c.stage === 'sent_factory' || c.stage === 'inspecting') && claimAgeDays(c) >= 7) return true;
+            return false;
+        }
+        function claimNextNumber() {
+            const yr = todayISO().slice(0, 4);
+            let mx = 0;
+            factoryClaims.forEach(c => {
+                const m = String(c.claimNo || '').match(/(\d+)$/);
+                if (m) mx = Math.max(mx, parseInt(m[1], 10) || 0);
+            });
+            return `CLM-${yr}-${String(mx + 1).padStart(3, '0')}`;
+        }
+
+        function claimsSaveOne(item, logAction = '', logDetail = '') {
+            if (!rtdb || !fbUser) return toast('لا يوجد اتصال بقاعدة البيانات حالياً', 'error');
+            const nowIso = new Date().toISOString();
+            const clean = { ...item, updatedAt: nowIso, updatedBy: currentUser()?.name || 'النظام' };
+            return rtdb.ref('factoryClaims/' + clean.id).set(clean).then(() => {
+                if (logAction) log(logAction, logDetail || `${clean.claimNo || clean.id} — ${clean.factoryName} / ${clean.customerName}`);
+            }).catch(err => {
+                console.error(err);
+                if (/PERMISSION_DENIED/i.test(String(err && (err.code || err.message)))) {
+                    claimsPermDenied = true;
+                    claimsRepaint();
+                    toast('يرجى نشر ملف قواعد Firebase المحدّث (database.rules.json) لتفعيل الحفظ في قسم التعويضات', 'error', null, 7000);
+                } else {
+                    toast('تعذر حفظ البيانات: ' + (err.message || ''), 'error');
+                }
+            });
+        }
+
+        // ---- HIGH-THINKING ENGINE 1: Factory Quality & Reliability Intelligence (0–100) ----
+        function claimFactoryScorecards(sourceList = null) {
+            const list = sourceList || claimsVisibleList();
+            const map = new Map();
+            list.forEach(c => {
+                const fname = String(c.factoryName || 'مصنع غير محدد').trim() || 'مصنع غير محدد';
+                const key = fname.toLowerCase();
+                if (!map.has(key)) {
+                    map.set(key, {
+                        key, factoryId: c.factoryId || '', factoryName: fname,
+                        total: 0, open: 0, settled: 0, overdue: 0, critical: 0,
+                        decided: 0, fullApp: 0, partialApp: 0, rejected: 0,
+                        custComp: 0, factComp: 0, daysSum: 0,
+                        defects: {}, qtyDamaged: 0
+                    });
+                }
+                const g = map.get(key);
+                g.total++;
+                if (c.stage === 'settled') g.settled++;
+                else if (c.stage !== 'rejected') g.open++;
+                if (claimIsSlaOverdue(c)) g.overdue++;
+                if (c.severity === 'high' || c.severity === 'critical') g.critical++;
+
+                if (c.factoryDecision === 'full') { g.decided++; g.fullApp++; }
+                else if (c.factoryDecision === 'partial') { g.decided++; g.partialApp++; }
+                else if (c.factoryDecision === 'rejected') { g.decided++; g.rejected++; }
+
+                g.custComp = r2(g.custComp + numOr0(c.custCompAmt));
+                g.factComp = r2(g.factComp + numOr0(c.factoryCompAmt));
+                g.daysSum += claimAgeDays(c);
+                g.qtyDamaged = r2(g.qtyDamaged + numOr0(c.qtyDamaged));
+                const dt = c.defectType || 'أخرى';
+                g.defects[dt] = (g.defects[dt] || 0) + 1;
+            });
+
+            return [...map.values()].map(g => {
+                const netGap = r2(g.custComp - g.factComp);
+                const recoveryPct = g.custComp > 0 ? Math.min(100, r2((g.factComp / g.custComp) * 100)) : 100;
+                const approvalRate = g.decided > 0
+                    ? r2(((g.fullApp + g.partialApp * 0.6) / g.decided) * 100)
+                    : 75; // neutral baseline while waiting first factory decision
+                const avgDays = g.total > 0 ? r2(g.daysSum / g.total) : 0;
+                const speedPts = avgDays <= 4 ? 20 : avgDays <= 7 ? 17 : avgDays <= 12 ? 13 : avgDays <= 20 ? 8 : avgDays <= 30 ? 4 : 2;
+                const recPts = (recoveryPct / 100) * 35;
+                const appPts = (approvalRate / 100) * 30;
+                const critRatio = g.total > 0 ? g.critical / g.total : 0;
+                const ovRatio = g.total > 0 ? g.overdue / g.total : 0;
+                const hygienePts = Math.max(0, 15 - (critRatio * 9) - (ovRatio * 6));
+                const score = Math.max(0, Math.min(100, Math.round(recPts + appPts + speedPts + hygienePts)));
+
+                const topDefEntry = Object.entries(g.defects).sort((a, b) => b[1] - a[1])[0];
+                const topDefect = topDefEntry ? `${topDefEntry[0]} (${topDefEntry[1]})` : '—';
+
+                let tier = 'D', tierLabel = 'عالي المخاطر 🚨', tierCls = 'bg-rose-100 text-rose-800 border-rose-300', bar = '#e11d48';
+                let rec = 'تحذير إداري: تشديد الفحص قبل الاستلام + تقليص الاعتماد أو اشتراط ضمان تعويض مكتوب.';
+                if (score >= 85) {
+                    tier = 'A'; tierLabel = 'شريك ممتاز 🏆'; tierCls = 'bg-emerald-100 text-emerald-800 border-emerald-300'; bar = '#059669';
+                    rec = 'أولوية في التوريد والتوسع — مصنع متعاون وسريع في التعويض ونسبة استرداد مرتفعة.';
+                } else if (score >= 70) {
+                    tier = 'B'; tierLabel = 'جيد ومستقر ✅'; tierCls = 'bg-sky-100 text-sky-800 border-sky-300'; bar = '#0284c7';
+                    rec = 'مناسب للاستمرار مع متابعة دورية لمواعيد المعاينة وجودة الفرز.';
+                } else if (score >= 50) {
+                    tier = 'C'; tierLabel = 'يحتاج تفاوض ⚠️'; tierCls = 'bg-amber-100 text-amber-900 border-amber-300'; bar = '#d97706';
+                    rec = 'يُوصى بالتفاوض على نسبة هالك أعلى أو شروط استبدال أوضح قبل زيادة المسحوبات.';
+                }
+                return { ...g, netGap, recoveryPct, approvalRate, avgDays, score, tier, tierLabel, tierCls, bar, rec, topDefect };
+            }).sort((a, b) => b.score - a.score || a.netGap - b.netGap);
+        }
+
+        // ---- HIGH-THINKING ENGINE 2: Repeated Defect & Batch/Tone Radar ----
+        function claimDefectRadar(sourceList = null) {
+            const list = sourceList || claimsVisibleList();
+            const byType = new Map();
+            const byBatch = new Map();
+            list.forEach(c => {
+                const dt = c.defectType || 'أخرى';
+                if (!byType.has(dt)) byType.set(dt, { defect: dt, count: 0, custComp: 0, factComp: 0, netGap: 0, qty: 0 });
+                const t = byType.get(dt);
+                t.count++;
+                t.custComp = r2(t.custComp + numOr0(c.custCompAmt));
+                t.factComp = r2(t.factComp + numOr0(c.factoryCompAmt));
+                t.netGap = r2(t.custComp - t.factComp);
+                t.qty = r2(t.qty + numOr0(c.qtyDamaged));
+
+                const prod = String(c.productName || '').trim();
+                const tone = String(c.tone || '').trim();
+                if (prod || tone) {
+                    const bKey = `${(c.factoryName || '').trim().toLowerCase()}|${prod.toLowerCase()}|${tone.toLowerCase()}|${dt}`;
+                    if (!byBatch.has(bKey)) {
+                        byBatch.set(bKey, { factoryName: c.factoryName || '—', productName: prod || 'غير محدد', tone: tone || '—', defect: dt, count: 0, netGap: 0, custComp: 0 });
+                    }
+                    const b = byBatch.get(bKey);
+                    b.count++;
+                    b.custComp = r2(b.custComp + numOr0(c.custCompAmt));
+                    b.netGap = r2(b.netGap + claimNetGap(c));
+                }
+            });
+            return {
+                byType: [...byType.values()].sort((a, b) => b.count - a.count || b.netGap - a.netGap),
+                repeatedBatches: [...byBatch.values()].filter(b => b.count >= 2).sort((a, b) => b.count - a.count || b.netGap - a.netGap)
+            };
+        }
+
+        // ---- Official WhatsApp Message Generators ----
+        function claimCleanPhone(raw) {
+            let d = String(raw || '').replace(/[^\d]/g, '').slice(0, 12);
+            if (!d) return '';
+            if (d.startsWith('01') && d.length === 11) d = '20' + d.slice(1);
+            else if (d.startsWith('0') && d.length === 10) d = '20' + d.slice(1);
+            return d;
+        }
+
+        function claimWhatsAppFactory(id) {
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const sysName = appData?.settings?.systemName || 'شركة الرحمة للسيراميك';
+            const lines = [
+                `السادة إدارة الجودة والمبيعات بمصنع *${c.factoryName || '—'}* المحترمين،`,
+                `تحية طيبة من *${sysName}* — إدارة المشتريات وجودة الموردين.`,
+                ``,
+                `نرفع لسيادتكم *مطالبة جودة / شكوى بضاعة* بالبيانات التالية:`,
+                `• رقم المطالبة: *${c.claimNo || c.id}*`,
+                `• تاريخ البلاغ: ${fmtDateAr(c.date) || todayISO()}`,
+                c.factoryOrderRef ? `• رقم إذن / فاتورة المصنع: ${c.factoryOrderRef}` : '',
+                `• الصنف: *${c.productName || '—'}*${c.productCode ? ` (كود: ${c.productCode})` : ''}`,
+                `• المواصفات الفنية: المقاس ${c.size || '—'} | التون ${c.tone || '—'} | الكاليبر ${c.caliber || '—'} | ${c.grade || '—'}`,
+                `• الكمية المتضررة: *${fmtDigits(numOr0(c.qtyDamaged))} ${c.qtyUnit || 'م²'}*`,
+                `• نوع العيب: *${c.defectType || '—'}*`,
+                c.description ? `• تفاصيل العيب: ${c.description}` : '',
+                numOr0(c.custCompAmt) > 0 ? `• القيمة التقديرية للضرر / التعويض: *${fmtMoney(numOr0(c.custCompAmt))}*` : '',
+                ``,
+                `نرجو من سيادتكم التكرم بسرعة تحديد موعد للمعاينة وإفادتنا بقرار التعويض (بضاعة بديلة / إشعار دائن) في أقرب وقت ممكن.`,
+                `مع خالص الشكر والتقدير،`,
+                `*${sysName}*`
+            ].filter(Boolean).join('\n');
+            const ph = claimCleanPhone(c.factoryPhone);
+            const url = ph ? `https://wa.me/${ph}?text=${encodeURIComponent(lines)}` : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+            window.open(url, '_blank', 'noopener');
+        }
+
+        function claimWhatsAppCustomer(id) {
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const st = claimStageObj(c.stage);
+            const lines = [
+                `*شركة الرحمة للسيراميك ترحب بكم*`,
+                `إدارة خدمة العملاء والتعويضات`,
+                `أ/ *${c.customerName || 'عميلنا العزيز'}*`,
+                ``,
+                `بخصوص شكوى / مطالبة رقم *${c.claimNo || c.id}*:`,
+                `• الصنف: ${c.productName || '—'}${c.size ? ` (${c.size})` : ''}`,
+                `• نوع الملاحظة: ${c.defectType || '—'}`,
+                `• الحالة الحالية: *${st.label}*`,
+                c.custApprovalStatus === 'approved' && numOr0(c.custCompAmt) > 0
+                    ? `• تم اعتماد تعويضكم بقيمة *${fmtMoney(numOr0(c.custCompAmt))}* (${c.custCompType || 'بضاعة بديلة'}).`
+                    : (c.stage === 'sent_factory' ? `• تم رفع المطالبة رسمياً للمصنع (${c.factoryName}) وجاري المتابعة لإنهائها في أسرع وقت.` : ''),
+                ``,
+                `نعتز دائماً بثقتكم في شركة الرحمة للسيراميك، ويسعدنا خدمتكم في أي وقت.`
+            ].filter(Boolean).join('\n');
+            const ph = claimCleanPhone(c.customerPhone);
+            const url = ph ? `https://wa.me/${ph}?text=${encodeURIComponent(lines)}` : `https://wa.me/?text=${encodeURIComponent(lines)}`;
+            window.open(url, '_blank', 'noopener');
+        }
+
+        // ---- Print A4 & 3-Sheet RTL Excel ----
+        function printClaimSheet(id) {
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const st = claimStageObj(c.stage);
+            const gap = claimNetGap(c);
+            const tl = Array.isArray(c.timeline) ? c.timeline : [];
+            const body = `
+                <h1>ملف شكوى وتعويض رقم ${esc(c.claimNo || c.id)}</h1>
+                <div class="meta">تاريخ البلاغ: ${esc(fmtDateAr(c.date))} · الحالة: <b>${esc(st.label)}</b> · الخطورة: ${esc((CLAIM_SEVERITY[c.severity] || CLAIM_SEVERITY.medium).label)}</div>
+                <h2>1) بيانات المصنع والعميل</h2>
+                <table><tbody>
+                    <tr><th>المصنع / الشركة</th><td><b>${esc(c.factoryName || '—')}</b></td><th>إذن / فاتورة المصنع</th><td>${esc(c.factoryOrderRef || '—')}</td></tr>
+                    <tr><th>اسم العميل</th><td><b>${esc(c.customerName || '—')}</b></td><th>تليفون العميل</th><td dir="ltr">${esc(c.customerPhone || '—')}</td></tr>
+                    <tr><th>فاتورة العميل</th><td>${esc(c.customerInvNo || '—')}</td><th>رقم شكوى المصنع</th><td>${esc(c.factoryTicketNo || '—')}</td></tr>
+                </tbody></table>
+                <h2>2) المواصفات الفنية للسيراميك وتفاصيل العيب</h2>
+                <table><tbody>
+                    <tr><th>الصنف / الكود</th><td>${esc(c.productName || '—')} ${c.productCode ? '(' + esc(c.productCode) + ')' : ''}</td><th>المقاس</th><td>${esc(c.size || '—')}</td></tr>
+                    <tr><th>التون (Tone)</th><td><b>${esc(c.tone || '—')}</b></td><th>الكاليبر (Caliber)</th><td><b>${esc(c.caliber || '—')}</b></td></tr>
+                    <tr><th>الفرز</th><td>${esc(c.grade || '—')}</td><th>الكمية المتضررة</th><td><b>${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')}</b></td></tr>
+                    <tr><th>نوع العيب</th><td colspan="3"><b>${esc(c.defectType || '—')}</b></td></tr>
+                    <tr><th>وصف العيب</th><td colspan="3">${esc(c.description || '—')}</td></tr>
+                </tbody></table>
+                <h2>3) الموقف المالي وفجوة التعويض</h2>
+                <table><thead><tr><th>تعويض العميل</th><th>نوع تعويض العميل</th><th>حالة الاعتماد</th><th>استرداد المصنع</th><th>نوع تعويض المصنع</th><th>صافي الفجوة على الشركة</th></tr></thead>
+                <tbody><tr>
+                    <td><b>${fmtMoney(numOr0(c.custCompAmt))}</b></td><td>${esc(c.custCompType || '—')}</td>
+                    <td>${c.custApprovalStatus === 'approved' ? 'معتمد ✓' : c.custApprovalStatus === 'pending' ? 'بانتظار الاعتماد' : c.custApprovalStatus === 'rejected' ? 'مرفوض' : '—'}</td>
+                    <td><b>${fmtMoney(numOr0(c.factoryCompAmt))}</b></td><td>${esc(c.factoryCompType || '—')}</td>
+                    <td><b>${gap > 0 ? 'خسارة ' + fmtMoney(gap) : gap < 0 ? 'فائض ' + fmtMoney(-gap) : 'تغطية كاملة 100%'}</b></td>
+                </tr></tbody></table>
+                ${c.inspectResult ? `<div class="box"><b>تقرير المعاينة (${esc(c.inspectorName || '—')} — ${esc(fmtDateAr(c.inspectDate))}):</b> ${esc(c.inspectResult)}</div>` : ''}
+                ${c.factoryDecisionNote ? `<div class="box"><b>قرار المصنع (${esc(fmtDateAr(c.factoryDecisionDate))}):</b> ${esc(c.factoryDecisionNote)}</div>` : ''}
+                ${tl.length ? `<h2>4) سجل المتابعة والإجراءات</h2><table><thead><tr><th>التاريخ</th><th>بواسطة</th><th>الإجراء</th><th>الملاحظات</th></tr></thead><tbody>${tl.map(x => `<tr><td>${esc(fmtDateTime(x.t))}</td><td>${esc(x.by || '—')}</td><td><b>${esc(x.action || '')}</b></td><td>${esc(x.note || '')}</td></tr>`).join('')}</tbody></table>` : ''}
+                <div class="sign"><div>مسؤول خدمة العملاء</div><div>مندوب الجودة / المصنع</div><div>اعتماد الإدارة العليا</div></div>
+            `;
+            printHtml(orderPrintShell(`ملف شكوى ${c.claimNo || c.id}`, body));
+        }
+
+        function printFactoryRankingReport() {
+            if (!claimsCanAnalytics()) return toast('ليس لديك صلاحية طباعة تقارير تقييم المصانع', 'error');
+            const cards = claimFactoryScorecards();
+            const totCust = r2(cards.reduce((a, g) => a + g.custComp, 0));
+            const totFact = r2(cards.reduce((a, g) => a + g.factComp, 0));
+            const totGap = r2(totCust - totFact);
+            const body = `<style>@page{size:A4 landscape;margin:9mm}table{font-size:9pt}</style>
+                <h1>التقرير التنفيذي لتقييم جودة وتعاون المصانع</h1>
+                <div class="meta">تاريخ التقرير: ${esc(fmtDateAr(todayISO()))} · عدد المصانع: ${cards.length} · إجمالي تعويض العملاء: <b>${fmtMoney(totCust)}</b> · المسترد من المصانع: <b>${fmtMoney(totFact)}</b> · صافي الفجوة: <b>${fmtMoney(totGap)}</b></div>
+                <table><thead><tr>
+                    <th>#</th><th>المصنع</th><th>المؤشر (100)</th><th>الفئة</th><th>الشكاوى</th><th>مفتوحة / متأخرة</th>
+                    <th>نسبة القبول</th><th>نسبة الاسترداد</th><th>متوسط الحل</th><th>تعويض العملاء</th><th>استرداد المصنع</th><th>صافي الفجوة</th><th>أكثر عيب</th><th>التوصية الإدارية</th>
+                </tr></thead><tbody>
+                ${cards.map((g, i) => `<tr>
+                    <td>${i + 1}</td><td><b>${esc(g.factoryName)}</b></td><td><b>${g.score}/100</b></td><td><b>${g.tier}</b></td>
+                    <td>${g.total}</td><td>${g.open} / ${g.overdue}</td><td>${g.approvalRate}%</td><td>${g.recoveryPct}%</td>
+                    <td>${g.avgDays} يوم</td><td>${fmtDigits(g.custComp)}</td><td>${fmtDigits(g.factComp)}</td>
+                    <td><b>${fmtDigits(g.netGap)}</b></td><td>${esc(g.topDefect)}</td><td>${esc(g.rec)}</td>
+                </tr>`).join('') || '<tr><td colspan="14">لا توجد بيانات</td></tr>'}
+                </tbody></table>`;
+            printHtml(orderPrintShell('تقرير تقييم جودة المصانع', body));
+        }
+
+        function exportClaimsXlsx() {
+            if (!claimsCanAnalytics()) return toast('ليس لديك صلاحية التصدير', 'error');
+            if (typeof XLSX === 'undefined') return toast('مكتبة Excel غير متاحة', 'error');
+            const list = claimsVisibleList();
+            const cards = claimFactoryScorecards(list);
+            const radar = claimDefectRadar(list);
+
+            const wb = XLSX.utils.book_new();
+            wb.Workbook = { Views: [{ RTL: true }] };
+
+            const s1Head = ['رقم المطالبة', 'التاريخ', 'المصنع', 'العميل', 'تليفون العميل', 'فاتورة العميل', 'الصنف', 'الكود', 'المقاس', 'التون', 'الكاليبر', 'الفرز', 'الكمية', 'الوحدة', 'نوع العيب', 'الخطورة', 'المرحلة', 'تعويض العميل', 'نوع تعويض العميل', 'حالة الاعتماد', 'استرداد المصنع', 'صافي الفجوة', 'عمر الشكوى (يوم)', 'المسجّل'];
+            const s1Rows = list.map(c => [
+                c.claimNo || c.id, c.date || '', c.factoryName || '', c.customerName || '', c.customerPhone || '', c.customerInvNo || '',
+                c.productName || '', c.productCode || '', c.size || '', c.tone || '', c.caliber || '', c.grade || '',
+                numOr0(c.qtyDamaged), c.qtyUnit || '', c.defectType || '', (CLAIM_SEVERITY[c.severity] || CLAIM_SEVERITY.medium).label,
+                claimStageObj(c.stage).label, numOr0(c.custCompAmt), c.custCompType || '', c.custApprovalStatus || '',
+                numOr0(c.factoryCompAmt), claimNetGap(c), claimAgeDays(c), c.createdBy || ''
+            ]);
+            const ws1 = XLSX.utils.aoa_to_sheet([s1Head, ...s1Rows]);
+            XLSX.utils.book_append_sheet(wb, ws1, 'سجل الشكاوى والتعويضات');
+
+            const s2Head = ['الترتيب', 'المصنع', 'مؤشر التقييم (100)', 'الفئة', 'إجمالي الشكاوى', 'مفتوحة', 'متأخرة SLA', 'نسبة القبول %', 'نسبة الاسترداد %', 'متوسط أيام الحل', 'تعويض العملاء', 'المسترد من المصنع', 'صافي الفجوة', 'أكثر عيب تكراراً', 'التوصية الإدارية'];
+            const s2Rows = cards.map((g, i) => [
+                i + 1, g.factoryName, g.score, g.tier, g.total, g.open, g.overdue,
+                g.approvalRate, g.recoveryPct, g.avgDays, g.custComp, g.factComp, g.netGap, g.topDefect, g.rec
+            ]);
+            const ws2 = XLSX.utils.aoa_to_sheet([s2Head, ...s2Rows]);
+            XLSX.utils.book_append_sheet(wb, ws2, 'تقييم وترتيب المصانع');
+
+            const s3Head = ['نوع العيب', 'عدد الشكاوى', 'الكمية المتضررة', 'تعويض العملاء', 'المسترد من المصانع', 'صافي الخسارة / الفجوة'];
+            const s3Rows = radar.byType.map(d => [d.defect, d.count, d.qty, d.custComp, d.factComp, d.netGap]);
+            const ws3 = XLSX.utils.aoa_to_sheet([s3Head, ...s3Rows]);
+            XLSX.utils.book_append_sheet(wb, ws3, 'تحليل العيوب');
+
+            XLSX.writeFile(wb, `تعويضات-وشكاوى-المصانع-${todayISO()}.xlsx`);
+            log('تصدير تقارير تعويضات وشكاوى المصانع Excel', `${list.length} شكوى · ${cards.length} مصنع`);
+            toast(`تم تصدير 3 شيتات Excel بنجاح (${list.length} شكوى)`, 'success');
+        }
+
+        // ---- Modals: Create / Edit Claim, Detail + Timeline, Approval, Factory Decision ----
+        function openClaimModal(id = null) {
+            const existing = id ? factoryClaims.find(x => x.id === id) : null;
+            if (existing && !claimsCanManage()) return toast('ليس لديك صلاحية تعديل الشكوى', 'error');
+            if (!existing && !claimsCanCreate()) return toast('ليس لديك صلاحية تسجيل شكوى جديدة', 'error');
+            const c = existing || {
+                date: todayISO(), factoryId: '', factoryName: '', factoryPhone: '', factoryOrderRef: '',
+                customerName: '', customerPhone: '', customerInvNo: '',
+                productName: '', productCode: '', size: '', tone: '', caliber: '', grade: 'فرز أول',
+                qtyDamaged: '', qtyUnit: 'م²', defectType: CLAIM_DEFECT_TYPES[0], severity: 'medium',
+                description: '', stage: 'new',
+                inspectDate: '', inspectorName: '', inspectResult: '',
+                sentFactoryDate: '', factoryTicketNo: '', followUpDate: addDays(todayISO(), 7),
+                factoryDecision: 'pending', factoryCompType: 'بضاعة بديلة', factoryCompAmt: 0, factoryDecisionDate: '', factoryDecisionNote: '',
+                custCompType: 'بضاعة بديلة', custCompAmt: 0, custApprovalStatus: 'none', custSettled: false
+            };
+            const comps = [...(appData?.companies || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+            const knownNames = new Set(comps.map(x => x.name));
+            const isCustomFact = !!(c.factoryName && !knownNames.has(c.factoryName));
+            const canEditMgmt = claimsCanManage();
+            const canAppr = claimsCanApprove();
+
+            openModal({
+                title: existing ? `تعديل المطالبة ${esc(c.claimNo || c.id)}` : 'تسجيل شكوى مصنع / طلب تعويض عميل',
+                size: 'xl',
+                submitText: existing ? 'حفظ التعديلات' : 'تسجيل المطالبة',
+                body: `<div class="space-y-4">
+                    <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-brand-700 flex items-center gap-1.5"><i class="fa-solid fa-industry"></i>1) بيانات المصنع والعميل</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            ${field('المصنع / الشركة *', `<select name="factorySel" onchange="const w=el('claimCustomFactWrap');if(w)w.style.display=this.value==='__custom__'?'':'none'" class="${INPUT_CLS}">
+                                <option value="">— اختر مصنع من القائمة —</option>
+                                ${comps.map(co => `<option value="${esc(co.id)}" ${(c.factoryId === co.id || (!c.factoryId && c.factoryName === co.name)) ? 'selected' : ''}>${esc(co.name)}</option>`).join('')}
+                                <option value="__custom__" ${isCustomFact ? 'selected' : ''}>+ مصنع آخر (إدخال يدوي)</option>
+                            </select>`)}
+                            <div id="claimCustomFactWrap" style="${isCustomFact ? '' : 'display:none'}">${field('اسم المصنع اليدوي *', `<input name="factoryCustom" value="${esc(isCustomFact ? c.factoryName : '')}" placeholder="اكتب اسم المصنع" class="${INPUT_CLS}">`)}</div>
+                            ${field('رقم واتساب مندوب المصنع', `<input name="factoryPhone" value="${esc(c.factoryPhone || '')}" maxlength="12" dir="ltr" placeholder="01xxxxxxxxx" class="${INPUT_CLS} font-mono">`)}
+                            ${field('رقم إذن / فاتورة المصنع', `<input name="factoryOrderRef" value="${esc(c.factoryOrderRef || '')}" placeholder="اختياري" class="${INPUT_CLS}">`)}
+                            ${field('اسم العميل *', `<input name="customerName" required value="${esc(c.customerName || '')}" placeholder="اسم العميل" class="${INPUT_CLS}">`)}
+                            ${field('تليفون العميل (واتساب)', `<input name="customerPhone" value="${esc(c.customerPhone || '')}" maxlength="12" dir="ltr" placeholder="01xxxxxxxxx" class="${INPUT_CLS} font-mono">`)}
+                            ${field('رقم فاتورة العميل', `<input name="customerInvNo" value="${esc(c.customerInvNo || '')}" placeholder="اختياري" class="${INPUT_CLS}">`)}
+                            ${field('تاريخ الشكوى *', `<input name="date" type="date" required value="${esc(c.date || todayISO())}" class="${INPUT_CLS}">`)}
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl bg-amber-50/50 border border-amber-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-amber-800 flex items-center gap-1.5"><i class="fa-solid fa-layer-group"></i>2) المواصفات الفنية للسيراميك والعيب (بدون صور لتخفيف الأحمال)</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                            ${field('اسم الصنف / الموديل *', `<input name="productName" required value="${esc(c.productName || '')}" placeholder="مثال: رويال رخامي أبيض" class="${INPUT_CLS}">`)}
+                            ${field('كود الصنف', `<input name="productCode" value="${esc(c.productCode || '')}" placeholder="مثال: RY-604" class="${INPUT_CLS} font-mono">`)}
+                            ${field('المقاس', `<input name="size" value="${esc(c.size || '')}" placeholder="60×60 / 30×90" class="${INPUT_CLS}">`)}
+                            ${field('التون / درجة اللون (Tone)', `<input name="tone" value="${esc(c.tone || '')}" placeholder="مثال: T14 / A2" class="${INPUT_CLS} font-mono">`)}
+                            ${field('الكاليبر (Caliber)', `<input name="caliber" value="${esc(c.caliber || '')}" placeholder="مثال: C8 / 01" class="${INPUT_CLS} font-mono">`)}
+                            ${field('الفرز', `<select name="grade" class="${INPUT_CLS}">${CLAIM_GRADES.map(g => `<option value="${esc(g)}" ${c.grade === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`)}
+                            ${field('الكمية المتضررة *', `<input name="qtyDamaged" type="number" step="any" min="0" required value="${esc(c.qtyDamaged)}" placeholder="0" class="${INPUT_CLS} font-mono" dir="ltr">`)}
+                            ${field('الوحدة', `<select name="qtyUnit" class="${INPUT_CLS}">${CLAIM_UNITS.map(u => `<option value="${esc(u)}" ${c.qtyUnit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`)}
+                            ${field('نوع العيب *', `<select name="defectType" class="${INPUT_CLS}">${CLAIM_DEFECT_TYPES.map(d => `<option value="${esc(d)}" ${c.defectType === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>`)}
+                            ${field('درجة الخطورة', `<select name="severity" class="${INPUT_CLS}">${Object.entries(CLAIM_SEVERITY).map(([k, v]) => `<option value="${k}" ${c.severity === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
+                            <div class="sm:col-span-2">${field('وصف تفصيلي للعيب', `<input name="description" value="${esc(c.description || '')}" placeholder="اشرح العيب بدقة لتقوية المطالبة أمام المصنع..." class="${INPUT_CLS}">`)}</div>
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl bg-emerald-50/50 border border-emerald-200 p-3.5 space-y-3">
+                        <p class="text-xs font-black text-emerald-800 flex items-center gap-1.5"><i class="fa-solid fa-hand-holding-dollar"></i>3) التعويض المطلوب للعميل وقرار المصنع</p>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            ${field('قيمة تعويض العميل (ج.م)', `<input name="custCompAmt" type="number" step="any" min="0" value="${numOr0(c.custCompAmt)}" class="${INPUT_CLS} font-mono" dir="ltr">`)}
+                            ${field('طريقة تعويض العميل', `<select name="custCompType" class="${INPUT_CLS}">${CLAIM_CUST_COMP_TYPES.map(t => `<option value="${esc(t)}" ${c.custCompType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`)}
+                            ${canEditMgmt ? field('المرحلة الحالية', `<select name="stage" class="${INPUT_CLS}">${CLAIM_STAGES.map(s => `<option value="${s.id}" ${c.stage === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>`) : ''}
+                            ${canEditMgmt ? field('رقم شكوى المصنع', `<input name="factoryTicketNo" value="${esc(c.factoryTicketNo || '')}" placeholder="رقم التذكرة بالمصنع" class="${INPUT_CLS} font-mono">`) : ''}
+                            ${canEditMgmt ? field('تاريخ الرفع للمصنع', `<input name="sentFactoryDate" type="date" value="${esc(c.sentFactoryDate || '')}" class="${INPUT_CLS}">`) : ''}
+                            ${canEditMgmt ? field('موعد المتابعة المستهدف (SLA)', `<input name="followUpDate" type="date" value="${esc(c.followUpDate || '')}" class="${INPUT_CLS}">`) : ''}
+                            ${canEditMgmt ? field('قرار المصنع', `<select name="factoryDecision" class="${INPUT_CLS}">
+                                <option value="pending" ${c.factoryDecision === 'pending' ? 'selected' : ''}>بانتظار رد المصنع</option>
+                                <option value="full" ${c.factoryDecision === 'full' ? 'selected' : ''}>موافقة كاملة من المصنع ✓</option>
+                                <option value="partial" ${c.factoryDecision === 'partial' ? 'selected' : ''}>موافقة جزئية</option>
+                                <option value="rejected" ${c.factoryDecision === 'rejected' ? 'selected' : ''}>رفض المصنع ✕</option>
+                            </select>`) : ''}
+                            ${canEditMgmt ? field('قيمة استرداد المصنع (ج.م)', `<input name="factoryCompAmt" type="number" step="any" min="0" value="${numOr0(c.factoryCompAmt)}" class="${INPUT_CLS} font-mono" dir="ltr">`) : ''}
+                            ${canEditMgmt ? field('طريقة تعويض المصنع', `<select name="factoryCompType" class="${INPUT_CLS}">${CLAIM_FACT_COMP_TYPES.map(t => `<option value="${esc(t)}" ${c.factoryCompType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`) : ''}
+                        </div>
+                        ${canEditMgmt ? `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                            ${field('اسم المعاين', `<input name="inspectorName" value="${esc(c.inspectorName || '')}" placeholder="مندوب الجودة / الفحص" class="${INPUT_CLS}">`)}
+                            ${field('تاريخ المعاينة', `<input name="inspectDate" type="date" value="${esc(c.inspectDate || '')}" class="${INPUT_CLS}">`)}
+                            ${field('تقرير المعاينة / قرار المصنع', `<input name="inspectResult" value="${esc(c.inspectResult || '')}" placeholder="ملخص المعاينة..." class="${INPUT_CLS}">`)}
+                        </div>` : ''}
+                        ${canAppr ? `<label class="flex items-center gap-2 text-xs font-extrabold text-emerald-900 cursor-pointer pt-1">
+                            <input type="checkbox" name="autoApprove" value="1" ${c.custApprovalStatus === 'approved' ? 'checked' : ''} class="w-4 h-4 accent-emerald-600">
+                            <span>اعتماد تعويض العميل مباشرة (بصلاحية الاعتماد الإداري)</span>
+                        </label>` : `<p class="text-[11px] font-bold text-amber-700"><i class="fa-solid fa-circle-info me-1"></i>عند تحديد قيمة تعويض للعميل، سيتم تحويلها تلقائياً إلى «اعتمادات التعويض» لموافقة الإدارة.</p>`}
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const selVal = String(fd.get('factorySel') || '');
+                    let factoryId = '', factoryName = '';
+                    if (selVal === '__custom__') {
+                        factoryName = String(fd.get('factoryCustom') || '').trim();
+                    } else if (selVal) {
+                        const co = comps.find(x => x.id === selVal);
+                        factoryId = co ? co.id : '';
+                        factoryName = co ? co.name : '';
+                    }
+                    if (!factoryName) { toast('يرجى اختيار المصنع أو كتابة اسمه', 'error'); return false; }
+                    const customerName = String(fd.get('customerName') || '').trim();
+                    const productName = String(fd.get('productName') || '').trim();
+                    if (!customerName || !productName) { toast('يرجى إدخال اسم العميل والصنف', 'error'); return false; }
+
+                    const custCompAmt = r2(Math.max(0, numOr0(fd.get('custCompAmt'))));
+                    const factoryCompAmt = canEditMgmt ? r2(Math.max(0, numOr0(fd.get('factoryCompAmt')))) : numOr0(c.factoryCompAmt);
+                    const nextStage = canEditMgmt ? (String(fd.get('stage') || c.stage || 'new')) : (c.stage || 'new');
+                    const factDec = canEditMgmt ? String(fd.get('factoryDecision') || 'pending') : (c.factoryDecision || 'pending');
+                    const nowIso = new Date().toISOString();
+                    const actor = currentUser()?.name || 'النظام';
+
+                    let apprStatus = c.custApprovalStatus || 'none';
+                    let apprBy = c.custApprovedBy || '', apprAt = c.custApprovedAt || '';
+                    if (custCompAmt > 0) {
+                        if (canAppr && fd.get('autoApprove') === '1') {
+                            apprStatus = 'approved'; apprBy = actor; apprAt = nowIso;
+                        } else if (apprStatus === 'none') {
+                            apprStatus = 'pending';
+                        }
+                    } else {
+                        apprStatus = 'none';
+                    }
+
+                    const timeline = Array.isArray(c.timeline) ? [...c.timeline] : [];
+                    if (!existing) {
+                        timeline.unshift({ t: nowIso, by: actor, action: 'تسجيل مطالبة جديدة', note: `${factoryName} — ${productName} (${fd.get('defectType') || ''})` });
+                    } else if (existing.stage !== nextStage) {
+                        timeline.unshift({ t: nowIso, by: actor, action: 'تغيير المرحلة', note: `إلى «${claimStageObj(nextStage).label}»` });
+                    }
+
+                    const closedAt = (nextStage === 'settled' || nextStage === 'rejected')
+                        ? (c.closedAt || nowIso)
+                        : '';
+
+                    const obj = {
+                        ...c,
+                        id: existing ? c.id : uid('CLM-'),
+                        claimNo: existing ? (c.claimNo || claimNextNumber()) : claimNextNumber(),
+                        createdAt: existing ? c.createdAt : nowIso,
+                        createdBy: existing ? c.createdBy : actor,
+                        createdByUid: existing ? c.createdByUid : (fbUser ? fbUser.uid : ''),
+                        date: String(fd.get('date') || todayISO()),
+                        factoryId, factoryName,
+                        factoryPhone: String(fd.get('factoryPhone') || '').replace(/[^\d]/g, '').slice(0, 12),
+                        factoryOrderRef: String(fd.get('factoryOrderRef') || '').trim(),
+                        customerName,
+                        customerPhone: String(fd.get('customerPhone') || '').replace(/[^\d]/g, '').slice(0, 12),
+                        customerInvNo: String(fd.get('customerInvNo') || '').trim(),
+                        productName,
+                        productCode: String(fd.get('productCode') || '').trim(),
+                        size: String(fd.get('size') || '').trim(),
+                        tone: String(fd.get('tone') || '').trim(),
+                        caliber: String(fd.get('caliber') || '').trim(),
+                        grade: String(fd.get('grade') || 'فرز أول'),
+                        qtyDamaged: r2(Math.max(0, numOr0(fd.get('qtyDamaged')))),
+                        qtyUnit: String(fd.get('qtyUnit') || 'م²'),
+                        defectType: String(fd.get('defectType') || CLAIM_DEFECT_TYPES[0]),
+                        severity: String(fd.get('severity') || 'medium'),
+                        description: String(fd.get('description') || '').trim(),
+                        stage: nextStage,
+                        sentFactoryDate: canEditMgmt ? String(fd.get('sentFactoryDate') || '') : (c.sentFactoryDate || ''),
+                        factoryTicketNo: canEditMgmt ? String(fd.get('factoryTicketNo') || '').trim() : (c.factoryTicketNo || ''),
+                        followUpDate: canEditMgmt ? String(fd.get('followUpDate') || '') : (c.followUpDate || addDays(todayISO(), 7)),
+                        inspectorName: canEditMgmt ? String(fd.get('inspectorName') || '').trim() : (c.inspectorName || ''),
+                        inspectDate: canEditMgmt ? String(fd.get('inspectDate') || '') : (c.inspectDate || ''),
+                        inspectResult: canEditMgmt ? String(fd.get('inspectResult') || '').trim() : (c.inspectResult || ''),
+                        factoryDecision: factDec,
+                        factoryCompAmt,
+                        factoryCompType: canEditMgmt ? String(fd.get('factoryCompType') || 'بضاعة بديلة') : (c.factoryCompType || 'بضاعة بديلة'),
+                        factoryDecisionDate: (factDec !== 'pending' && !c.factoryDecisionDate) ? todayISO() : (c.factoryDecisionDate || ''),
+                        custCompAmt,
+                        custCompType: String(fd.get('custCompType') || 'بضاعة بديلة'),
+                        custApprovalStatus: apprStatus,
+                        custApprovedBy: apprBy,
+                        custApprovedAt: apprAt,
+                        closedAt,
+                        timeline: timeline.slice(0, 40)
+                    };
+                    claimsSaveOne(obj, existing ? 'تعديل شكوى مصنع' : 'تسجيل شكوى مصنع جديدة');
+                    toast(existing ? 'تم حفظ تعديلات المطالبة بنجاح' : `تم تسجيل المطالبة ${obj.claimNo} بنجاح`, 'success');
+                    return true;
+                }
+            });
+        }
+
+        function openClaimDetailModal(id) {
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const st = claimStageObj(c.stage);
+            const sev = CLAIM_SEVERITY[c.severity] || CLAIM_SEVERITY.medium;
+            const gap = claimNetGap(c);
+            const recPct = claimRecoveryPct(c);
+            const ov = claimIsSlaOverdue(c);
+            const tl = Array.isArray(c.timeline) ? c.timeline : [];
+            const cid = esc(c.id);
+
+            openModal({
+                title: `ملف المطالبة ${esc(c.claimNo || c.id)} — ${esc(c.factoryName)}`,
+                size: 'xl',
+                hideSubmit: true,
+                body: `<div class="space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-1 rounded-full text-xs font-black border ${st.bg}"><i class="fa-solid ${st.ic} me-1"></i>${esc(st.label)}</span>
+                            <span class="px-2.5 py-1 rounded-full text-xs font-bold border ${sev.cls}">خطورة: ${esc(sev.label)}</span>
+                            ${ov ? `<span class="px-2.5 py-1 rounded-full text-xs font-black bg-rose-600 text-white"><i class="fa-solid fa-clock me-1"></i>متأخرة (${claimAgeDays(c)} يوم)</span>` : `<span class="text-xs font-bold text-slate-500">عمر الشكوى: ${claimAgeDays(c)} يوم</span>`}
+                        </div>
+                        <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="claimWhatsAppFactory('${cid}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب المصنع</button>
+                            <button type="button" onclick="claimWhatsAppCustomer('${cid}')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>واتساب العميل</button>
+                            <button type="button" onclick="printClaimSheet('${cid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-print"></i> طباعة A4</button>
+                            ${claimsCanManage() ? `<button type="button" onclick="closeModal();openClaimModal('${cid}')" class="${BTN_PRIMARY} !py-1.5 !text-xs"><i class="fa-solid fa-pen"></i> تعديل</button>` : ''}
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3 text-center">
+                            <p class="text-[11px] font-bold text-slate-500">تعويض العميل (${esc(c.custCompType || '—')})</p>
+                            <p class="text-lg font-black text-slate-900 mt-1">${fmtMoney(numOr0(c.custCompAmt))}</p>
+                            <p class="text-[11px] font-bold mt-1 ${c.custApprovalStatus === 'approved' ? 'text-emerald-700' : c.custApprovalStatus === 'pending' ? 'text-amber-700' : c.custApprovalStatus === 'rejected' ? 'text-rose-700' : 'text-slate-400'}">
+                                ${c.custApprovalStatus === 'approved' ? `معتمد بواسطة ${esc(c.custApprovedBy || 'الإدارة')} ✓` : c.custApprovalStatus === 'pending' ? 'بانتظار الاعتماد الإداري' : c.custApprovalStatus === 'rejected' ? 'مرفوض إدارياً ✕' : 'بدون اعتماد مطلوب'}
+                            </p>
+                        </div>
+                        <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-center">
+                            <p class="text-[11px] font-bold text-emerald-700">المسترد من المصنع (${esc(c.factoryCompType || '—')})</p>
+                            <p class="text-lg font-black text-emerald-800 mt-1">${fmtMoney(numOr0(c.factoryCompAmt))}</p>
+                            <p class="text-[11px] font-bold text-emerald-700 mt-1">${recPct === null ? '—' : `نسبة الاسترداد: ${recPct}%`}</p>
+                        </div>
+                        <div class="rounded-2xl ${gap > 0 ? 'bg-rose-50 border-rose-200' : 'bg-sky-50 border-sky-200'} border p-3 text-center">
+                            <p class="text-[11px] font-bold ${gap > 0 ? 'text-rose-700' : 'text-sky-700'}">فجوة التعويض (صافي الأثر على الشركة)</p>
+                            <p class="text-lg font-black ${gap > 0 ? 'text-rose-800' : 'text-sky-800'} mt-1">${gap > 0 ? 'خسارة ' + fmtMoney(gap) : gap < 0 ? 'فائض +' + fmtMoney(-gap) : 'تغطية 100% ✓'}</p>
+                            <p class="text-[11px] font-bold text-slate-500 mt-1">قرار المصنع: ${c.factoryDecision === 'full' ? 'موافقة كاملة' : c.factoryDecision === 'partial' ? 'موافقة جزئية' : c.factoryDecision === 'rejected' ? 'مرفوض' : 'بانتظار القرار'}</p>
+                        </div>
+                    </div>
+
+                    ${claimsCanApprove() && c.custApprovalStatus === 'pending' ? `<div class="rounded-2xl bg-amber-50 border-2 border-amber-300 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <p class="text-xs font-extrabold text-amber-900"><i class="fa-solid fa-signature me-1"></i>هذا التعويض (${fmtMoney(numOr0(c.custCompAmt))}) بانتظار اعتمادك الإداري للصرف للعميل</p>
+                        <div class="flex gap-2">
+                            <button type="button" onclick="claimDecideApproval('${cid}','approved')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-check me-1"></i>اعتماد التعويض</button>
+                            <button type="button" onclick="claimDecideApproval('${cid}','rejected')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>رفض التعويض</button>
+                        </div>
+                    </div>` : ''}
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                        <div class="rounded-2xl border border-slate-200 p-3.5 space-y-1.5">
+                            <p class="font-black text-slate-800 mb-2">بيانات العميل والمصنع</p>
+                            <p><b>المصنع:</b> ${esc(c.factoryName || '—')} ${c.factoryOrderRef ? `· إذن: ${esc(c.factoryOrderRef)}` : ''}</p>
+                            <p><b>العميل:</b> ${esc(c.customerName || '—')} ${c.customerPhone ? `· <span dir="ltr" class="font-mono">${esc(c.customerPhone)}</span>` : ''}</p>
+                            <p><b>فاتورة العميل:</b> ${esc(c.customerInvNo || '—')} · <b>تذكرة المصنع:</b> ${esc(c.factoryTicketNo || '—')}</p>
+                            <p><b>تاريخ البلاغ:</b> ${esc(fmtDateAr(c.date))} · <b>موعد المتابعة:</b> ${esc(fmtDateAr(c.followUpDate) || '—')}</p>
+                            ${c.inspectResult ? `<p class="pt-1 border-t border-slate-100"><b>المعاينة (${esc(c.inspectorName || '—')}):</b> ${esc(c.inspectResult)}</p>` : ''}
+                        </div>
+                        <div class="rounded-2xl border border-slate-200 p-3.5 space-y-1.5">
+                            <p class="font-black text-slate-800 mb-2">المواصفات الفنية والعيب</p>
+                            <p><b>الصنف:</b> ${esc(c.productName || '—')} ${c.productCode ? `(${esc(c.productCode)})` : ''}</p>
+                            <p><b>المقاس:</b> ${esc(c.size || '—')} · <b>التون:</b> <span class="font-mono font-bold text-brand-700">${esc(c.tone || '—')}</span> · <b>الكاليبر:</b> <span class="font-mono font-bold">${esc(c.caliber || '—')}</span></p>
+                            <p><b>الفرز:</b> ${esc(c.grade || '—')} · <b>الكمية المتضررة:</b> <b class="text-rose-700">${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')}</b></p>
+                            <p><b>نوع العيب:</b> <b class="text-amber-800">${esc(c.defectType || '—')}</b></p>
+                            ${c.description ? `<p class="pt-1 border-t border-slate-100 text-slate-600">${esc(c.description)}</p>` : ''}
+                        </div>
+                    </div>
+
+                    ${claimsCanManage() ? `<div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                        <p class="text-xs font-black text-slate-800"><i class="fa-solid fa-plus-circle text-brand-600 me-1"></i>إضافة متابعة / إجراء جديد في سجل الشكوى</p>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input id="claimNoteInp" type="text" placeholder="مثال: تم الاتصال بمسؤول الجودة بالمصنع ووعد بالمعاينة غداً..." class="${INPUT_CLS} flex-1 text-xs">
+                            <select id="claimQuickStage" class="${INPUT_CLS} sm:w-48 text-xs">
+                                ${CLAIM_STAGES.map(s => `<option value="${s.id}" ${c.stage === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+                            </select>
+                            <button type="button" onclick="claimAddTimelineNote('${cid}')" class="${BTN_PRIMARY} !py-2 !text-xs shrink-0"><i class="fa-solid fa-paper-plane"></i> تسجيل المتابعة</button>
+                        </div>
+                    </div>` : ''}
+
+                    <div class="space-y-2">
+                        <p class="text-xs font-black text-slate-800">سجل متابعة وإجراءات الشكوى (${tl.length})</p>
+                        ${tl.length ? `<div class="space-y-1.5 max-h-52 overflow-y-auto">${tl.map(x => `<div class="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                            <div><b class="text-slate-900">${esc(x.action || 'متابعة')}</b> — <span class="text-slate-600">${esc(x.note || '')}</span></div>
+                            <span class="text-[11px] text-slate-400 font-mono">${esc(x.by || '')} · ${esc(fmtDateTime(x.t))}</span>
+                        </div>`).join('')}</div>` : '<p class="text-xs text-slate-400">لا توجد متابعات مسجلة بعد</p>'}
+                    </div>
+                </div>`
+            });
+        }
+
+        function claimAddTimelineNote(id) {
+            if (!claimsCanManage()) return;
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const note = String(el('claimNoteInp')?.value || '').trim();
+            const nextStage = String(el('claimQuickStage')?.value || c.stage);
+            if (!note && nextStage === c.stage) return toast('اكتب ملاحظة متابعة أو غيّر المرحلة', 'info');
+            const nowIso = new Date().toISOString();
+            const actor = currentUser()?.name || 'النظام';
+            const tl = Array.isArray(c.timeline) ? [...c.timeline] : [];
+            tl.unshift({
+                t: nowIso, by: actor,
+                action: nextStage !== c.stage ? `تحديث المرحلة ← ${claimStageObj(nextStage).label}` : 'متابعة وإجراء',
+                note: note || 'تم تحديث مرحلة المطالبة'
+            });
+            const updated = {
+                ...c, stage: nextStage,
+                closedAt: (nextStage === 'settled' || nextStage === 'rejected') ? (c.closedAt || nowIso) : '',
+                timeline: tl.slice(0, 40)
+            };
+            claimsSaveOne(updated, 'متابعة شكوى مصنع', `${c.claimNo} — ${note || claimStageObj(nextStage).label}`);
+            closeModal();
+            setTimeout(() => openClaimDetailModal(id), 180);
+            toast('تم تسجيل المتابعة بنجاح', 'success');
+        }
+
+        function claimDecideApproval(id, status) {
+            if (!claimsCanApprove()) return toast('ليس لديك صلاحية اعتماد التعويضات', 'error');
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            const nowIso = new Date().toISOString();
+            const actor = currentUser()?.name || 'الإدارة';
+            const tl = Array.isArray(c.timeline) ? [...c.timeline] : [];
+            tl.unshift({
+                t: nowIso, by: actor,
+                action: status === 'approved' ? 'اعتماد صرف تعويض العميل ✓' : 'رفض صرف تعويض العميل ✕',
+                note: `القيمة: ${fmtMoney(numOr0(c.custCompAmt))} (${c.custCompType || ''})`
+            });
+            const updated = {
+                ...c, custApprovalStatus: status, custApprovedBy: actor, custApprovedAt: nowIso,
+                timeline: tl.slice(0, 40)
+            };
+            claimsSaveOne(updated, status === 'approved' ? 'اعتماد تعويض عميل' : 'رفض تعويض عميل');
+            closeModal();
+            toast(status === 'approved' ? 'تم اعتماد صرف تعويض العميل ✓' : 'تم رفض طلب التعويض', status === 'approved' ? 'success' : 'info');
+        }
+
+        function deleteClaimItem(id) {
+            if (!claimsCanDelete()) return toast('ليس لديك صلاحية الحذف', 'error');
+            const c = factoryClaims.find(x => x.id === id);
+            if (!c) return;
+            openConfirm({
+                title: 'حذف مطالبة / شكوى',
+                message: `هل تريد حذف المطالبة ${c.claimNo || c.id} الخاصة بالعميل «${c.customerName}» والمصنع «${c.factoryName}» نهائياً؟`,
+                danger: true,
+                onConfirm: () => {
+                    rtdb.ref('factoryClaims/' + id).remove().then(() => {
+                        log('حذف شكوى مصنع', `${c.claimNo || id} — ${c.factoryName}`);
+                        toast('تم حذف المطالبة', 'info');
+                    }).catch(() => toast('تعذر الحذف', 'error'));
+                }
+            });
+        }
+
+        function claimsToggleCompare(key) {
+            const idx = claimsCompareIds.indexOf(key);
+            if (idx >= 0) claimsCompareIds.splice(idx, 1);
+            else {
+                if (claimsCompareIds.length >= 4) return toast('يمكن مقارنة حتى 4 مصانع في نفس الوقت', 'info');
+                claimsCompareIds.push(key);
+            }
+            claimsRepaint();
+        }
+
+        // ---- UI Rendering (5 Executive Sub-Tabs) ----
+        function claimsFilteredList() {
+            const q = String(claimsFilter.q || '').trim().toLowerCase();
+            return claimsVisibleList().filter(c => {
+                if (claimsFilter.factory && c.factoryName !== claimsFilter.factory) return false;
+                if (claimsFilter.stage !== 'all' && c.stage !== claimsFilter.stage) return false;
+                if (claimsFilter.defect && c.defectType !== claimsFilter.defect) return false;
+                if (claimsFilter.approval && c.custApprovalStatus !== claimsFilter.approval) return false;
+                if (q) {
+                    const hay = `${c.claimNo} ${c.factoryName} ${c.customerName} ${c.customerPhone} ${c.productName} ${c.productCode} ${c.tone} ${c.caliber} ${c.defectType} ${c.factoryTicketNo}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+        }
+
+        function claimsBodyHtml() {
+            if (claimsPermDenied) {
+                return `<div class="rounded-2xl bg-amber-50 border-2 border-amber-300 p-6 text-center space-y-2">
+                    <i class="fa-solid fa-shield-halved text-3xl text-amber-600"></i>
+                    <h3 class="font-black text-base text-amber-900">تفعيل قواعد قاعدة البيانات مطلوب لقسم التعويضات</h3>
+                    <p class="text-xs text-amber-800 max-w-xl mx-auto">يرجى نشر ملف <b>database.rules.json</b> المحدّث داخل لوحة Firebase Console (Realtime Database → Rules → Publish) حتى يعمل الحفظ والمزامنة اللحظية لقسم تعويضات العملاء وشكاوى المصانع.</p>
+                </div>`;
+            }
+
+            const all = claimsVisibleList();
+            const cards = claimFactoryScorecards(all);
+            const radar = claimDefectRadar(all);
+            const openList = all.filter(c => c.stage !== 'settled' && c.stage !== 'rejected');
+            const overdueList = all.filter(claimIsSlaOverdue);
+            const pendingApprovals = all.filter(c => c.custApprovalStatus === 'pending');
+            const totCust = r2(all.reduce((a, c) => a + numOr0(c.custCompAmt), 0));
+            const totFact = r2(all.reduce((a, c) => a + numOr0(c.factoryCompAmt), 0));
+            const totGap = r2(totCust - totFact);
+            const recRatio = totCust > 0 ? Math.min(100, Math.round((totFact / totCust) * 100)) : 100;
+            const bestFact = cards[0];
+            const worstFact = cards.length > 1 ? cards[cards.length - 1] : null;
+
+            const kpiBar = `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #0284c7">
+                    <span class="text-xs font-bold text-slate-500">إجمالي الشكاوى والمطالبات</span>
+                    <div class="text-2xl font-black text-slate-900 mt-1">${fmtNumber(all.length, 0)}</div>
+                    <span class="text-[11px] font-bold text-slate-500 mt-1">مفتوحة: <b class="text-amber-700">${openList.length}</b> · متأخرة SLA: <b class="text-rose-700">${overdueList.length}</b></span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #059669">
+                    <span class="text-xs font-bold text-slate-500">نسبة الاسترداد من المصانع</span>
+                    <div class="text-2xl font-black text-emerald-700 mt-1">${recRatio}%</div>
+                    <span class="text-[11px] font-bold text-slate-500 mt-1">استرداد: ${fmtMoney(totFact)} من ${fmtMoney(totCust)}</span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid ${totGap > 0 ? '#e11d48' : '#059669'}">
+                    <span class="text-xs font-bold text-slate-500">فجوة التعويض (صافي الأثر)</span>
+                    <div class="text-2xl font-black ${totGap > 0 ? 'text-rose-700' : 'text-emerald-700'} mt-1">${totGap > 0 ? fmtMoney(totGap) : '0 ج.م ✓'}</div>
+                    <span class="text-[11px] font-bold text-slate-500 mt-1">${totGap > 0 ? 'تحمّلته الشركة ولم يُسترد بعد' : 'المصانع غطّت التعويضات بالكامل'}</span>
+                </div>
+                <div class="kpi bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" style="border-inline-start:4px solid #d97706">
+                    <span class="text-xs font-bold text-slate-500">أفضل / أضعف مصنع بالتقييم</span>
+                    <div class="text-sm font-black text-emerald-700 mt-1 truncate">${bestFact ? `🏆 ${esc(bestFact.factoryName)} (${bestFact.score}/100)` : '—'}</div>
+                    <span class="text-[11px] font-bold text-rose-700 mt-1 truncate">${worstFact ? `🚨 ${esc(worstFact.factoryName)} (${worstFact.score}/100)` : `اعتمادات معلقة: ${pendingApprovals.length}`}</span>
+                </div>
+            </div>`;
+
+            const tabsList = [
+                ['list', `سجل الشكاوى (${all.length})`, 'fa-list-check'],
+                claimsCanAnalytics() ? ['intelligence', `ذكاء وتقييم المصانع (${cards.length})`, 'fa-ranking-star'] : null,
+                claimsCanAnalytics() ? ['compare', 'مقارنة المصانع والعيوب', 'fa-scale-balanced'] : null,
+                claimsCanApprove() ? ['approvals', `اعتمادات التعويض (${pendingApprovals.length})`, 'fa-signature'] : null,
+                ['sla', `متأخرات المصانع (${overdueList.length})`, 'fa-clock-rotate-left']
+            ].filter(Boolean);
+
+            const tabsHtml = `<div class="dtabs">
+                ${tabsList.map(([id, lbl, ic]) => `<button type="button" onclick="claimsTab='${id}';claimsRepaint()" class="dtab ${claimsTab === id ? 'on' : ''}"><i class="fa-solid ${ic} me-1"></i>${lbl}</button>`).join('')}
+            </div>`;
+
+            let panel = '';
+
+            // TAB 1: CLAIMS LIST
+            if (claimsTab === 'list') {
+                const rows = claimsFilteredList();
+                const factNames = [...new Set(all.map(c => c.factoryName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'));
+                panel = `<div class="space-y-3">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                        <input type="search" value="${esc(claimsFilter.q)}" oninput="claimsFilter.q=this.value;uiDebounce('clmQ',claimsRepaint,140)" placeholder="بحث بالرقم، العميل، المصنع، الصنف، التون..." class="${INPUT_CLS} lg:col-span-2 text-xs">
+                        <select onchange="claimsFilter.factory=this.value;claimsRepaint()" class="${INPUT_CLS} text-xs"><option value="">كل المصانع</option>${factNames.map(f => `<option value="${esc(f)}" ${claimsFilter.factory === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>
+                        <select onchange="claimsFilter.stage=this.value;claimsRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل المراحل</option>${CLAIM_STAGES.map(s => `<option value="${s.id}" ${claimsFilter.stage === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+                        <select onchange="claimsFilter.defect=this.value;claimsRepaint()" class="${INPUT_CLS} text-xs"><option value="">كل أنواع العيوب</option>${CLAIM_DEFECT_TYPES.map(d => `<option value="${esc(d)}" ${claimsFilter.defect === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
+                    </div>
+                    ${!rows.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+                        <i class="fa-solid fa-shield-halved text-4xl text-slate-300"></i>
+                        <p class="font-bold text-slate-600">${all.length ? 'لا توجد شكاوى مطابقة للفلاتر الحالية' : 'لم يتم تسجيل أي شكاوى مصانع أو تعويضات عملاء بعد'}</p>
+                        ${claimsCanCreate() && !all.length ? `<div class="pt-1">${btn('openClaimModal()', 'تسجيل أول مطالبة / شكوى', 'fa-plus')}</div>` : ''}
+                    </div>` : `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold"><tr>
+                                <th class="p-3 text-start whitespace-nowrap">رقم / تاريخ</th>
+                                <th class="p-3 text-start">المصنع / العميل</th>
+                                <th class="p-3 text-start">الصنف والمواصفات</th>
+                                <th class="p-3 text-start">نوع العيب</th>
+                                <th class="p-3 text-start whitespace-nowrap">تعويض العميل</th>
+                                <th class="p-3 text-start whitespace-nowrap">استرداد المصنع</th>
+                                <th class="p-3 text-start whitespace-nowrap">الفجوة</th>
+                                <th class="p-3 text-start whitespace-nowrap">المرحلة</th>
+                                <th class="p-3 text-center whitespace-nowrap">إجراءات</th>
+                            </tr></thead>
+                            <tbody class="divide-y divide-slate-200">${rows.map(c => {
+                                const st = claimStageObj(c.stage);
+                                const gap = claimNetGap(c);
+                                const ov = claimIsSlaOverdue(c);
+                                const cid = esc(c.id);
+                                return `<tr class="hover:bg-slate-50/90 ${ov ? 'bg-rose-50/40' : ''}">
+                                    <td class="p-3 whitespace-nowrap">
+                                        <div class="font-mono font-black text-brand-700">${esc(c.claimNo || c.id)}</div>
+                                        <div class="text-[11px] text-slate-500">${esc(fmtDateAr(c.date))} ${ov ? '<span class="text-rose-600 font-black">· متأخرة</span>' : ''}</div>
+                                    </td>
+                                    <td class="p-3">
+                                        <div class="font-extrabold text-slate-900">${esc(c.factoryName || '—')}</div>
+                                        <div class="text-[11px] text-slate-500">العميل: ${esc(c.customerName || '—')}</div>
+                                    </td>
+                                    <td class="p-3">
+                                        <div class="font-bold text-slate-800">${esc(c.productName || '—')}</div>
+                                        <div class="text-[11px] text-slate-500">${esc(c.size || '—')}${c.tone ? ` · تون <b class="font-mono">${esc(c.tone)}</b>` : ''} · <b>${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')}</b></div>
+                                    </td>
+                                    <td class="p-3"><span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold whitespace-nowrap">${esc(c.defectType || '—')}</span></td>
+                                    <td class="p-3 whitespace-nowrap font-bold">${fmtMoney(numOr0(c.custCompAmt))}${c.custApprovalStatus === 'pending' ? '<span class="block text-[10px] text-amber-700">بانتظار الاعتماد</span>' : c.custApprovalStatus === 'approved' ? '<span class="block text-[10px] text-emerald-700">معتمد ✓</span>' : ''}</td>
+                                    <td class="p-3 whitespace-nowrap font-bold text-emerald-700">${fmtMoney(numOr0(c.factoryCompAmt))}</td>
+                                    <td class="p-3 whitespace-nowrap font-black ${gap > 0 ? 'text-rose-700' : 'text-emerald-700'}">${gap > 0 ? '-' + fmtMoney(gap) : '✓ 0'}</td>
+                                    <td class="p-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${st.bg}">${esc(st.label)}</span></td>
+                                    <td class="p-3 whitespace-nowrap text-center">
+                                        <div class="inline-flex items-center gap-1">
+                                            <button type="button" onclick="openClaimDetailModal('${cid}')" title="التفاصيل والمتابعة" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
+                                            <button type="button" onclick="claimWhatsAppFactory('${cid}')" title="واتساب المصنع" class="${BTN_ICON} text-emerald-600 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>
+                                            <button type="button" onclick="printClaimSheet('${cid}')" title="طباعة A4" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-print"></i></button>
+                                            ${claimsCanManage() ? `<button type="button" onclick="openClaimModal('${cid}')" title="تعديل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                            ${claimsCanDelete() ? `<button type="button" onclick="deleteClaimItem('${cid}')" title="حذف" class="${BTN_ICON} text-rose-500 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                                        </div>
+                                    </td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>`}
+                </div>`;
+            }
+
+            // TAB 2: FACTORY QUALITY & RELIABILITY INTELLIGENCE (0-100)
+            else if (claimsTab === 'intelligence') {
+                panel = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="font-black text-base text-slate-900 flex items-center gap-2"><i class="fa-solid fa-ranking-star text-amber-500"></i>مؤشر تقييم المصانع الذكي (0 – 100)</h3>
+                            <p class="text-xs text-slate-500 mt-0.5">يُحسب تلقائياً من: الاسترداد المالي (35%) · نسبة قبول المصنع للشكاوى (30%) · سرعة الحل SLA (20%) · خطورة وتأخر العيوب (15%).</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            ${claimsCompareIds.length >= 2 ? `<button type="button" onclick="claimsTab='compare';claimsRepaint()" class="${BTN_PRIMARY} !py-1.5 !text-xs"><i class="fa-solid fa-scale-balanced"></i> مقارنة المحدد (${claimsCompareIds.length})</button>` : ''}
+                            <button type="button" onclick="printFactoryRankingReport()" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-print"></i> طباعة التقرير A4</button>
+                            <button type="button" onclick="exportClaimsXlsx()" class="${BTN_SECONDARY} !py-1.5 !text-xs"><i class="fa-solid fa-file-excel text-emerald-600"></i> تصدير Excel</button>
+                        </div>
+                    </div>
+                    ${!cards.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 font-bold">سجّل شكاوى للمصانع ليبدأ محرك الذكاء تلقائياً في تقييم وترتيب كل مصنع</div>` : `
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        ${cards.map((g, idx) => {
+                            const picked = claimsCompareIds.includes(g.key);
+                            return `<article class="bg-white rounded-2xl border-2 ${picked ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-slate-200'} p-4 shadow-sm flex flex-col justify-between gap-3">
+                                <div class="flex items-start justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="w-7 h-7 rounded-lg bg-slate-900 text-white font-black text-xs flex items-center justify-center shrink-0">#${idx + 1}</span>
+                                            <h4 class="font-black text-base text-slate-900 truncate">${esc(g.factoryName)}</h4>
+                                            <span class="px-2 py-0.5 rounded-full text-[11px] font-black border ${g.tierCls}">فئة ${g.tier} · ${g.tierLabel}</span>
+                                        </div>
+                                        <p class="text-[11px] text-slate-500 mt-1">أكثر عيب متكرر: <b class="text-slate-700">${esc(g.topDefect)}</b></p>
+                                    </div>
+                                    <div class="text-center shrink-0 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+                                        <div class="text-xl font-black" style="color:${g.bar}">${g.score}</div>
+                                        <div class="text-[10px] font-bold text-slate-400">من 100</div>
+                                    </div>
+                                </div>
+                                <div class="w-full h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" style="width:${g.score}%;background:${g.bar}"></div></div>
+                                <div class="grid grid-cols-4 gap-2 text-center text-xs">
+                                    <div class="rounded-xl bg-slate-50 border border-slate-200 p-2"><div class="text-[10px] text-slate-500 font-bold">الشكاوى</div><div class="font-black text-slate-900">${g.total}</div></div>
+                                    <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2"><div class="text-[10px] text-emerald-700 font-bold">الاسترداد</div><div class="font-black text-emerald-800">${g.recoveryPct}%</div></div>
+                                    <div class="rounded-xl bg-sky-50 border border-sky-200 p-2"><div class="text-[10px] text-sky-700 font-bold">قبول المصنع</div><div class="font-black text-sky-800">${g.approvalRate}%</div></div>
+                                    <div class="rounded-xl bg-amber-50 border border-amber-200 p-2"><div class="text-[10px] text-amber-700 font-bold">سرعة الحل</div><div class="font-black text-amber-900">${g.avgDays} يوم</div></div>
+                                </div>
+                                <div class="flex flex-wrap items-center justify-between gap-2 text-xs px-3 py-2 rounded-xl ${g.netGap > 0 ? 'bg-rose-50 border border-rose-200 text-rose-800' : 'bg-emerald-50 border border-emerald-200 text-emerald-800'}">
+                                    <span>تعويض العملاء: <b>${fmtMoney(g.custComp)}</b> · مسترد: <b>${fmtMoney(g.factComp)}</b></span>
+                                    <b>${g.netGap > 0 ? `خسارة صافية: ${fmtMoney(g.netGap)}` : 'استرداد كامل ✓'}</b>
+                                </div>
+                                <div class="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">
+                                    <b class="text-slate-900"><i class="fa-solid fa-lightbulb text-amber-500 me-1"></i>التوصية الإدارية:</b> ${esc(g.rec)}
+                                </div>
+                                <div class="flex items-center justify-between gap-2 pt-1">
+                                    <button type="button" onclick="claimsToggleCompare('${esc(g.key)}')" class="px-2.5 py-1 rounded-lg text-xs font-extrabold cursor-pointer ${picked ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}"><i class="fa-solid ${picked ? 'fa-check' : 'fa-scale-balanced'} me-1"></i>${picked ? 'محدد للمقارنة' : 'أضف للمقارنة'}</button>
+                                    <button type="button" onclick="claimsFilter.factory='${esc(g.factoryName)}';claimsTab='list';claimsRepaint()" class="text-xs font-extrabold text-brand-700 hover:underline cursor-pointer">عرض شكاوى المصنع (${g.total}) ←</button>
+                                </div>
+                            </article>`;
+                        }).join('')}
+                    </div>`}
+                </div>`;
+            }
+
+            // TAB 3: HEAD-TO-HEAD COMPARISON + REPEATED DEFECT / TONE RADAR
+            else if (claimsTab === 'compare') {
+                const chosen = claimsCompareIds.length >= 2
+                    ? cards.filter(g => claimsCompareIds.includes(g.key))
+                    : cards.slice(0, Math.min(4, cards.length));
+                const winner = chosen[0];
+                panel = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-scale-balanced text-brand-600 me-1.5"></i>مقارنة المصانع جنباً إلى جنب</h3>
+                                <p class="text-xs text-slate-500">اختر من 2 إلى 4 مصانع من تبويب «ذكاء وتقييم المصانع» أو قارن أفضل المصانع تلقائياً لاتخاذ قرار الشراء الأفضل.</p>
+                            </div>
+                            ${winner ? `<span class="px-3 py-1 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-black">🏆 الأفضل للتعامل: ${esc(winner.factoryName)} (${winner.score}/100)</span>` : ''}
+                        </div>
+                        ${chosen.length < 2 ? `<p class="text-xs text-slate-500 font-bold py-4 text-center">تحتاج شكاوى لمصنعين على الأقل لإظهار جدول المقارنة المباشرة.</p>` : `
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-xs">
+                                <thead class="bg-slate-50 border-b border-slate-200 font-bold"><tr>
+                                    <th class="p-2.5 text-start">المعيار</th>
+                                    ${chosen.map((g, i) => `<th class="p-2.5 text-center">${i === 0 ? '🏆 ' : ''}${esc(g.factoryName)}</th>`).join('')}
+                                </tr></thead>
+                                <tbody class="divide-y divide-slate-200 text-center">
+                                    <tr><td class="p-2.5 text-start font-bold">مؤشر الجودة والتعاون</td>${chosen.map(g => `<td class="p-2.5 font-black text-base" style="color:${g.bar}">${g.score} / 100 (${g.tier})</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">نسبة الاسترداد المالي</td>${chosen.map(g => `<td class="p-2.5 font-extrabold text-emerald-700">${g.recoveryPct}%</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">نسبة قبول الشكاوى</td>${chosen.map(g => `<td class="p-2.5 font-bold">${g.approvalRate}%</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">صافي الخسارة على الشركة</td>${chosen.map(g => `<td class="p-2.5 font-black ${g.netGap > 0 ? 'text-rose-700' : 'text-emerald-700'}">${fmtMoney(g.netGap)}</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">متوسط سرعة الحل</td>${chosen.map(g => `<td class="p-2.5 font-bold">${g.avgDays} يوم</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">الشكاوى (إجمالي / متأخرة)</td>${chosen.map(g => `<td class="p-2.5">${g.total} / <b class="${g.overdue > 0 ? 'text-rose-700' : ''}">${g.overdue}</b></td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">أكثر عيب متكرر</td>${chosen.map(g => `<td class="p-2.5">${esc(g.topDefect)}</td>`).join('')}</tr>
+                                    <tr><td class="p-2.5 text-start font-bold">التوصية الإدارية</td>${chosen.map(g => `<td class="p-2.5 text-[11px] text-slate-600">${esc(g.rec)}</td>`).join('')}</tr>
+                                </tbody>
+                            </table>
+                        </div>`}
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-sm text-rose-800 flex items-center gap-2"><i class="fa-solid fa-radar text-rose-600"></i>رادار الدفعات والتون المعيبة المتكررة (${radar.repeatedBatches.length})</h3>
+                            <p class="text-xs text-slate-500">يكتشف تلقائياً أي صنف أو رقم «تون» تكررت فيه نفس المشكلة مرتين فأكثر لإيقاف السحب منه فوراً.</p>
+                            ${radar.repeatedBatches.length ? `<div class="space-y-2">${radar.repeatedBatches.map(b => `<div class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs flex items-center justify-between gap-2">
+                                <div>
+                                    <p class="font-black text-rose-900">${esc(b.factoryName)} — ${esc(b.productName)} ${b.tone !== '—' ? `(تون: ${esc(b.tone)})` : ''}</p>
+                                    <p class="text-rose-700 mt-0.5">العيب: <b>${esc(b.defect)}</b> · تكرر <b>${b.count} مرات</b></p>
+                                </div>
+                                <div class="text-end shrink-0 font-black text-rose-800">${fmtMoney(b.netGap)}</div>
+                            </div>`).join('')}</div>` : '<p class="text-xs text-emerald-700 font-bold py-4 text-center">✓ لا توجد دفعات أو أرقام تون متكررة العيوب حتى الآن</p>'}
+                        </div>
+
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                            <h3 class="font-black text-sm text-slate-900 flex items-center gap-2"><i class="fa-solid fa-chart-bar text-amber-500"></i>تحليل الخسائر حسب نوع العيب</h3>
+                            ${radar.byType.length ? `<div class="space-y-2">${radar.byType.map(d => {
+                                const pct = all.length ? Math.round((d.count / all.length) * 100) : 0;
+                                return `<div class="space-y-1 text-xs">
+                                    <div class="flex items-center justify-between font-bold"><span>${esc(d.defect)} (${d.count} شكوى · ${pct}%)</span><span class="${d.netGap > 0 ? 'text-rose-700' : 'text-emerald-700'}">فجوة: ${fmtMoney(d.netGap)}</span></div>
+                                    <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full bg-amber-500" style="width:${pct}%"></div></div>
+                                </div>`;
+                            }).join('')}</div>` : '<p class="text-xs text-slate-400 text-center py-4">لا توجد بيانات بعد</p>'}
+                        </div>
+                    </div>
+                </div>`;
+            }
+
+            // TAB 4: PENDING COMPENSATION APPROVALS
+            else if (claimsTab === 'approvals') {
+                panel = `<div class="space-y-3">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                        <h3 class="font-black text-base text-slate-900"><i class="fa-solid fa-signature text-amber-600 me-1.5"></i>طلبات اعتماد صرف تعويضات العملاء (${pendingApprovals.length})</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">يُشترط اعتماد الإدارة قبل تنفيذ أي تعويض مالي أو عيني للعميل لضبط التكاليف ومقارنتها باسترداد المصنع.</p>
+                    </div>
+                    ${!pendingApprovals.length ? '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-emerald-700 font-bold">✓ لا توجد تعويضات معلقة بانتظار الاعتماد</div>' : `
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${pendingApprovals.map(c => {
+                        const cid = esc(c.id);
+                        return `<div class="bg-white rounded-2xl border-2 border-amber-200 p-4 shadow-sm space-y-2.5">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <span class="font-mono text-xs font-black text-brand-700">${esc(c.claimNo || c.id)}</span>
+                                    <h4 class="font-black text-sm text-slate-900">${esc(c.customerName)} · ${esc(c.factoryName)}</h4>
+                                    <p class="text-xs text-slate-500">${esc(c.productName)} · ${esc(c.defectType)} (${fmtDigits(numOr0(c.qtyDamaged))} ${esc(c.qtyUnit || 'م²')})</p>
+                                </div>
+                                <div class="text-end">
+                                    <div class="text-base font-black text-amber-800">${fmtMoney(numOr0(c.custCompAmt))}</div>
+                                    <div class="text-[11px] font-bold text-slate-500">${esc(c.custCompType || '')}</div>
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                <button type="button" onclick="openClaimDetailModal('${cid}')" class="text-xs font-extrabold text-brand-700 hover:underline cursor-pointer">مراجعة التفاصيل</button>
+                                <div class="flex gap-2">
+                                    <button type="button" onclick="claimDecideApproval('${cid}','approved')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-check me-1"></i>اعتماد</button>
+                                    <button type="button" onclick="claimDecideApproval('${cid}','rejected')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-xmark me-1"></i>رفض</button>
+                                </div>
+                            </div>
+                        </div>`;
+                    }).join('')}</div>`}
+                </div>`;
+            }
+
+            // TAB 5: SLA OVERDUE FACTORY ESCALATIONS
+            else if (claimsTab === 'sla') {
+                panel = `<div class="space-y-3">
+                    <div class="bg-white rounded-2xl border border-rose-200 p-4 shadow-sm">
+                        <h3 class="font-black text-base text-rose-800"><i class="fa-solid fa-clock-rotate-left text-rose-600 me-1.5"></i>مطالبات متأخرة عند المصانع — تجاوزت موعد المتابعة (${overdueList.length})</h3>
+                        <p class="text-xs text-slate-500 mt-0.5">أي شكوى تجاوزت تاريخ المتابعة المستهدف أو مرّ عليها أكثر من 7 أيام في المعاينة/المصنع دون قرار.</p>
+                    </div>
+                    ${!overdueList.length ? '<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-emerald-700 font-bold">✓ ممتاز — لا توجد مطالبات متأخرة لدى المصانع حالياً</div>' : `
+                    <div class="space-y-2.5">${overdueList.map(c => {
+                        const cid = esc(c.id);
+                        return `<div class="bg-white rounded-2xl border-2 border-rose-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="font-mono text-xs font-black text-rose-700">${esc(c.claimNo || c.id)}</span>
+                                    <b class="text-sm text-slate-900">${esc(c.factoryName)}</b>
+                                    <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-black">متأخرة منذ ${claimAgeDays(c)} يوم</span>
+                                </div>
+                                <p class="text-xs text-slate-600 mt-1">العميل: <b>${esc(c.customerName)}</b> · الصنف: ${esc(c.productName)} · العيب: ${esc(c.defectType)} · قيمة التعويض: <b>${fmtMoney(numOr0(c.custCompAmt))}</b></p>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5 shrink-0">
+                                <button type="button" onclick="claimWhatsAppFactory('${cid}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"><i class="fa-brands fa-whatsapp me-1"></i>استعجال المصنع واتساب</button>
+                                <button type="button" onclick="openClaimDetailModal('${cid}')" class="${BTN_SECONDARY} !py-1.5 !text-xs">فتح الملف</button>
+                            </div>
+                        </div>`;
+                    }).join('')}</div>`}
+                </div>`;
+            }
+
+            return `<div class="space-y-4">${kpiBar}${tabsHtml}${panel}</div>`;
+        }
+
+        function claimsRepaint() {
+            const host = el('claimsHost');
+            if (host) host.innerHTML = claimsBodyHtml();
+        }
+
+        function viewClaims() {
+            claimsStart();
+            const actions = `<div class="flex flex-wrap gap-2 justify-end">
+                ${claimsCanCreate() ? btn('openClaimModal()', 'تسجيل شكوى / تعويض', 'fa-plus') : ''}
+                ${claimsCanAnalytics() ? btn('exportClaimsXlsx()', 'تصدير Excel', 'fa-file-excel', BTN_SECONDARY) : ''}
+                ${claimsCanAnalytics() ? btn('printFactoryRankingReport()', 'تقرير تقييم المصانع A4', 'fa-print', BTN_SECONDARY) : ''}
+            </div>`;
+            return {
+                title: 'تعويضات العملاء وشكاوى المصانع',
+                actions,
+                html: `<div id="claimsHost">${claimsBodyHtml()}</div>`
+            };
+        }
+
+
         // ============ قسم المديونيات والتحصيل (العملاء المتأخرين والمتهربين) ============
         const DEBT_STAGES = [
             ['followup',     'متابعة ودّية',       'sky',     'fa-phone',                  '#0284c7'],
@@ -18197,6 +19319,7 @@
             orders: param => viewOrders(param),
             customers: param => viewCustomerOrders(param),
             debts: param => param === 'log' ? viewDebtLog() : viewDebts(param),
+            claims: () => viewClaims(),
             announcements: () => viewAnnouncements(),
             chat: param => viewChat(param),
             complaints: () => viewComplaints(),
@@ -18252,6 +19375,7 @@
             orders: 'طلبيات التوريد والتسليم',
             customers: 'طلبيات العملاء والجدولة والتقارير',
             debts: 'متابعة العملاء المتأخرين والمتهربين وسجل الإجراءات والإنذارات',
+            claims: 'تقييم جودة المصانع (0-100) وفجوة التعويض ورادار العيوب ومطالبات العملاء',
             finance: 'الخزائن المتعددة والعملات والجرد والتقارير الدولية IFRS (سري ومقفول بالبصمة 🔒)',
             announcements: 'القرارات الإدارية والإعلانات العامة ومتابعة الموافقات والاعتراضات',
             users: 'المستخدمين والأدوار والمندوبين',
@@ -20572,6 +21696,13 @@
                 });
                 if (stuckOrders.length) alerts.push({ sev: 2, cls: 'bg-sky-50 border-sky-300 text-sky-900', ic: 'fa-truck-fast text-sky-600', title: `${stuckOrders.length} طلبية مصانع عالقة (+7 أيام)`, sub: 'تحتاج متابعة تسليم', go: "navigate('orders')" });
             }
+            if (typeof claimsCanView === 'function' && claimsCanView() && Array.isArray(factoryClaims) && factoryClaims.length) {
+                const clmList = claimsVisibleList();
+                const clmOv = clmList.filter(claimIsSlaOverdue);
+                const clmPend = clmList.filter(c => c.custApprovalStatus === 'pending');
+                if (clmOv.length) alerts.push({ sev: 2, cls: 'bg-rose-50 border-rose-300 text-rose-800', ic: 'fa-shield-halved text-rose-600', title: `${clmOv.length} شكوى مصنع متأخرة (SLA)`, sub: 'تحتاج متابعة/استعجال مع المصنع', go: "claimsTab='sla';navigate('claims')" });
+                if (typeof claimsCanApprove === 'function' && claimsCanApprove() && clmPend.length) alerts.push({ sev: 2, cls: 'bg-amber-50 border-amber-300 text-amber-900', ic: 'fa-signature text-amber-600', title: `${clmPend.length} تعويض عميل بانتظار الاعتماد`, sub: fmtMoney(r2(clmPend.reduce((a, c) => a + numOr0(c.custCompAmt), 0))), go: "claimsTab='approvals';navigate('claims')" });
+            }
             if (can('backup.manage') && typeof backupHealthInfo === 'function') {
                 const bh = backupHealthInfo();
                 if (bh.status === 'overdue') {
@@ -20990,6 +22121,7 @@
         function viewDashboard() {
             // Ensure lightweight live listeners for operational modules are awake when visiting Command Center
             try { if (typeof debtStart === 'function') debtStart(); } catch (e) {}
+            try { if (typeof claimsStart === 'function') claimsStart(); } catch (e) {}
             try { if (typeof expStart === 'function') expStart(); } catch (e) {}
             try { if (typeof cmpCanManage === 'function' && cmpCanManage() && typeof cmpStart === 'function') cmpStart(); } catch (e) {}
             try { if (can('shipping.view') && typeof shipEnsureSubs === 'function') shipEnsureSubs(); } catch (e) {}
@@ -22583,7 +23715,7 @@
             const payload = {
                 app: 'factory-lists', version: 5, exportedAt: nowIso,
                 note: 'الشركات واللستات والشيكات والمستفيدين والطلبيات والإعدادات فقط. ملفات PDF والمستخدمين والصلاحيات لا تدخل النسخة.',
-                data: { settings: appData.settings, companies: appData.companies, partners: appData.partners, checks: appData.checks, orders: appData.orders, custReps: appData.custReps, custOrders: appData.custOrders }
+                data: { settings: appData.settings, companies: appData.companies, partners: appData.partners, checks: appData.checks, orders: appData.orders, custReps: appData.custReps, custOrders: appData.custOrders, factoryClaims: typeof factoryClaims !== 'undefined' ? factoryClaims : [] }
             };
             try { localStorage.setItem('factoryLastBackup', nowIso); } catch (e) { /* blocked */ }
             if (appData && appData.settings) {
@@ -23956,6 +25088,11 @@
                 if (debtCanView()) (debtList || []).forEach(d => {
                     if (hit(d.customer) || hit(d.phone) || hit(d.reason) || hit(d.refNo)) out.push({ group: 'المديونيات', icon: 'fa-scale-balanced', title: d.customer, sub: 'متبقي ' + fmtMoney(debtRemaining(d)) + (d.evading ? ' · 🚨 متهرب' : ''), go: () => { navigate('debts'); setTimeout(() => openDebtDetail(d.id), 250); } });
                 });
+                if (typeof claimsCanView === 'function' && claimsCanView()) (claimsVisibleList() || []).forEach(c => {
+                    if (hit(c.claimNo) || hit(c.factoryName) || hit(c.customerName) || hit(c.productName) || hit(c.tone) || hit(c.defectType)) {
+                        out.push({ group: 'تعويضات وشكاوى المصانع', icon: 'fa-shield-halved', title: `${c.claimNo || ''} · ${c.factoryName || ''}`, sub: `${c.customerName || ''} — ${c.defectType || ''}`, go: () => { navigate('claims'); setTimeout(() => openClaimDetailModal(c.id), 250); } });
+                    }
+                });
                 if (can('checks.view')) (appData.checks || []).forEach(c => {
                     if (hit(c.number) || hit(c.payeeName) || hit(c.bank)) out.push({ group: 'الشيكات', icon: 'fa-money-check-dollar', title: 'شيك ' + (c.number || ''), sub: (c.payeeName || '') + ' · ' + fmtMoney(Number(c.amount) || 0), go: () => navigate('checks') });
                 });
@@ -24189,5 +25326,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6216499fb4bd4da',t:'MTc5NTk1MzAwNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6216499fb4bd4da',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a621ca1a7a14b97c',t:'MTc5NTk1NzE2NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a621ca1a7a14b97c',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
