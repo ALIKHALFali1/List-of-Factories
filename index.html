@@ -5053,11 +5053,20 @@
             }
             if (name === 'companies' && param && !findCompany(param)) return navigate('companies');
 
+            // Keep Finance portal & workspace flicker-free: if already on #/finance, never wipe #finAppHost on background appData updates
+            if (name === 'finance' && el('finAppHost')) {
+                if (param && ['dashboard', 'coa', 'vaults', 'journal', 'audit', 'ifrs', 'security'].includes(param)) finTab = param;
+                renderChrome(name);
+                if (typeof finRepaint === 'function') finRepaint(false);
+                return;
+            }
+
             const view = VIEWS[name](param);
             const routeKey = name + '/' + (param || '');
             const animatePage = routeKey !== lastAnimatedRoute;
             lastAnimatedRoute = routeKey;
             const dir = navDirection; navDirection = 'forward';
+            const skipPageMotion = (name === 'finance') || (name === 'shipping' && param === 'screen');
             const applyView = () => {
                 el('pageTitle').textContent = view.title;
                 const subEl = el('pageSub');
@@ -5066,18 +5075,17 @@
                 const contentEl = el('content');
                 contentEl.classList.remove('motion-stagger', 'page-slide-in');
                 contentEl.innerHTML = view.html;
-                contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
+                if (name !== 'finance') contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
                 renderChrome(name);
                 if (view.after) view.after();
-                if (window.App && App.Motion && !(name === 'shipping' && param === 'screen')) {
+                if (window.App && App.Motion && !skipPageMotion) {
                     App.Motion.tagTilt();
                     if (animatePage) App.Motion.pageIn();
                 }
             };
             // ---- page transition: real exit+enter via View Transitions on hash navigation,
             // ---- otherwise one light fade+slide of the new page. Data repaints never animate.
-            const motionOK = !!(window.App && App.Motion && App.Motion.level !== 'lite'
-                && !(name === 'shipping' && param === 'screen'));
+            const motionOK = !!(window.App && App.Motion && App.Motion.level !== 'lite' && !skipPageMotion);
             const reducedMotion = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
             if (animatePage && motionOK) {
                 const rtl = document.documentElement.getAttribute('dir') === 'rtl';
@@ -14754,22 +14762,35 @@
             finCfg = null; finVaults = []; finTxns = []; finAudits = []; finSecLogs = []; finCoa = []; finEntries = []; finCoaSeededOnce = false;
             finActiveSessions = {}; finRemoteLocks = {}; finVaultOpenedAt = {};
             finLoaded = false;
+            _finFxAutoQueued = false;
+            if (_finRepaintTimer) { clearTimeout(_finRepaintTimer); _finRepaintTimer = null; }
             finLockNow(true);
+        }
+        let _finRepaintTimer = null;
+        let _finFxAutoQueued = false;
+        function finScheduleRepaint() {
+            if (parseRoute().name !== 'finance') return;
+            if (_finRepaintTimer) clearTimeout(_finRepaintTimer);
+            _finRepaintTimer = setTimeout(() => {
+                _finRepaintTimer = null;
+                if (parseRoute().name === 'finance') finRepaint(false);
+            }, 45);
         }
         function finStart() {
             finStop();
             if (!rtdb || !fbUser || !finCanAccess()) return;
             const sub = (path, onVal) => {
                 const ref = rtdb.ref(path);
-                const cb = snap => { onVal(snap.val()); if (parseRoute().name === 'finance') finRepaint(); };
+                const cb = snap => { onVal(snap.val()); finScheduleRepaint(); };
                 ref.on('value', cb, err => console.warn('finance listener ' + path, err && err.code));
                 finUnsubs.push(() => { try { ref.off('value', cb); } catch (e) {} });
             };
             sub('finance/config', v => {
                 finCfg = (v && typeof v === 'object') ? v : null;
                 finLoaded = true;
-                if (finCfg && finCfg.masterHash && finCfg.autoFxSync !== false) {
-                    setTimeout(() => finSyncLiveFxRates(false), 1200);
+                if (!_finFxAutoQueued && finCfg && finCfg.masterHash && finCfg.autoFxSync !== false) {
+                    _finFxAutoQueued = true;
+                    setTimeout(() => finSyncLiveFxRates(false), 1500);
                 }
             });
             sub('finance/vaults', v => {
@@ -16287,7 +16308,7 @@
             }
         }
 
-        const FIN_STYLES = `<style id="finLuxuryCss">
+        const FIN_STYLES_CSS = `
             /* ===== System-Harmonized Workspace (Matches Light & Dark Themes Automatically) ===== */
             .fin-shell{background:rgb(var(--surface));color:rgb(var(--ink));border-radius:1.35rem;border:1px solid rgb(var(--line));box-shadow:var(--shadow);overflow:hidden;animation:finFadeIn .32s cubic-bezier(.22,1,.36,1) both}
             .fin-head{background:linear-gradient(135deg,rgb(var(--muted)) 0%,rgb(var(--surface)) 100%);border-bottom:1px solid rgb(var(--line))}
@@ -16325,14 +16346,14 @@
             .fin-coa-row:hover{background:rgb(var(--muted) / .8)}
             .fin-coa-row.is-group{background:rgb(var(--muted) / .45)}
 
-            /* ===== Premium Cinematic Dark Vault Entrance Overlay (Pure CSS, GPU-Composited) ===== */
-            .fin-portal{position:fixed;inset:0;z-index:95;display:flex;align-items:center;justify-content:center;padding:1rem;overflow-y:auto;background:radial-gradient(900px 560px at 50% 16%,rgba(212,175,55,.085),transparent 62%),radial-gradient(720px 540px at 18% 92%,rgba(148,163,184,.07),transparent 58%),rgba(2,6,18,.93);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);animation:finBackdropIn .38s cubic-bezier(.22,1,.36,1) both;color:#e2e8f0}
-            .fin-portal::before{content:'';position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.022) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.022) 1px,transparent 1px);background-size:48px 48px;mask-image:radial-gradient(ellipse at 50% 42%,#000 18%,transparent 74%)}
-            .fin-portal.is-leaving{animation:finBackdropOut .34s cubic-bezier(.4,0,.2,1) forwards;pointer-events:none}
+            /* ===== Premium Cinematic Dark Vault Entrance Overlay (Pure CSS, Flicker-Free) ===== */
+            .fin-portal{position:fixed;inset:0;z-index:95;isolation:isolate;display:flex;align-items:center;justify-content:center;padding:1rem;overflow-y:auto;background-color:#020612;background-image:radial-gradient(900px 560px at 50% 16%,rgba(212,175,55,.095),transparent 62%),radial-gradient(720px 540px at 18% 92%,rgba(148,163,184,.075),transparent 58%);animation:finBackdropIn .28s cubic-bezier(.22,1,.36,1) both;color:#e2e8f0}
+            .fin-portal::before{content:'';position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.024) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.024) 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(ellipse at 50% 42%,#000 18%,transparent 74%);mask-image:radial-gradient(ellipse at 50% 42%,#000 18%,transparent 74%)}
+            .fin-portal.is-leaving{animation:finBackdropOut .26s cubic-bezier(.4,0,.2,1) forwards;pointer-events:none}
             .fin-portal-inner{position:relative;width:100%;max-width:27.5rem;margin:auto;z-index:2;display:flex;flex-direction:column;align-items:center}
             .fin-portal-inner.is-wide{max-width:52rem}
 
-            .fin-vault-stage{position:relative;width:7.2rem;height:7.2rem;margin-bottom:1.1rem;display:flex;align-items:center;justify-content:center;animation:finVaultEnter .58s cubic-bezier(.22,1,.36,1) both}
+            .fin-vault-stage{position:relative;width:7.2rem;height:7.2rem;margin-bottom:1.1rem;display:flex;align-items:center;justify-content:center;animation:finVaultEnter .48s cubic-bezier(.22,1,.36,1) both}
             .fin-vault-stage.is-compact{width:5.1rem;height:5.1rem;margin-bottom:.8rem}
             .fin-vault-glow{position:absolute;inset:-14px;border-radius:9999px;background:radial-gradient(circle,rgba(212,175,55,.22) 0%,rgba(203,213,225,.08) 42%,transparent 72%);opacity:.65;transition:opacity .35s ease,transform .45s ease;pointer-events:none}
             .fin-vault-door{position:relative;width:100%;height:100%;border-radius:9999px;background:radial-gradient(circle at 32% 26%,#3b465c 0%,#1a2234 45%,#0b101d 100%);border:2px solid rgba(203,213,225,.28);box-shadow:inset 0 2px 5px rgba(255,255,255,.18),inset 0 -8px 16px rgba(0,0,0,.78),0 18px 40px -10px rgba(0,0,0,.88),0 0 0 5px rgba(15,23,42,.92),0 0 0 6px rgba(212,175,55,.22);display:flex;align-items:center;justify-content:center;transition:border-color .35s ease,box-shadow .35s ease}
@@ -16345,7 +16366,7 @@
             .fin-bolt-l{left:3px;top:50%;width:13px;height:9px;transform:translateY(-50%)}
             .fin-bolt-r{right:3px;top:50%;width:13px;height:9px;transform:translateY(-50%)}
 
-            .fin-vault-wheel{position:relative;z-index:3;width:62%;height:62%;border-radius:9999px;border:4px solid #94a3b8;box-shadow:inset 0 1px 2px rgba(255,255,255,.45),0 4px 12px rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;will-change:transform;animation:finWheelSettle .68s cubic-bezier(.22,1,.36,1) .08s both;transition:border-color .35s ease}
+            .fin-vault-wheel{position:relative;z-index:3;width:62%;height:62%;border-radius:9999px;border:4px solid #94a3b8;box-shadow:inset 0 1px 2px rgba(255,255,255,.45),0 4px 12px rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;will-change:transform;animation:finWheelSettle .58s cubic-bezier(.22,1,.36,1) .06s both;transition:border-color .35s ease}
             .fin-spoke{position:absolute;width:86%;height:3px;background:linear-gradient(90deg,#cbd5e1,#64748b,#cbd5e1);border-radius:999px;box-shadow:0 1px 2px rgba(0,0,0,.6)}
             .fin-spoke-2{transform:rotate(60deg)}
             .fin-spoke-3{transform:rotate(120deg)}
@@ -16364,21 +16385,22 @@
             .fin-portal.is-unlocked .fin-bolt-r{transform:translate(-9px,-50%);background:linear-gradient(135deg,#fde68a,#ca8a04)}
             .fin-portal.is-unlocked .fin-auth-card{animation:finCardExit .42s cubic-bezier(.4,0,.2,1) .18s forwards}
 
-            .fin-auth-card{width:100%;background:linear-gradient(165deg,rgba(15,23,42,.88) 0%,rgba(7,12,25,.94) 100%);border:1px solid rgba(148,163,184,.2);border-radius:1.45rem;padding:1.6rem 1.5rem 1.4rem;box-shadow:0 28px 65px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:border-color .3s ease,box-shadow .3s ease;animation:finSlideUp .46s cubic-bezier(.22,1,.36,1) .1s both}
+            .fin-auth-card{width:100%;background:linear-gradient(165deg,rgba(15,23,42,.94) 0%,rgba(7,12,25,.98) 100%);border:1px solid rgba(148,163,184,.22);border-radius:1.45rem;padding:1.6rem 1.5rem 1.4rem;box-shadow:0 28px 65px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.08);transition:border-color .3s ease,box-shadow .3s ease;animation:finSlideUp .38s cubic-bezier(.22,1,.36,1) .06s both}
             .fin-auth-card:focus-within{border-color:rgba(212,175,55,.46);box-shadow:0 28px 65px -20px rgba(0,0,0,.85),0 0 38px -10px rgba(212,175,55,.22),inset 0 1px 0 rgba(255,235,175,.14)}
-            .fin-seq-1{animation:finSlideUp .4s cubic-bezier(.22,1,.36,1) .14s both}
-            .fin-seq-2{animation:finSlideUp .4s cubic-bezier(.22,1,.36,1) .22s both}
-            .fin-seq-3{animation:finSlideUp .4s cubic-bezier(.22,1,.36,1) .3s both}
+            .fin-seq-1{animation:finSlideUp .34s cubic-bezier(.22,1,.36,1) .1s both}
+            .fin-seq-2{animation:finSlideUp .34s cubic-bezier(.22,1,.36,1) .16s both}
+            .fin-seq-3{animation:finSlideUp .34s cubic-bezier(.22,1,.36,1) .22s both}
 
-            .fin-pass-wrap{position:relative;display:flex;align-items:center;background:rgba(3,7,18,.78);border:1px solid rgba(148,163,184,.25);border-radius:.95rem;transition:border-color .24s ease,box-shadow .24s ease}
+            .fin-pass-wrap{position:relative;display:flex;align-items:center;background:rgba(3,7,18,.82);border:1px solid rgba(148,163,184,.28);border-radius:.95rem;overflow:hidden;transition:border-color .24s ease,box-shadow .24s ease}
             .fin-pass-wrap:focus-within{border-color:rgba(212,175,55,.68);box-shadow:0 0 0 3px rgba(212,175,55,.13)}
             .fin-pass-wrap.is-error{border-color:rgba(244,63,94,.72);box-shadow:0 0 0 3px rgba(244,63,94,.16);animation:finShake .36s ease-in-out}
-            .fin-pass-input{width:100%;background:transparent;border:0;outline:none;color:#f8fafc;padding:.85rem 2.75rem;font-size:1.05rem;letter-spacing:.18em;text-align:center}
-            .fin-pass-input::placeholder{letter-spacing:.06em;color:rgba(148,163,184,.55);font-size:.82rem}
-            .fin-pass-lock{position:absolute;inset-inline-start:.95rem;color:#94a3b8;font-size:.95rem;transition:color .22s ease,transform .22s ease;pointer-events:none}
+            .fin-pass-wrap input.fin-pass-input,
+            html[data-theme="dark"] .fin-pass-wrap input.fin-pass-input{width:100%;background:transparent!important;background-color:transparent!important;border:0!important;box-shadow:none!important;outline:none!important;color:#f8fafc!important;padding:.85rem 2.75rem;font-size:1.05rem;letter-spacing:.18em;text-align:center}
+            .fin-pass-wrap input.fin-pass-input::placeholder{letter-spacing:.04em;color:rgba(148,163,184,.6)!important;font-size:.82rem}
+            .fin-pass-lock{position:absolute;inset-inline-start:.95rem;color:#94a3b8;font-size:.95rem;transition:color .22s ease,transform .22s ease;pointer-events:none;z-index:2}
             .fin-pass-lock.is-active{color:#e6c46d;transform:scale(1.08)}
             .fin-pass-lock.is-open{color:#34d399;transform:scale(1.12)}
-            .fin-pass-eye{position:absolute;inset-inline-end:.65rem;width:2rem;height:2rem;border-radius:.6rem;display:flex;align-items:center;justify-content:center;color:#94a3b8;background:transparent;border:0;cursor:pointer;transition:color .18s ease,background-color .18s ease}
+            .fin-pass-eye{position:absolute;inset-inline-end:.65rem;width:2rem;height:2rem;border-radius:.6rem;display:flex;align-items:center;justify-content:center;color:#94a3b8;background:transparent;border:0;cursor:pointer;z-index:2;transition:color .18s ease,background-color .18s ease}
             .fin-pass-eye:hover{color:#f8fafc;background:rgba(255,255,255,.07)}
 
             .fin-btn-gold{position:relative;overflow:hidden;width:100%;padding:.85rem 1.2rem;border-radius:.95rem;border:1px solid rgba(253,230,138,.45);background:linear-gradient(135deg,#b88928 0%,#dfb855 52%,#c49430 100%);color:#070b14;font-weight:900;font-size:.9rem;cursor:pointer;box-shadow:0 12px 28px -10px rgba(212,175,55,.45);transition:transform .16s ease,box-shadow .22s ease,filter .2s ease}
@@ -16396,18 +16418,27 @@
             @keyframes finBackdropIn{from{opacity:0}to{opacity:1}}
             @keyframes finBackdropOut{from{opacity:1}to{opacity:0}}
             @keyframes finFadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-            @keyframes finVaultEnter{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-            @keyframes finWheelSettle{from{transform:rotate(-52deg)}to{transform:rotate(0deg)}}
+            @keyframes finVaultEnter{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+            @keyframes finWheelSettle{from{transform:rotate(-45deg)}to{transform:rotate(0deg)}}
             @keyframes finWheelVerify{0%{transform:rotate(0deg)}50%{transform:rotate(95deg)}100%{transform:rotate(180deg)}}
             @keyframes finWheelUnlock{from{transform:rotate(0deg)}to{transform:rotate(125deg)}}
-            @keyframes finSlideUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+            @keyframes finSlideUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
             @keyframes finCardExit{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-14px) scale(.97)}}
             @keyframes finShake{0%,100%{transform:translateX(0)}22%{transform:translateX(-6px)}46%{transform:translateX(6px)}70%{transform:translateX(-4px)}86%{transform:translateX(3px)}}
 
             @media (prefers-reduced-motion:reduce){
                 .fin-shell,.fin-portal,.fin-vault-stage,.fin-vault-wheel,.fin-auth-card,.fin-seq-1,.fin-seq-2,.fin-seq-3,.fin-pass-wrap.is-error{animation:none!important;transition-duration:.05s!important}
             }
-        </style>`;
+        `;
+        function ensureFinStyles() {
+            if (typeof document === 'undefined') return;
+            if (document.getElementById('finLuxuryCss')) return;
+            const st = document.createElement('style');
+            st.id = 'finLuxuryCss';
+            st.textContent = FIN_STYLES_CSS;
+            document.head.appendChild(st);
+        }
+        const FIN_STYLES = '';
 
         function finVaultEmblemHtml(compact = false, hubIcon = 'fa-shield-halved') {
             return `<div class="fin-vault-stage ${compact ? 'is-compact' : ''}">
@@ -18036,7 +18067,26 @@
         function finSetTab(t) { finTab = t; finTouchActivity(); finRepaint(); }
         function finTogglePrivacy() { finPrivacyBlur = !finPrivacyBlur; finRepaint(); }
 
+        function finCurrentScreenKey() {
+            if (!finCanAccess()) return 'denied';
+            if (!finLoaded) return 'loading';
+            if (!finCfg || !finCfg.masterHash) return 'setup';
+            if (!finMasterUnlocked) return 'lock-gate';
+            if (finPendingVaultId) return 'vault-pin:' + finPendingVaultId;
+            if (finViewMode === 'vault') {
+                const av = finVaults.find(x => x.id === finActiveVaultId);
+                if (av && finCanSeeVault(av) && finUnlockedVaults.has(av.id) && !finIsVaultAdminFrozen(av)) {
+                    return 'vault:' + av.id;
+                }
+            }
+            if (finViewMode !== 'executive' || !finCanExecutiveView() || !finUnlockedVaults.has('V-MAIN')) {
+                return 'selector';
+            }
+            return 'executive:' + finTab;
+        }
+
         function finInnerHtml() {
+            ensureFinStyles();
             if (!finCanAccess()) {
                 return `<div class="bg-white rounded-2xl border p-8 text-center"><i class="fa-solid fa-lock text-4xl text-slate-300 mb-3"></i><p class="font-bold text-slate-700">هذا القسم سري ومغلق بالكامل — غير مصرح لك بالدخول.</p></div>`;
             }
@@ -18102,10 +18152,24 @@
             </div>`;
         }
 
-        function finRepaint() {
+        function finRepaint(force = true) {
+            ensureFinStyles();
             const box = el('finAppHost');
-            if (box) box.innerHTML = finInnerHtml();
-            setTimeout(() => { const p = el('finPortalPassInp'); if (p && document.activeElement !== p) p.focus(); }, 160);
+            if (!box) return;
+            const nextKey = finCurrentScreenKey();
+            const prevKey = box.dataset.finScreen || '';
+            // Never destroy/re-animate an active password or setup screen on background Firebase updates!
+            if (!force && prevKey === nextKey && (nextKey === 'lock-gate' || nextKey === 'setup' || nextKey.startsWith('vault-pin:'))) {
+                return;
+            }
+            if (!force && finPortalBusy && el('finVaultPortal')) {
+                return;
+            }
+            box.dataset.finScreen = nextKey;
+            box.innerHTML = finInnerHtml();
+            if (prevKey !== nextKey && (nextKey === 'lock-gate' || nextKey.startsWith('vault-pin:'))) {
+                setTimeout(() => { const p = el('finPortalPassInp'); if (p && document.activeElement !== p) p.focus(); }, 160);
+            }
         }
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape' && el('finVaultPortal') && !el('modalHost')?.innerHTML.trim()) {
@@ -18115,15 +18179,17 @@
         });
 
         function viewFinance(param = '') {
+            ensureFinStyles();
             if (!finCanAccess()) {
                 return { title: 'غير مصرح', html: `<div class="bg-white rounded-2xl border p-8 text-center"><i class="fa-solid fa-lock text-4xl text-slate-300 mb-3"></i><p class="text-slate-600 font-bold">هذا القسم سري ومغلق.</p></div>` };
             }
             if (param && ['dashboard', 'coa', 'vaults', 'journal', 'audit', 'ifrs', 'security'].includes(param)) finTab = param;
             if (!finUnsubs.length) finStart();
+            const initKey = finCurrentScreenKey();
             return {
                 title: 'الإدارة المالية والخزينة',
                 actions: '',
-                html: `<div id="finAppHost">${finInnerHtml()}</div>`
+                html: `<div id="finAppHost" data-fin-screen="${esc(initKey)}">${finInnerHtml()}</div>`
             };
         }
 
@@ -24123,5 +24189,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a61b1f6e3ed5e27d',t:'MTc5NTg4NzI1OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a61b1f6e3ed5e27d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6216499fb4bd4da',t:'MTc5NTk1MzAwNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6216499fb4bd4da',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
