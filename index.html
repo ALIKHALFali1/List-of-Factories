@@ -15474,6 +15474,14 @@
         }
 
         // ---- Core Payroll & Financial Engine ----
+        function hrEmpRateCell(e) {
+            const cm = HR_CAT_META(e?.category);
+            if (cm.hasSalesCalc) return `<span class="text-sky-800">🧱 ${hrEmpCeramicRate(e)}ج/م · 🚿 ${hrEmpSanitaryPct(e)}% · 🚪 ${hrEmpDoorRate(e)}ج</span>`;
+            if (cm.hasVehicle) return `<span class="text-amber-900">🚛 ${fmtMoney(hrEmpTripRate(e))} · 🌙 ${fmtMoney(hrEmpNightRate(e))}</span>${e?.vehicleInfo ? `<div class="text-[10px] text-slate-500 truncate max-w-[180px]">${esc(e.vehicleInfo)}</div>` : ''}`;
+            if (cm.hasNightShift) return `<span class="text-indigo-800">🌙 سهرة ${fmtMoney(hrEmpNightRate(e))}</span>${e?.weeklyOffDay ? `<div class="text-[10px] text-slate-500">إجازة: ${esc(e.weeklyOffDay)}</div>` : ''}`;
+            return `<span class="text-violet-800">✨ حافز إضافي</span>`;
+        }
+
         function hrEmpWorkDays(emp, cfg = hrConfig) {
             const v = numOr0(emp?.workDaysPerMonth);
             return Math.max(1, v > 0 ? v : (numOr0(cfg?.workDaysPerMonth) || 30));
@@ -16606,7 +16614,7 @@
                     </div>
                     <div class="flex items-center gap-3">
                         <div id="hrUC_grand" class="font-mono font-black text-2xl">0 ج.م</div>
-                        ${catEmps.length > 1 ? `<button type="button" onclick="hrUCSaveCurrent(true)" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black cursor-pointer shadow">حفظ والانتقال للتالي ◀</button>` : ''}
+                        ${catEmps.length > 1 ? `<button type="button" onclick="hrUCSaveCurrent(true)" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black cursor-pointer shadow">ترحيل للمرتب والانتقال للتالي ◀</button>` : ''}
                     </div>
                 </div>` : ''}
             </div>`;
@@ -16701,9 +16709,9 @@
             hrUCState = { cat: initCat, empId: initEmp.id, month: hrCurMonth() };
 
             openModal({
-                title: 'حاسبة الحوافز الشاملة لكل الأقسام (حسب نظام كل قسم) 🧮',
+                title: 'حاسبة الحوافز الشاملة لكل الأقسام (حساب وترحيل إلى المرتب) 🧮',
                 size: 'xl',
-                submitText: 'حفظ ونزول في مرتب الشهر ✓',
+                submitText: 'ترحيل الحوافز إلى المرتب ✓',
                 body: `<div id="hrUCBodyHost"></div>`,
                 onSubmit: () => hrUCSaveCurrent(false)
             });
@@ -16997,11 +17005,15 @@
             const d = String(dateStr || hrCurAttDate());
             const m = d.slice(0, 7);
             const recId = `${empId}_${d}`;
-            const cur = (hrAttByMonth[m] && hrAttByMonth[m][recId]) || { status: forceStatus || 'present', lateMins: 0, deduction: 0, nightShiftCount: 0, nightShiftBonus: 0, note: '', nightNote: '' };
+            const cur = (hrAttByMonth[m] && hrAttByMonth[m][recId]) || { status: forceStatus || 'present', lateMins: 0, absentDays: 0, deduction: 0, nightShiftCount: 0, nightShiftBonus: 0, note: '', nightNote: '' };
             const initStatus = forceStatus || cur.status || 'present';
             const daily = hrDailyRate(emp);
             const nRate = hrEmpNightRate(emp);
             const allowNight = HR_CAT_META(emp.category).hasNightShift;
+            const defAbsMult = initStatus === 'absent_unexcused'
+                ? (numOr0(cur.absentDays) > 0 ? numOr0(cur.absentDays) : (numOr0(hrConfig.absentUnexcusedMult) || 2))
+                : (initStatus === 'absent_excused' ? (numOr0(cur.absentDays) > 0 ? numOr0(cur.absentDays) : (numOr0(hrConfig.absentExcusedMult) || 1)) : 0);
+            const showAbsDays = (initStatus === 'absent_unexcused' || initStatus === 'absent_excused');
 
             openModal({
                 title: `تفاصيل يوم ${fmtDateAr(d)} — ${esc(emp.name)}`,
@@ -17010,13 +17022,24 @@
                 body: `<div class="space-y-3">
                     <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs flex flex-wrap justify-between gap-2">
                         <span>أجر اليوم: <b>${fmtMoney(daily)}</b></span>
-                        <span>غياب بدون إذن (×${hrConfig.absentUnexcusedMult || 2}): <b class="text-rose-700">${fmtMoney(r2(daily * (hrConfig.absentUnexcusedMult || 2)))}</b></span>
+                        <span>افتراضي بدون إذن (×${hrConfig.absentUnexcusedMult || 2}): <b class="text-rose-700">${fmtMoney(r2(daily * (hrConfig.absentUnexcusedMult || 2)))}</b></span>
                         ${allowNight ? `<span>قيمة السهرة: <b class="text-indigo-700">${fmtMoney(nRate)}</b></span>` : ''}
                     </div>
-                    ${field('حالة الحضور لليوم *', `<select id="hrAttStSel" name="status" onchange="hrAttModalRecalc('${esc(empId)}')" class="${INPUT_CLS}">${Object.entries(HR_ATT_STATUS).map(([k, o]) => `<option value="${k}" ${initStatus === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                    ${field('حالة الحضور لليوم *', `<select id="hrAttStSel" name="status" onchange="hrAttModalRecalc('${esc(empId)}', true)" class="${INPUT_CLS}">${Object.entries(HR_ATT_STATUS).map(([k, o]) => `<option value="${k}" ${initStatus === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
+                    <div id="hrAttAbsDaysBox" class="${showAbsDays ? '' : 'hidden'} rounded-xl bg-rose-50/80 border border-rose-200 p-3 space-y-2">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <span class="font-black text-rose-900"><i class="fa-solid fa-calendar-xmark me-1"></i>تحكّم في عدد أيام الخصم (يُضرب تلقائياً في أجر اليوم ${fmtMoney(daily)})</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3 items-end">
+                            ${field('عدد أيام الخصم (مثلاً: 1 / 1.5 / 2 / 3)', `<input id="hrAttAbsDaysInp" name="absentDays" type="number" step="0.25" min="0" value="${defAbsMult}" oninput="hrAttModalRecalc('${esc(empId)}', false)" dir="ltr" class="${INPUT_CLS} font-mono font-black text-rose-800">`)}
+                            <div class="flex flex-wrap gap-1 pb-1">
+                                ${[0.5, 1, 1.5, 2, 3].map(v => `<button type="button" onclick="el('hrAttAbsDaysInp').value=${v};hrAttModalRecalc('${esc(empId)}', false)" class="px-2 py-1 rounded-lg bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-black cursor-pointer">×${v}</button>`).join('')}
+                            </div>
+                        </div>
+                    </div>
                     <div class="grid grid-cols-2 gap-3">
-                        ${field('دقائق التأخير (إن وُجد)', `<input id="hrAttLateInp" name="lateMins" type="number" min="0" value="${numOr0(cur.lateMins)}" oninput="hrAttModalRecalc('${esc(empId)}')" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                        ${field('الخصم المحتسب لليوم (ج.م)', `<input id="hrAttDedInp" name="deduction" type="number" step="any" min="0" value="${numOr0(cur.deduction)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-rose-700">`)}
+                        ${field('دقائق التأخير (إن وُجد)', `<input id="hrAttLateInp" name="lateMins" type="number" min="0" value="${numOr0(cur.lateMins)}" oninput="hrAttModalRecalc('${esc(empId)}', false)" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('الخصم المحتسب (ج.م) — ناتج الضرب', `<input id="hrAttDedInp" name="deduction" type="number" step="any" min="0" value="${numOr0(cur.deduction)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-rose-700">`)}
                     </div>
                     ${allowNight ? `<div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 space-y-2">
                         <p class="text-xs font-black text-indigo-900"><i class="fa-solid fa-moon me-1"></i>سهرة ليلية / عمل يوم الإجازة (${esc(emp.weeklyOffDay || 'الأحد')}) (اختياري)</p>
@@ -17031,14 +17054,18 @@
                 onSubmit: fd => {
                     const status = String(fd.get('status') || 'present');
                     const lateMins = Math.max(0, Math.round(numOr0(fd.get('lateMins'))));
+                    const absentDays = (status === 'absent_unexcused' || status === 'absent_excused') ? r2(Math.max(0, numOr0(fd.get('absentDays')))) : 0;
                     const deduction = r2(Math.max(0, numOr0(fd.get('deduction'))));
                     const nightShiftCount = allowNight ? r2(Math.max(0, numOr0(fd.get('nightShiftCount')))) : 0;
                     const nightShiftBonus = allowNight ? r2(Math.max(0, numOr0(fd.get('nightShiftBonus')))) : 0;
+                    const userNote = String(fd.get('note') || '').trim();
+                    const autoAbsNote = absentDays > 0 && !userNote ? `خصم ${absentDays} يوم × ${fmtMoney(daily)}` : userNote;
                     const obj = {
+                        ...cur,
                         id: recId, empId, date: d, month: m, status,
-                        lateMins, deduction, nightShiftCount, nightShiftBonus,
+                        lateMins, absentDays, deduction, nightShiftCount, nightShiftBonus,
                         nightNote: String(fd.get('nightNote') || '').trim(),
-                        note: String(fd.get('note') || '').trim(),
+                        note: autoAbsNote,
                         updatedAt: new Date().toISOString(), by: currentUser()?.name || ''
                     };
                     rtdb.ref(`hrAttendance/${m}/${recId}`).set(obj).then(() => {
@@ -17051,20 +17078,28 @@
                     return true;
                 }
             });
-            setTimeout(() => { if (!cur.deduction || forceStatus) hrAttModalRecalc(empId); }, 40);
+            setTimeout(() => { if (!cur.deduction || forceStatus) hrAttModalRecalc(empId, false); }, 40);
         }
 
-        function hrAttModalRecalc(empId) {
+        function hrAttModalRecalc(empId, statusChanged = false) {
             const emp = hrEmployees.find(x => x.id === empId);
             const st = el('hrAttStSel')?.value || 'present';
             const dedEl = el('hrAttDedInp');
+            const absBox = el('hrAttAbsDaysBox');
+            const absInp = el('hrAttAbsDaysInp');
             if (!emp || !dedEl) return;
+            const isAbs = (st === 'absent_excused' || st === 'absent_unexcused');
+            if (absBox) absBox.classList.toggle('hidden', !isAbs);
             if (st === 'late') {
                 dedEl.value = hrCalcLateDeduction(emp, el('hrAttLateInp')?.value || 0);
             } else if (st === 'absent_excused') {
-                dedEl.value = r2(hrDailyRate(emp) * (numOr0(hrConfig.absentExcusedMult) || 1));
+                if (statusChanged && absInp) absInp.value = numOr0(hrConfig.absentExcusedMult) || 1;
+                const mult = Math.max(0, numOr0(absInp?.value));
+                dedEl.value = r2(hrDailyRate(emp) * mult);
             } else if (st === 'absent_unexcused') {
-                dedEl.value = r2(hrDailyRate(emp) * (numOr0(hrConfig.absentUnexcusedMult) || 2));
+                if (statusChanged && absInp) absInp.value = numOr0(hrConfig.absentUnexcusedMult) || 2;
+                const mult = Math.max(0, numOr0(absInp?.value));
+                dedEl.value = r2(hrDailyRate(emp) * mult);
             } else {
                 dedEl.value = 0;
             }
@@ -17120,8 +17155,8 @@
                         ${field('التاريخ *', `<input name="date" type="date" required value="${todayISO().startsWith(m) ? todayISO() : m + '-01'}" class="${INPUT_CLS}">`)}
                     </div>
                     <div class="grid grid-cols-3 gap-2.5">
-                        ${field('العدد (سهرات / نقلات / أبواب)', `<input id="hrMovQty" name="qty" type="number" step="0.5" min="0.5" value="1" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                        ${field('القيمة / الوحدة (ج.م)', `<input id="hrMovUnit" name="unitRate" type="number" step="any" min="0" value="0" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                        ${field('العدد (أيام / سهرات / نقلات)', `<input id="hrMovQty" name="qty" type="number" step="0.25" min="0.25" value="1" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                        ${field('قيمة اليوم / الوحدة (ج.م)', `<input id="hrMovUnit" name="unitRate" type="number" step="any" min="0" value="0" oninput="hrMovAutoCalcAmt()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         ${field('الإجمالي (ج.م) *', `<input id="hrMovAmt" name="amount" type="number" step="any" min="0.01" required value="0" dir="ltr" class="${INPUT_CLS} font-mono font-black">`)}
                     </div>
                     ${field('السبب / البيان التفصيلي (يظهر للموظف بشفافية) *', `<input name="note" required placeholder="مثال: 4 سهرات يوم الأحد × 150ج / مكافأة شغل أفضل / حافز إضافي فواتير / 3 نقلات" class="${INPUT_CLS}">`)}
@@ -18790,6 +18825,207 @@
         }
 
 
+        // ---- 5) Guided Monthly Payroll Closing & Distribution Wizard ("تقفيل المرتبات") ----
+        let hrClosingStep = 1; // 1: Attendance & Biometric | 2: Incentives Calc & Post to Salary | 3: Advances & Deductions | 4: Distribute, Pay & Close Month
+        let hrClosingCatFilter = 'all';
+
+        function hrClosingPageHtml(m) {
+            const activeEmps = hrEmployees.filter(e => e.status !== 'inactive');
+            const calcs = activeEmps.map(e => ({ emp: e, calc: hrComputeEmpMonth(e, m), postedInc: hrUCEmpHasCalc(m, e.id) }));
+            const prLocked = hrPayrolls[m]?.status === 'locked';
+            const totFixed = r2(calcs.reduce((s, x) => s + x.calc.fixedTotal, 0));
+            const totAdd = r2(calcs.reduce((s, x) => s + x.calc.totalAdditions, 0));
+            const totDed = r2(calcs.reduce((s, x) => s + x.calc.totalDeductions, 0));
+            const totNet = r2(calcs.reduce((s, x) => s + x.calc.netSalary, 0));
+            const paidCnt = calcs.filter(x => x.calc.payStatus === 'paid').length;
+            const incPostedCnt = calcs.filter(x => x.postedInc || x.calc.totalAdditions > 0).length;
+            const attRecsCnt = Object.keys(hrAttByMonth[m] || {}).length;
+            const absCnt = calcs.reduce((s, x) => s + x.calc.unexcusedDays + x.calc.excusedDays, 0);
+            const lateMinsTot = calcs.reduce((s, x) => s + x.calc.lateMinsTotal, 0);
+            const activeAdvCnt = hrAdvances.filter(a => a.status === 'active').length;
+
+            const steps = [
+                [1, '1) البصمة والحضور والغيابات', `${attRecsCnt} سجل`, 'fa-fingerprint'],
+                [2, '2) حساب وترحيل الحوافز للمرتب', `${incPostedCnt}/${activeEmps.length} مرحّل`, 'fa-calculator'],
+                [3, '3) السلف والخصومات والسهرات', `-${fmtMoney(totDed)}`, 'fa-scale-balanced'],
+                [4, '4) توزيع وصرف وتقفيل الشهر', `${paidCnt}/${activeEmps.length} مصروف`, 'fa-money-check-dollar']
+            ];
+
+            let body = '';
+            if (hrClosingStep === 1) {
+                body = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                        <div class="space-y-1">
+                            <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-fingerprint text-indigo-600 me-1.5"></i>الخطوة 1: مراجعة واستيراد البصمة والغيابات لدورة ${esc(hrMonthLabel(m))}</h3>
+                            <p class="text-xs text-slate-500">اسحب ملف البصمة للشهر (أو عدة ملفات أسبوعية) وعدّل أي غياب أو تأخير بعدد الأيام اللي تحدده، ثم انتقل للخطوة التالية.</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-fingerprint me-1"></i>استيراد ملف البصمة 👆</button>` : ''}
+                            <button type="button" onclick="hrTab='attendance';hrRepaint()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer">فتح شاشة الحضور اليومي</button>
+                            <button type="button" onclick="hrClosingStep=2;hrRepaint()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer">التالي: حساب وترحيل الحوافز ◀</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                        <div class="bg-white rounded-2xl border p-3"><div class="text-[11px] text-slate-500">سجلات البصمة/الحضور</div><div class="text-xl font-black text-slate-900">${attRecsCnt}</div></div>
+                        <div class="bg-amber-50 rounded-2xl border border-amber-200 p-3"><div class="text-[11px] text-amber-800">إجمالي دقائق التأخير</div><div class="text-xl font-black text-amber-900">${lateMinsTot} د</div></div>
+                        <div class="bg-rose-50 rounded-2xl border border-rose-200 p-3"><div class="text-[11px] text-rose-700">إجمالي أيام الغياب</div><div class="text-xl font-black text-rose-800">${absCnt} يوم</div></div>
+                        <div class="bg-emerald-50 rounded-2xl border border-emerald-200 p-3"><div class="text-[11px] text-emerald-700">الموظفون النشطون</div><div class="text-xl font-black text-emerald-800">${activeEmps.length}</div></div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b text-slate-700 font-bold"><tr>
+                                <th class="p-2.5 text-start">الموظف</th>
+                                <th class="p-2.5 text-start">القسم</th>
+                                <th class="p-2.5 text-center">أيام حضور</th>
+                                <th class="p-2.5 text-center">دقائق تأخير</th>
+                                <th class="p-2.5 text-center">غياب بإذن</th>
+                                <th class="p-2.5 text-center">بدون إذن</th>
+                                <th class="p-2.5 text-start">إجمالي خصم الحضور</th>
+                                <th class="p-2.5 text-center">تعديل يوم</th>
+                            </tr></thead>
+                            <tbody class="divide-y">${calcs.map(({ emp: e, calc: c }) => `<tr class="hover:bg-slate-50">
+                                <td class="p-2.5 font-bold">${esc(e.name)}</td>
+                                <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${HR_CAT_META(e.category).cls}">${esc(HR_CAT_META(e.category).short)}</span></td>
+                                <td class="p-2.5 text-center font-mono">${c.presentDays}</td>
+                                <td class="p-2.5 text-center font-mono ${c.lateMinsTotal > 0 ? 'text-amber-700 font-bold' : 'text-slate-400'}">${c.lateMinsTotal}</td>
+                                <td class="p-2.5 text-center font-mono">${c.excusedDays}</td>
+                                <td class="p-2.5 text-center font-mono ${c.unexcusedDays > 0 ? 'text-rose-700 font-black' : 'text-slate-400'}">${c.unexcusedDays}</td>
+                                <td class="p-2.5 font-mono font-bold text-rose-700">${(c.lateDed + c.excusedDed + c.unexcusedDed) > 0 ? '-' + fmtMoney(r2(c.lateDed + c.excusedDed + c.unexcusedDed)) : '0'}</td>
+                                <td class="p-2.5 text-center"><button type="button" onclick="openHrAttendanceDetailModal('${esc(e.id)}','${esc(hrCurAttDate())}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer">تسجيل / تعديل</button></td>
+                            </tr>`).join('')}</tbody>
+                        </table>
+                    </div>
+                </div>`;
+            } else if (hrClosingStep === 2) {
+                body = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                        <div class="space-y-1">
+                            <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-calculator text-sky-600 me-1.5"></i>الخطوة 2: حساب وترحيل الحوافز إلى المرتب (حسب نظام كل قسم)</h3>
+                            <p class="text-xs text-slate-500">اختر أي قسم واضغط «حساب وترحيل حوافز القسم» — كل موظف تحسب حوافزه تترحّل تلقائياً إلى مرتبه في دورة ${esc(hrMonthLabel(m))} وتظهر هنا فوراً.</p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="hrClosingStep=1;hrRepaint()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">→ السابق</button>
+                            <button type="button" onclick="hrClosingStep=3;hrRepaint()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer">التالي: السلف والخصومات ◀</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        ${Object.entries(HR_CATEGORIES).map(([k, meta]) => {
+                            const sub = calcs.filter(x => x.emp.category === k);
+                            const done = sub.filter(x => x.postedInc || x.calc.totalAdditions > 0).length;
+                            const sumAdd = r2(sub.reduce((s, x) => s + x.calc.totalAdditions, 0));
+                            return `<div class="bg-white rounded-2xl border-2 ${done === sub.length && sub.length > 0 ? 'border-emerald-300' : 'border-slate-200'} p-3.5 shadow-sm flex flex-col justify-between gap-2.5">
+                                <div class="space-y-2">
+                                    <div class="flex items-center justify-between gap-1.5">
+                                        <span class="px-2 py-0.5 rounded-full text-[11px] font-black border ${meta.cls}"><i class="fa-solid ${meta.ic} me-1"></i>${esc(meta.short)}</span>
+                                        <span class="text-[11px] font-black ${done > 0 ? 'text-emerald-700' : 'text-slate-500'}">${done}/${sub.length} مرحّل</span>
+                                    </div>
+                                    <div class="text-xs text-slate-600">إجمالي الحوافز المرحّلة للمرتب: <b class="font-mono text-emerald-700 block text-base mt-0.5">+${fmtMoney(sumAdd)}</b></div>
+                                </div>
+                                <div class="flex gap-1.5 pt-2 border-t border-slate-100">
+                                    ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal('${k}')" class="flex-1 px-2.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black cursor-pointer text-center"><i class="fa-solid fa-paper-plane me-1"></i>حساب وترحيل الحوافز</button>` : ''}
+                                </div>
+                            </div>`;
+                        }).join('')}
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex items-center justify-between flex-wrap gap-2">
+                        <span class="text-xs font-black text-emerald-800"><i class="fa-solid fa-circle-check me-1"></i>إجمالي الحوافز والسهرات والبدلات المرحّلة لمرتبات ${esc(hrMonthLabel(m))}: <b class="font-mono text-base">+${fmtMoney(totAdd)}</b></span>
+                        <button type="button" onclick="hrTab='incentives';hrRepaint()" class="px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-bold cursor-pointer">استعراض تفاصيل حوافز كل موظف</button>
+                    </div>
+                </div>`;
+            } else if (hrClosingStep === 3) {
+                body = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                        <div class="space-y-1">
+                            <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-scale-balanced text-rose-600 me-1.5"></i>الخطوة 3: مراجعة السلف والخصومات والسهرات الاستثنائية</h3>
+                            <p class="text-xs text-slate-500">سجّل أي سلفة (مثلاً يوم 17) أو خصم/جزاء (مثلاً يوم 18) أو سهرة مخزن قبل الانتقال للتوزيع والصرف النهائي.</p>
+                        </div>
+                        <div class="flex flex-wrap gap-1.5">
+                            ${hrCanMovements() ? `<button type="button" onclick="openHrAdvanceModal()" class="px-3 py-2 rounded-xl bg-violet-600 text-white text-xs font-black cursor-pointer">+ صرف سلفة بيوم</button>` : ''}
+                            ${hrCanMovements() ? `<button type="button" onclick="openHrMovementModal('ded','penalty')" class="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-black cursor-pointer">- خصم / جزاء / غياب</button>` : ''}
+                            ${hrCanMovements() ? `<button type="button" onclick="openHrBulkNightShiftModal()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer">🌙 سهرات المخازن</button>` : ''}
+                            <button type="button" onclick="hrClosingStep=2;hrRepaint()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">→ السابق</button>
+                            <button type="button" onclick="hrClosingStep=4;hrRepaint()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer">التالي: توزيع وصرف المرتبات ◀</button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
+                        <div class="bg-white rounded-2xl border p-3.5"><div class="text-xs text-slate-500">السلف النشطة (تُخصم أقساطها تلقائياً)</div><div class="text-xl font-black text-violet-800">${activeAdvCnt} سلفة</div></div>
+                        <div class="bg-rose-50 rounded-2xl border border-rose-200 p-3.5"><div class="text-xs text-rose-700">إجمالي الخصومات وأقساط السلف للشهر</div><div class="text-xl font-black text-rose-800">-${fmtMoney(totDed)}</div></div>
+                        <div class="bg-emerald-50 rounded-2xl border border-emerald-200 p-3.5"><div class="text-xs text-emerald-700">صافي المسير الجاهز للتوزيع</div><div class="text-xl font-black text-emerald-900">${fmtMoney(totNet)}</div></div>
+                    </div>
+                </div>`;
+            } else {
+                const filtered = hrClosingCatFilter === 'all' ? calcs : calcs.filter(x => x.emp.category === hrClosingCatFilter);
+                body = `<div class="space-y-4">
+                    <div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                        <div class="space-y-1">
+                            <h3 class="font-black text-sm text-slate-900"><i class="fa-solid fa-money-check-dollar text-emerald-600 me-1.5"></i>الخطوة 4: توزيع وصرف وتقفيل مرتبات دورة ${esc(hrMonthLabel(m))}</h3>
+                            <p class="text-xs text-slate-500">تم الصرف لـ <b>${paidCnt} من ${activeEmps.length}</b> موظف · إجمالي الصافي: <b class="font-mono text-emerald-700">${fmtMoney(totNet)}</b></p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <select onchange="hrClosingCatFilter=this.value;hrRepaint()" class="${INPUT_CLS} !w-auto !py-1.5 text-xs font-bold">
+                                <option value="all" ${hrClosingCatFilter === 'all' ? 'selected' : ''}>كل الأقسام (${calcs.length})</option>
+                                ${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${hrClosingCatFilter === k ? 'selected' : ''}>${esc(o.short)} (${calcs.filter(x => x.emp.category === k).length})</option>`).join('')}
+                            </select>
+                            <button type="button" onclick="hrPrintMonthlyPayroll('${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة الكشف</button>
+                            <button type="button" onclick="hrExportExcel('${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-file-excel me-1"></i>Excel</button>
+                            ${hrCanPayroll() && !prLocked ? `<button type="button" onclick="hrApproveMonthPayroll('${esc(m)}')" class="px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-lock me-1"></i>اعتماد وتقفيل الشهر النهائي</button>` : ''}
+                            ${hrCanPayroll() && prLocked ? `<button type="button" onclick="hrShiftMonth(1);hrClosingStep=1" class="px-3.5 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer">بدء تقفيل الشهر التالي ◀</button>` : ''}
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b text-slate-700 font-bold"><tr>
+                                <th class="p-2.5 text-start">الموظف</th>
+                                <th class="p-2.5 text-start">القسم</th>
+                                <th class="p-2.5 text-start">الثابت + بدلات</th>
+                                <th class="p-2.5 text-start">الحوافز المرحّلة (+)</th>
+                                <th class="p-2.5 text-start">الخصومات والسلف (-)</th>
+                                <th class="p-2.5 text-start">صافي المستحق</th>
+                                <th class="p-2.5 text-center">حالة الصرف</th>
+                                <th class="p-2.5 text-center">توزيع وصرف</th>
+                            </tr></thead>
+                            <tbody class="divide-y">${filtered.map(({ emp: e, calc: c }) => {
+                                const eid = esc(e.id);
+                                return `<tr class="hover:bg-slate-50 ${c.payStatus === 'paid' ? 'bg-emerald-50/30' : ''}">
+                                    <td class="p-2.5 font-bold">${esc(e.name)}</td>
+                                    <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${HR_CAT_META(e.category).cls}">${esc(HR_CAT_META(e.category).short)}</span></td>
+                                    <td class="p-2.5 font-mono">${fmtMoney(c.fixedTotal)}</td>
+                                    <td class="p-2.5 font-mono font-bold text-emerald-700">+${fmtMoney(c.totalAdditions)}</td>
+                                    <td class="p-2.5 font-mono font-bold text-rose-700">-${fmtMoney(c.totalDeductions)}</td>
+                                    <td class="p-2.5 font-mono font-black text-slate-900">${fmtMoney(c.netSalary)}</td>
+                                    <td class="p-2.5 text-center">${c.payStatus === 'paid' ? '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">تم الصرف ✓</span>' : '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold">قيد التوزيع</span>'}</td>
+                                    <td class="p-2.5 text-center whitespace-nowrap"><div class="inline-flex gap-1">
+                                        ${hrCanPayroll() && c.payStatus !== 'paid' ? `<button type="button" onclick="openHrPaySingleModal('${eid}','${esc(m)}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">صرف 💵</button>` : ''}
+                                        <button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" title="طباعة المفردات المفصلة" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer"><i class="fa-solid fa-print"></i></button>
+                                        <button type="button" onclick="hrWhatsAppPayslip('${eid}','${esc(m)}')" title="إرسال واتساب" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold cursor-pointer"><i class="fa-brands fa-whatsapp"></i></button>
+                                    </div></td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>
+                </div>`;
+            }
+
+            return `<div class="space-y-4">
+                <!-- 4-Step Progress Bar -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                    ${steps.map(([num, lbl, badge, ic]) => {
+                        const on = hrClosingStep === num;
+                        const done = hrClosingStep > num;
+                        return `<button type="button" onclick="hrClosingStep=${num};hrRepaint()" class="p-3 rounded-2xl border-2 text-start cursor-pointer transition-all ${on ? 'bg-brand-600 text-white border-brand-600 shadow' : (done ? 'bg-emerald-50 text-emerald-900 border-emerald-300' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50')}">
+                            <div class="flex items-center justify-between gap-1.5">
+                                <i class="fa-solid ${ic} text-sm"></i>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${on ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'}">${esc(badge)}</span>
+                            </div>
+                            <div class="font-black text-xs mt-1.5">${esc(lbl)}</div>
+                        </button>`;
+                    }).join('')}
+                </div>
+                ${body}
+            </div>`;
+        }
+
+
         // ---- Main HR Workspace Renderer ----
         function hrBodyHtml() {
             if (hrPermDenied) {
@@ -18813,18 +19049,19 @@
 
             const pageMetaMap = {
                 hub:         { title: 'مركز العمل (الرئيسية)',            sub: 'اختر المهمة أو القسم لفتح صفحته المستقلة', ic: 'fa-grid-2' },
+                closing:     { title: `تقفيل وتوزيع مرتبات ${hrMonthLabel(m)}`, sub: 'مسار منظم في 4 خطوات: البصمة ← حساب وترحيل الحوافز للمرتب ← السلف والخصومات ← توزيع وصرف المرتبات', ic: 'fa-briefcase' },
                 self:        { title: 'مرتبي ومستحقاتي 🔒',              sub: 'تفاصيل راتبك وحضورك وحوافزك بخصوصية تامة', ic: 'fa-wallet' },
                 employees:   { title: `الموظفين والأقسام (${hrEmployees.length})`, sub: 'تكويد الموظفين، ساعات وأيام العمل، استيراد/تصدير Excel، وملف الإجراءات الإدارية لكل موظف', ic: 'fa-users' },
                 emp_profile: { title: 'ملف الموظف والإجراءات الإدارية',   sub: 'الإنذارات، الإجازات، العُهد، الترقيات، بيانات العمل، حضور البصمة، والمستحقات', ic: 'fa-folder-open' },
                 attendance:  { title: 'الحضور والبصمة والغيابات',         sub: 'استيراد ملف البصمة تلقائياً + تعديل أي يوم في الشهر بحرية مع التقفيل الشهري', ic: 'fa-fingerprint' },
-                incentives:  { title: 'حوافز الأقسام (نظام كل قسم)',      sub: 'كل قسم بنظام حوافزه المخصص (سيراميك/صحي/أبواب · سهرات · نقلات · حافز إضافي)', ic: 'fa-calculator' },
+                incentives:  { title: 'حوافز الأقسام (نظام كل قسم)',      sub: 'كل قسم بنظام حوافزه المخصص وترحيل فوري إلى مرتب الشهر', ic: 'fa-calculator' },
                 movements:   { title: 'الحركات والسهرات والخصومات',       sub: 'تسجيل وتعديل أي حافز أو سهرة أو خصم بتاريخ اليوم داخل دورة الشهر', ic: 'fa-moon' },
                 advances:    { title: `السلف والأقساط (${hrAdvances.filter(a => a.status === 'active').length})`, sub: 'تسجيل سلفة بأي يوم في الشهر وخصم القسط الشهري تلقائياً', ic: 'fa-hand-holding-dollar' },
-                payroll:     { title: `مسير رواتب ${hrMonthLabel(m)} والتقفيل الشهري`, sub: 'مراجعة واعتماد وصرف وتقفيل دورة الشهر بالكامل مع الطباعة وتصدير Excel', ic: 'fa-money-check-dollar' },
+                payroll:     { title: `مسير رواتب ${hrMonthLabel(m)} والصرف`, sub: 'مراجعة واعتماد وصرف دورة الشهر بالكامل مع الطباعة وتصدير Excel', ic: 'fa-money-check-dollar' },
                 analytics:   { title: 'التحليلات وتوزيع الأقسام',         sub: 'توزيع الرواتب والحوافز على الـ 8 أقسام ومؤشرات الانضباط', ic: 'fa-chart-pie' },
                 settings:    { title: 'سياسات وإعدادات HR',               sub: 'قواعد الخصم والتأخير وأسعار الحوافز والسهرات الافتراضية للشركة', ic: 'fa-sliders' }
             };
-            const allowedMgrTabs = new Set(['hub', 'employees', 'emp_profile', 'analytics']);
+            const allowedMgrTabs = new Set(['hub', 'closing', 'employees', 'emp_profile', 'analytics']);
             if (hrCanSelf() || myEmpLinked) allowedMgrTabs.add('self');
             if (hrCanAttendance() || can('hr.view')) allowedMgrTabs.add('attendance');
             if (hrCanMovements() || can('hr.view')) { allowedMgrTabs.add('incentives'); allowedMgrTabs.add('movements'); }
@@ -18833,11 +19070,11 @@
             if (hrCanSettings()) allowedMgrTabs.add('settings');
             if (isMgr && !allowedMgrTabs.has(hrTab)) hrTab = 'hub';
 
-            // Monthly Payroll Cycle Bar (True per-month workspace: daily edits allowed anytime, closing is monthly!)
-            const monthBar = `<div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-3.5 shadow-sm space-y-2.5">
+            // Monthly Payroll Cycle Bar (Clean, uncluttered — with primary "تقفيل المرتبات" action!)
+            const monthBar = `<div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-3 shadow-sm space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2.5">
                     <div class="flex flex-wrap items-center gap-2">
-                        <span class="text-xs font-black text-slate-800"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>دورة التقفيل الشهري:</span>
+                        <span class="text-xs font-black text-slate-800"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>دورة شهر:</span>
                         <div class="inline-flex items-center gap-1 bg-slate-100 rounded-xl p-1">
                             <button type="button" onclick="hrShiftMonth(-1)" title="الشهر السابق" class="px-2 py-1 rounded-lg bg-white hover:bg-brand-50 text-slate-700 text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-chevron-right"></i></button>
                             <input type="month" value="${esc(m)}" onchange="hrSetMonth(this.value)" dir="ltr" class="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono font-black text-slate-900">
@@ -18845,17 +19082,15 @@
                         </div>
                         <span class="px-2.5 py-1 rounded-xl bg-brand-50 border border-brand-200 text-xs font-black text-brand-800">${esc(hrMonthLabel(m))}</span>
                         ${isMgr ? (prLocked
-                            ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black border border-emerald-300"><i class="fa-solid fa-lock me-1"></i>شهر مقفّل ومعتمد</span>${hrCanPayroll() ? `<button type="button" onclick="hrReopenMonthPayroll('${esc(m)}')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer">إعادة فتح للتعديل</button>` : ''}`
-                            : `<span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 text-[11px] font-black border border-sky-200"><i class="fa-solid fa-circle-dot me-1 text-emerald-500"></i>شهر مفتوح (التعديل اليومي حر والتقفيل شهري)</span>`) : ''}
+                            ? `<span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black border border-emerald-300"><i class="fa-solid fa-lock me-1"></i>شهر مقفّل</span>${hrCanPayroll() ? `<button type="button" onclick="hrReopenMonthPayroll('${esc(m)}')" class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer">إعادة فتح</button>` : ''}`
+                            : `<span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 text-[11px] font-black border border-sky-200"><i class="fa-solid fa-circle-dot me-1 text-emerald-500"></i>مفتوحة للعمل</span>`) : ''}
                     </div>
                     ${isMgr ? `<div class="flex flex-wrap gap-1.5">
-                        ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-fingerprint me-1"></i>استيراد البصمة</button>` : ''}
-                        ${hrCanMovements() ? `<button type="button" onclick="openHrUniversalIncentiveCalcModal()" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-calculator me-1"></i>حاسبة الحوافز</button>` : ''}
-                        ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal()" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-user-plus me-1"></i>تكويد موظف</button>` : ''}
+                        <button type="button" onclick="hrTab='closing';hrClosingStep=1;hrRepaint()" class="px-4 py-2 rounded-xl bg-gradient-to-l from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-briefcase me-1.5"></i>تقفيل المرتبات</button>
                     </div>` : ''}
                 </div>
                 <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
-                    <span class="text-slate-500 font-bold shrink-0">الدورات الشهرية:</span>
+                    <span class="text-slate-500 font-bold shrink-0">الدورات:</span>
                     ${knownMonths.slice(0, 7).map(km => {
                         const isLk = hrPayrolls[km]?.status === 'locked';
                         const active = km === m;
@@ -18913,15 +19148,23 @@
 
             // Clean Dedicated Sub-Page Header (Replaces the crowded top tab strip!)
             const curMeta = pageMetaMap[hrTab] || pageMetaMap.hub;
+            const sysRepsCountTop = Array.isArray(appData?.custReps) ? appData.custReps.length : 0;
+            const empHeaderBtns = hrTab === 'employees' ? `<div class="flex flex-wrap items-center gap-1.5">
+                ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal(null, '${hrEmpFilter.cat === 'all' ? 'sales' : hrEmpFilter.cat}')" class="px-3 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-user-plus me-1"></i>تكويد موظف</button>` : ''}
+                ${hrCanEmployees() ? `<button type="button" onclick="openHrImportEmployeesModal()" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-file-arrow-up me-1"></i>استيراد</button>` : ''}
+                <button type="button" onclick="hrExportEmployeesTemplate()" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-black cursor-pointer border border-white/20"><i class="fa-solid fa-file-excel me-1"></i>تصدير / نموذج</button>
+                ${hrCanEmployees() && sysRepsCountTop > 0 ? `<button type="button" onclick="openHrImportRepsModal()" class="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-file-import me-1"></i>استيراد المناديب (${sysRepsCountTop})</button>` : ''}
+            </div>` : '';
             const tabsHtml = (isMgr && hrTab !== 'hub') ? `<div class="bg-gradient-to-l from-slate-900 to-brand-900 text-white rounded-2xl p-3.5 shadow flex flex-wrap items-center justify-between gap-3">
-                <div class="flex items-center gap-3">
-                    <span class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-lg"><i class="fa-solid ${curMeta.ic}"></i></span>
+                <div class="flex flex-wrap items-center gap-3">
+                    <span class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center text-lg shrink-0"><i class="fa-solid ${curMeta.ic}"></i></span>
                     <div>
                         <h2 class="font-black text-base leading-tight">${esc(curMeta.title)}</h2>
                         <p class="text-[11px] text-slate-200">${esc(curMeta.sub)}</p>
                     </div>
+                    ${empHeaderBtns}
                 </div>
-                <button type="button" onclick="hrTab='hub';hrRepaint()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-brand-50 text-slate-900 text-xs font-black cursor-pointer shadow-sm shrink-0"><i class="fa-solid fa-arrow-right me-1.5"></i>العودة لمركز العمل (الكروت الرئيسية)</button>
+                <button type="button" onclick="hrTab='hub';hrRepaint()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-brand-50 text-slate-900 text-xs font-black cursor-pointer shadow-sm shrink-0"><i class="fa-solid fa-arrow-right me-1.5"></i>العودة لمركز العمل</button>
             </div>` : '';
 
             let panel = '';
@@ -18933,15 +19176,16 @@
                 const attCount = Object.keys(hrAttByMonth[m] || {}).length;
                 const movCount = Object.keys(hrMovByMonth[m] || {}).length;
                 const hubCards = [
+                    { tab: 'closing', title: `تقفيل المرتبات وتوزيعها 💼`, desc: 'ابدأ من هنا! مسار منظم في 4 خطوات: البصمة ← حساب وترحيل الحوافز للمرتب ← السلف والخصومات ← توزيع وصرف وتقفيل الشهر.', icon: 'fa-briefcase', badge: `${paidCount}/${calcsCache.length} مصروف`, color: 'from-emerald-600 to-teal-700', show: hrCanPayroll() || hrCanMovements() || can('hr.view') },
                     { tab: 'employees', title: `الموظفين والأقسام (${hrEmployees.length})`, desc: 'تكويد الموظفين (المرتب الثابت، أيام وساعات العمل، كود البصمة)، استيراد/تصدير Excel، وصفحة ملف وإجراءات كل موظف.', icon: 'fa-users', badge: `${hrEmployees.length} موظف`, color: 'from-brand-600 to-brand-800', show: true },
-                    { tab: 'attendance', title: 'الحضور والبصمة والغيابات', desc: 'استيراد ملف البصمة تلقائياً + تحضير يومي + تعديل أي يوم في الشهر بحرية والتقفيل شهري.', icon: 'fa-fingerprint', badge: `${attCount} سجل بالشهر`, color: 'from-emerald-600 to-teal-700', show: hrCanAttendance() || can('hr.view') },
-                    { tab: 'incentives', title: 'حوافز الأقسام (نظام كل قسم) 🧮', desc: 'صفحة مخصصة لكل قسم على حدة: مناديب (سيراميك/صحي/أبواب)، مخازن (سهرات)، سائقين (نقلات)، داتا إنتري (حافز إضافي).', icon: 'fa-calculator', badge: '8 أنظمة حوافز', color: 'from-sky-600 to-cyan-700', show: hrCanMovements() || can('hr.view') },
+                    { tab: 'attendance', title: 'الحضور والبصمة والغيابات', desc: 'استيراد ملف البصمة تلقائياً + تحضير يومي + تعديل أي يوم في الشهر بحرية والتقفيل شهري.', icon: 'fa-fingerprint', badge: `${attCount} سجل بالشهر`, color: 'from-teal-600 to-cyan-700', show: hrCanAttendance() || can('hr.view') },
+                    { tab: 'incentives', title: 'حوافز الأقسام (نظام كل قسم) 🧮', desc: 'صفحة مخصصة لكل قسم على حدة مع ترحيل فوري للحوافز إلى مرتب الشهر.', icon: 'fa-calculator', badge: '8 أنظمة حوافز', color: 'from-sky-600 to-blue-700', show: hrCanMovements() || can('hr.view') },
                     { tab: 'movements', title: 'الحركات والسهرات والخصومات', desc: 'تسجيل أو تعديل أي خصم يوم 18 أو سهرة يوم 20 أو حافز بأي تاريخ داخل دورة الشهر.', icon: 'fa-moon', badge: `${movCount} حركة`, color: 'from-indigo-600 to-indigo-800', show: hrCanMovements() || can('hr.view') },
                     { tab: 'advances', title: `السلف والأقساط (${activeAdvCount})`, desc: 'صرف سلفة بأي تاريخ في الشهر (مثلاً يوم 17) مع جدولة القسط الشهري تلقائياً.', icon: 'fa-hand-holding-dollar', badge: `${activeAdvCount} سلفة نشطة`, color: 'from-violet-600 to-purple-800', show: hrCanMovements() || hrCanPayroll() || can('hr.view') },
-                    { tab: 'payroll', title: `مسير الرواتب والتقفيل الشهري`, desc: `تقفيل واعتماد وصرف رواتب ${hrMonthLabel(m)}، طباعة كشف A4 ومفردات مرتب مفصّلة وتصدير Excel.`, icon: 'fa-money-check-dollar', badge: `${paidCount}/${calcsCache.length} مصروف`, color: 'from-slate-800 to-slate-900', show: hrCanPayroll() || can('hr.view') },
+                    { tab: 'payroll', title: `مسير الرواتب والصرف`, desc: `جدول مسير رواتب ${hrMonthLabel(m)} الكامل، طباعة A4 وتصدير Excel.`, icon: 'fa-money-check-dollar', badge: `${paidCount}/${calcsCache.length} مصروف`, color: 'from-slate-800 to-slate-900', show: hrCanPayroll() || can('hr.view') },
                     { tab: 'analytics', title: 'التحليلات وتوزيع الأقسام', desc: 'توزيع الرواتب والحوافز على الـ 8 أقسام، مؤشرات الغياب بدون إذن والانضباط.', icon: 'fa-chart-pie', badge: 'تقارير فورية', color: 'from-amber-600 to-orange-700', show: true },
                     { tab: 'settings', title: 'سياسات وإعدادات HR', desc: 'قواعد أيام وساعات العمل الافتراضية، فترة السماح، معامل الغياب، وأسعار السيراميك والصحي والأبواب والسهرات.', icon: 'fa-sliders', badge: 'إعدادات النظام', color: 'from-rose-600 to-pink-700', show: hrCanSettings() },
-                    { tab: 'self', title: 'مرتبي ومستحقاتي 🔒', desc: 'عرض مفردات مرتبك الشخصي وحضورك وحوافزك وسلفك بخصوصية تامة.', icon: 'fa-wallet', badge: 'حسابي الشخصي', color: 'from-teal-600 to-emerald-700', show: hrCanSelf() || myEmpLinked }
+                    { tab: 'self', title: 'مرتبي ومستحقاتي 🔒', desc: 'عرض مفردات مرتبك الشخصي وحضورك وحوافزك وسلفك بخصوصية تامة.', icon: 'fa-wallet', badge: 'حسابي الشخصي', color: 'from-emerald-700 to-green-800', show: hrCanSelf() || myEmpLinked }
                 ].filter(x => x.show);
 
                 panel = `<div class="space-y-5">
@@ -18999,6 +19243,11 @@
                 </div>`;
             }
 
+            // TAB: GUIDED MONTHLY PAYROLL CLOSING ("تقفيل المرتبات")
+            else if (hrTab === 'closing' && isMgr) {
+                panel = hrClosingPageHtml(m);
+            }
+
             // TAB: DEDICATED 360° EMPLOYEE PROFILE & HR ACTIONS
             else if (hrTab === 'emp_profile' && isMgr) {
                 panel = hrEmpProfileHtml(m);
@@ -19025,32 +19274,18 @@
                 });
                 const catCounts = {};
                 hrEmployees.forEach(e => { if (hrEmpFilter.status === 'all' || e.status === hrEmpFilter.status) catCounts[e.category] = (catCounts[e.category] || 0) + 1; });
+                const totalByStatus = hrEmployees.filter(e => hrEmpFilter.status === 'all' || e.status === hrEmpFilter.status).length;
                 const sysRepsCount = Array.isArray(appData?.custReps) ? appData.custReps.length : 0;
-                const hrEmpRateCell = e => {
-                    const cm = HR_CAT_META(e.category);
-                    if (cm.hasSalesCalc) return `<span class="text-sky-800">🧱 ${hrEmpCeramicRate(e)}ج/م · 🚿 ${hrEmpSanitaryPct(e)}% · 🚪 ${hrEmpDoorRate(e)}ج</span>`;
-                    if (cm.hasVehicle) return `<span class="text-amber-900">🚛 ${fmtMoney(hrEmpTripRate(e))} · 🌙 ${fmtMoney(hrEmpNightRate(e))}</span>${e.vehicleInfo ? `<div class="text-[10px] text-slate-500 truncate max-w-[180px]">${esc(e.vehicleInfo)}</div>` : ''}`;
-                    if (cm.hasNightShift) return `<span class="text-indigo-800">🌙 سهرة ${fmtMoney(hrEmpNightRate(e))}</span>${e.weeklyOffDay ? `<div class="text-[10px] text-slate-500">إجازة: ${esc(e.weeklyOffDay)}</div>` : ''}`;
-                    return `<span class="text-violet-800">✨ حافز إضافي</span>`;
-                };
                 panel = `<div class="space-y-3">
-                    <!-- Department / Branch Quick Pills + Import / Export Excel + System Reps -->
-                    <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex flex-wrap gap-1.5">
-                                <button type="button" onclick="hrEmpFilter.cat='all';hrRepaint()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${hrEmpFilter.cat === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'}">الكل (${hrEmployees.filter(e => hrEmpFilter.status === 'all' || e.status === hrEmpFilter.status).length})</button>
-                                ${Object.entries(HR_CATEGORIES).map(([k, o]) => `<button type="button" onclick="hrEmpFilter.cat='${k}';hrRepaint()" class="px-2.5 py-1.5 rounded-xl text-[11px] font-black cursor-pointer border ${hrEmpFilter.cat === k ? 'bg-brand-600 text-white border-brand-600' : o.cls}"><i class="fa-solid ${o.ic} me-1"></i>${esc(o.short)} (${catCounts[k] || 0})</button>`).join('')}
-                            </div>
-                            <div class="flex flex-wrap gap-1.5 shrink-0">
-                                ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal(null, '${hrEmpFilter.cat === 'all' ? 'sales' : hrEmpFilter.cat}')" class="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-user-plus me-1"></i>تكويد موظف</button>` : ''}
-                                ${hrCanEmployees() ? `<button type="button" onclick="openHrImportEmployeesModal()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-file-arrow-up me-1"></i>استيراد</button>` : ''}
-                                <button type="button" onclick="hrExportEmployeesTemplate()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-file-excel me-1"></i>تصدير / نموذج</button>
-                                ${hrCanEmployees() && sysRepsCount > 0 ? `<button type="button" onclick="openHrImportRepsModal()" class="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 text-xs font-black cursor-pointer"><i class="fa-solid fa-file-import me-1"></i>استيراد المناديب (${sysRepsCount})</button>` : ''}
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                            <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrEmpFilter.q=this.value;uiDebounce('hrEmpQ',hrRepaint,120)" placeholder="بحث بالاسم، الكود، كود البصمة، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-2 text-xs">
-                            <select onchange="hrEmpFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} text-xs"><option value="all">كل الحالات</option>${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+                    <!-- Compact Filter Bar: Department Dropdown + Search + Status -->
+                    <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                            <select onchange="hrEmpFilter.cat=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-black">
+                                <option value="all" ${hrEmpFilter.cat === 'all' ? 'selected' : ''}>كل الأقسام (${totalByStatus})</option>
+                                ${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.cat === k ? 'selected' : ''}>${esc(o.short)} (${catCounts[k] || 0})</option>`).join('')}
+                            </select>
+                            <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrEmpFilter.q=this.value;uiDebounce('hrEmpQ',hrRepaint,120)" placeholder="بحث بالاسم، الكود، كود البصمة، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-6 text-xs">
+                            <select onchange="hrEmpFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold"><option value="all">كل الحالات</option>${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
                         </div>
                     </div>
                     ${!list.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
@@ -31215,5 +31450,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6294cf189fe2d58',t:'MTc5NjAzNTkyNA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6294cf189fe2d58',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62a257a5d45df75',t:'MTc5NjA0NDc5Mw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62a257a5d45df75',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
