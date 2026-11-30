@@ -20827,6 +20827,345 @@
             }).catch(err => toast('تعذر التحديث: ' + (err?.message || ''), 'error'));
         }
 
+        // ---- 3B) Batch / Group Advances Voucher (سند السلف الجماعية لمنتصف الشهر) ----
+        let _hrBatchAdvCat = 'all';
+        function hrBatchAdvRecalcTotal() {
+            const rows = document.querySelectorAll('.hr-batch-adv-row');
+            let cnt = 0, sum = 0;
+            rows.forEach(tr => {
+                const chk = tr.querySelector('.hr-batch-adv-chk');
+                const inp = tr.querySelector('.hr-batch-adv-amt');
+                const amt = numOr0(inp?.value);
+                if (chk?.checked && amt > 0) { cnt++; sum += amt; }
+            });
+            const cEl = el('hrBatchAdvCnt');
+            const sEl = el('hrBatchAdvSum');
+            if (cEl) cEl.textContent = String(cnt);
+            if (sEl) sEl.textContent = fmtMoney(r2(sum));
+        }
+
+        function hrBatchAdvQuickFill(mode) {
+            const val = numOr0(el('hrBatchQuickVal')?.value);
+            if (val <= 0) return toast('أدخل قيمة أو نسبة أكبر من صفر أولاً', 'info');
+            document.querySelectorAll('.hr-batch-adv-row').forEach(tr => {
+                if (tr.classList.contains('hidden')) return;
+                const base = numOr0(tr.dataset.base);
+                const chk = tr.querySelector('.hr-batch-adv-chk');
+                const inp = tr.querySelector('.hr-batch-adv-amt');
+                if (!chk || !inp) return;
+                const amt = mode === 'pct' ? Math.round((base * val) / 100) : r2(val);
+                if (amt > 0) {
+                    chk.checked = true;
+                    inp.value = amt;
+                }
+            });
+            hrBatchAdvRecalcTotal();
+        }
+
+        function hrBatchAdvFilterCat(cat) {
+            _hrBatchAdvCat = cat || 'all';
+            document.querySelectorAll('.hr-batch-adv-row').forEach(tr => {
+                const show = _hrBatchAdvCat === 'all' || tr.dataset.cat === _hrBatchAdvCat;
+                tr.classList.toggle('hidden', !show);
+            });
+            hrBatchAdvRecalcTotal();
+        }
+
+        function hrBatchAdvToggleAll(checked) {
+            document.querySelectorAll('.hr-batch-adv-row').forEach(tr => {
+                if (tr.classList.contains('hidden')) return;
+                const chk = tr.querySelector('.hr-batch-adv-chk');
+                if (chk) chk.checked = !!checked;
+            });
+            hrBatchAdvRecalcTotal();
+        }
+
+        function openHrBatchAdvanceModal() {
+            if (!hrCanMovements() && !hrCanPayroll()) return toast('ليس لديك صلاحية إنشاء سند سلف جماعية', 'error');
+            const emps = hrScopedEmployees().filter(hrIsEmpActive);
+            if (!emps.length) return toast('لا يوجد موظفون نشطون لإنشاء سند السلف', 'info');
+            const curM = hrCurMonth();
+            const canFinDirect = isSystemAdmin() || can('hr.payroll') || can('hr.finance');
+            _hrBatchAdvCat = 'all';
+            openModal({
+                title: `إنشاء سند سلف جماعية (منتصف الشهر) — ${esc(hrMonthLabel(curM))}`,
+                size: 'xl',
+                submitText: 'حفظ سند السلف الجماعية ✓',
+                body: `<div class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        ${field('عنوان السند *', `<input name="batchTitle" required value="سلف منتصف شهر ${esc(hrMonthLabel(curM))}" class="${INPUT_CLS} text-xs font-bold">`)}
+                        ${field('تاريخ الصرف *', `<input name="date" type="date" required value="${todayISO()}" class="${INPUT_CLS} text-xs font-mono">`)}
+                        ${field('شهر بداية الخصم *', `<input name="startMonth" type="month" required value="${esc(curM)}" dir="ltr" class="${INPUT_CLS} text-xs font-mono">`)}
+                        ${field('عدد الأقساط (1 = خصم كامل)', `<input name="instCount" type="number" min="1" max="24" value="1" dir="ltr" class="${INPUT_CLS} text-xs font-mono font-bold">`)}
+                    </div>
+
+                    <div class="rounded-xl bg-violet-50 border border-violet-200 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-black text-violet-900"><i class="fa-solid fa-bolt me-1"></i>تعبئة سريعة:</span>
+                            <input id="hrBatchQuickVal" type="number" step="any" min="0" placeholder="مبلغ أو %" dir="ltr" class="${INPUT_CLS} !w-24 !py-1 text-xs font-mono">
+                            <button type="button" onclick="hrBatchAdvQuickFill('fixed')" class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-black cursor-pointer">تطبيق كمبلغ ثابت</button>
+                            <button type="button" onclick="hrBatchAdvQuickFill('pct')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black cursor-pointer">تطبيق كنسبة % من الأساسي</button>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <select onchange="hrBatchAdvFilterCat(this.value)" class="${INPUT_CLS} !w-auto !py-1 text-xs font-bold">
+                                <option value="all">كل الأقسام (${emps.length})</option>
+                                ${Object.entries(HR_CATEGORIES).map(([k, v]) => `<option value="${k}">${esc(v.short)}</option>`).join('')}
+                            </select>
+                            <label class="inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer px-2 py-1 rounded-lg bg-white border"><input type="checkbox" onchange="hrBatchAdvToggleAll(this.checked)" class="w-3.5 h-3.5 accent-violet-600"> تحديد الكل</label>
+                        </div>
+                    </div>
+
+                    <div class="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b sticky top-0 text-slate-700 font-bold"><tr>
+                                <th class="p-2 text-center w-9">✓</th>
+                                <th class="p-2 text-start">الموظف</th>
+                                <th class="p-2 text-start">القسم</th>
+                                <th class="p-2 text-start">الأساسي</th>
+                                <th class="p-2 text-start w-36">مبلغ السلفة (ج.م)</th>
+                                <th class="p-2 text-start">ملاحظة</th>
+                            </tr></thead>
+                            <tbody class="divide-y">${emps.map(e => {
+                                const eid = esc(e.id);
+                                return `<tr class="hr-batch-adv-row hover:bg-violet-50/40" data-emp-id="${eid}" data-cat="${esc(e.category)}" data-base="${numOr0(e.baseSalary)}">
+                                    <td class="p-2 text-center"><input type="checkbox" class="hr-batch-adv-chk w-4 h-4 accent-violet-600 cursor-pointer" onchange="hrBatchAdvRecalcTotal()"></td>
+                                    <td class="p-2 font-bold text-slate-900">${esc(e.name)} <span class="text-[10px] font-mono text-slate-400">${esc(e.empCode)}</span></td>
+                                    <td class="p-2 text-[11px]">${esc(HR_CAT_META(e.category).short)}</td>
+                                    <td class="p-2 font-mono text-slate-600">${fmtMoney(e.baseSalary)}</td>
+                                    <td class="p-2"><input type="number" step="any" min="0" value="" placeholder="0" dir="ltr" class="hr-batch-adv-amt ${INPUT_CLS} !py-1 text-xs font-mono font-black text-violet-900" oninput="const c=this.closest('tr').querySelector('.hr-batch-adv-chk');if(c)c.checked=Number(this.value)>0;hrBatchAdvRecalcTotal()"></td>
+                                    <td class="p-2"><input type="text" class="hr-batch-adv-note ${INPUT_CLS} !py-1 text-xs" placeholder="اختياري..."></td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>
+
+                    <div class="rounded-xl bg-slate-900 text-white p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>الموظفون المختارون: <b id="hrBatchAdvCnt" class="font-mono text-amber-300 text-sm">0</b> موظف</div>
+                        <div>إجمالي سند السلف الجماعية: <b id="hrBatchAdvSum" class="font-mono text-emerald-300 text-base">0.00 ج.م</b></div>
+                    </div>
+
+                    ${canFinDirect ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <label class="flex items-start gap-2 rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 font-bold text-emerald-950 cursor-pointer">
+                            <input type="checkbox" name="autoApprove" value="1" class="w-4 h-4 mt-0.5 accent-emerald-600">
+                            <span>اعتماد السند مباشرة (مدير + مالية) ليُدرج تلقائياً في مسير الرواتب</span>
+                        </label>
+                        <label class="flex items-start gap-2 rounded-xl bg-indigo-50 border border-indigo-200 p-2.5 font-bold text-indigo-950 cursor-pointer">
+                            <input type="checkbox" name="postToFinance" value="1" class="w-4 h-4 mt-0.5 accent-indigo-600">
+                            <span>ترحيل إجمالي السند كمصروف سلف للخزينة والحسابات (<span class="font-mono">finance/txns</span>)</span>
+                        </label>
+                    </div>` : `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] font-bold text-amber-900">⚠️ سيُحفظ السند بحالة «بانتظار اعتماد المدير ثم المالية» — ولن يُخصم أي قسط من الرواتب قبل الاعتماد المزدوج.</div>`}
+                </div>`,
+                onSubmit: fd => {
+                    const batchTitle = String(fd.get('batchTitle') || '').trim() || `سلف جماعية ${hrMonthLabel(curM)}`;
+                    const date = String(fd.get('date') || todayISO());
+                    const startMonth = String(fd.get('startMonth') || curM);
+                    const instCount = Math.max(1, parseInt(fd.get('instCount'), 10) || 1);
+                    const autoApprove = canFinDirect && fd.get('autoApprove') === '1';
+                    const postToFin = canFinDirect && fd.get('postToFinance') === '1';
+
+                    const picked = [];
+                    document.querySelectorAll('.hr-batch-adv-row').forEach(tr => {
+                        const chk = tr.querySelector('.hr-batch-adv-chk');
+                        const amt = r2(numOr0(tr.querySelector('.hr-batch-adv-amt')?.value));
+                        const note = String(tr.querySelector('.hr-batch-adv-note')?.value || '').trim();
+                        const eid = tr.dataset.empId;
+                        const emp = hrEmployees.find(x => x.id === eid);
+                        if (chk?.checked && amt > 0 && emp) picked.push({ emp, amt, note });
+                    });
+                    if (!picked.length) { toast('حدد موظفاً واحداً على الأقل وأدخل مبلغ السلفة', 'error'); return false; }
+
+                    const batchId = 'BATCH-' + date.replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+                    const now = new Date().toISOString();
+                    const actor = currentUser()?.name || '';
+                    const totalBatchAmt = r2(picked.reduce((s, p) => s + p.amt, 0));
+                    const finTxnId = postToFin ? uid('FTX-HR-ADV-') : '';
+                    const updates = {};
+                    const createdList = [];
+
+                    picked.forEach(({ emp, amt, note }) => {
+                        const advId = uid('ADV-');
+                        const inst = r2(amt / instCount);
+                        const obj = {
+                            id: advId, empId: emp.id, empName: emp.name,
+                            date, amount: amt, totalAmount: amt,
+                            installment: inst, monthlyInstallment: inst,
+                            installmentsCount: instCount, startMonth,
+                            reason: note ? `${batchTitle} — ${note}` : batchTitle,
+                            batchId, batchTitle, batchDate: date, financeTxnId: finTxnId,
+                            status: 'active',
+                            approvalStatus: autoApprove ? 'approved' : 'pending_mgr',
+                            mgrApprovedBy: autoApprove ? actor : '',
+                            mgrApprovedAt: autoApprove ? now : '',
+                            finApprovedBy: autoApprove ? actor : '',
+                            finApprovedAt: autoApprove ? now : '',
+                            payments: {}, createdAt: now, by: actor
+                        };
+                        updates[`hrAdvances/${advId}`] = obj;
+                        createdList.push(obj);
+                    });
+
+                    if (finTxnId) {
+                        updates[`finance/txns/${finTxnId}`] = {
+                            id: finTxnId, type: 'out', amount: totalBatchAmt,
+                            category: 'سلف موظفين جماعية HR', method: HR_PAY_METHODS[0],
+                            date, source: 'hr_payroll', batchId,
+                            note: `${batchTitle} (${picked.length} موظف · رقم السند ${batchId})`,
+                            by: actor, createdAt: now
+                        };
+                    }
+
+                    rtdb.ref().update(updates).then(() => {
+                        createdList.forEach(o => {
+                            hrAdvances.push(o);
+                            if (autoApprove) hrLogEmpHistory(o.empId, 'advance', `سلفة جماعية (${batchTitle}) بمبلغ ${fmtMoney(o.amount)}`, `رقم السند: ${batchId} · القسط: ${fmtMoney(o.installment)} · بداية الخصم: ${startMonth}`, fmtMoney(o.amount));
+                            hrSyncEmployeeSelf(o.empId, startMonth);
+                        });
+                        hrRepaint();
+                        log('إنشاء سند سلف جماعية HR', `${batchTitle} (${picked.length} موظف — ${fmtMoney(totalBatchAmt)})`);
+                        toast(`تم حفظ سند السلف الجماعية (${picked.length} موظف · إجمالي ${fmtMoney(totalBatchAmt)}) ✓`, 'success');
+                        setTimeout(() => hrPrintBatchAdvanceVoucher(batchId), 250);
+                    }).catch(err => toast('تعذر حفظ سند السلف: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrApproveBatchAdvances(batchId, step) {
+            if (!hrCanMovements() && !hrCanPayroll()) return toast('ليس لديك صلاحية اعتماد السند', 'error');
+            const items = hrAdvances.filter(a => a && a.batchId === batchId && a.status !== 'rejected');
+            if (!items.length) return;
+            const actor = currentUser()?.name || 'المسؤول';
+            const now = new Date().toISOString();
+            const updates = {};
+            items.forEach(adv => {
+                if (step === 'mgr' && hrAdvanceApprovalStatus(adv) === 'pending_mgr') {
+                    updates[`hrAdvances/${adv.id}/approvalStatus`] = 'pending_fin';
+                    updates[`hrAdvances/${adv.id}/mgrApprovedBy`] = actor;
+                    updates[`hrAdvances/${adv.id}/mgrApprovedAt`] = now;
+                } else if (step === 'fin' && hrAdvanceApprovalStatus(adv) !== 'approved') {
+                    updates[`hrAdvances/${adv.id}/approvalStatus`] = 'approved';
+                    updates[`hrAdvances/${adv.id}/finApprovedBy`] = actor;
+                    updates[`hrAdvances/${adv.id}/finApprovedAt`] = now;
+                    if (!adv.mgrApprovedBy) {
+                        updates[`hrAdvances/${adv.id}/mgrApprovedBy`] = actor;
+                        updates[`hrAdvances/${adv.id}/mgrApprovedAt`] = now;
+                    }
+                }
+            });
+            if (!Object.keys(updates).length) return toast('السند معتمد بالفعل ✓', 'info');
+            rtdb.ref().update(updates).then(() => {
+                items.forEach(adv => {
+                    if (step === 'mgr' && hrAdvanceApprovalStatus(adv) === 'pending_mgr') {
+                        adv.approvalStatus = 'pending_fin'; adv.mgrApprovedBy = actor;
+                    } else if (step === 'fin' && hrAdvanceApprovalStatus(adv) !== 'approved') {
+                        adv.approvalStatus = 'approved'; adv.finApprovedBy = actor;
+                        hrLogEmpHistory(adv.empId, 'advance', `اعتماد سند سلف جماعية (${adv.batchTitle || batchId}) بمبلغ ${fmtMoney(adv.amount)}`, `رقم السند: ${batchId} · القسط: ${fmtMoney(adv.installment)}`, fmtMoney(adv.amount));
+                    }
+                    hrSyncEmployeeSelf(adv.empId, adv.startMonth || hrCurMonth());
+                });
+                hrRepaint();
+                toast(step === 'fin' ? `تم اعتماد سند السلف بالكامل (${items.length} موظف) وإدراجه في الرواتب ✓` : `تم اعتماد المدير للسند (${items.length} موظف) وتحويله للمالية ✓`, 'success');
+            }).catch(err => toast('تعذر الاعتماد: ' + (err?.message || ''), 'error'));
+        }
+
+        function hrExportBatchAdvanceCsv(batchId) {
+            const items = hrAdvances.filter(a => a && a.batchId === batchId);
+            if (!items.length) return toast('لا توجد بيانات للتصدير', 'info');
+            const title = items[0].batchTitle || batchId;
+            const headers = ['م', 'الكود', 'اسم الموظف', 'القسم', 'تاريخ الصرف', 'مبلغ السلفة', 'القسط الشهري', 'عدد الأقساط', 'بداية الخصم', 'الحالة', 'السبب'];
+            const rows = items.map((a, idx) => {
+                const emp = hrEmployees.find(x => x.id === a.empId);
+                return [idx + 1, emp?.empCode || '', a.empName || '', emp ? HR_CAT_META(emp.category).short : '', a.date || '', r2(a.amount), r2(a.installment), a.installmentsCount || 1, a.startMonth || '', hrAdvanceApprovalStatus(a) === 'approved' ? 'معتمدة' : 'قيد الاعتماد', a.reason || ''];
+            });
+            const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const aEl = document.createElement('a');
+            aEl.href = url; aEl.download = `سند_سلف_${batchId}.csv`;
+            document.body.appendChild(aEl); aEl.click(); document.body.removeChild(aEl);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast(`تم تصدير ${title} بنجاح ✓`, 'success');
+        }
+
+        function hrPrintBatchAdvanceVoucher(batchId) {
+            const items = hrAdvances.filter(a => a && a.batchId === batchId);
+            if (!items.length) return toast('السند غير موجود', 'error');
+            const first = items[0];
+            const totalAmt = r2(items.reduce((s, a) => s + numOr0(a.amount), 0));
+            const allApproved = items.every(a => hrAdvanceApprovalStatus(a) === 'approved');
+            const sysName = appData?.settings?.systemName || 'مؤسسة الرحمة';
+            const w = window.open('', '_blank', 'width=960,height=780');
+            if (!w) return toast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+            w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>سند صرف سلف جماعية — ${esc(first.batchTitle || batchId)}</title>
+                <style>
+                    @page{size:A4 portrait;margin:12mm}
+                    body{font-family:Tahoma,Arial,sans-serif;color:#0f172a;margin:0;padding:10px}
+                    .box{border:2px solid #0f172a;border-radius:10px;padding:16px}
+                    .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #cbd5e1;padding-bottom:10px;margin-bottom:12px}
+                    h2{margin:0 0 4px;font-size:18px}
+                    .meta{font-size:12px;color:#475569;line-height:1.7}
+                    table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+                    th,td{border:1px solid #94a3b8;padding:7px 8px;text-align:right}
+                    th{background:#f1f5f9;font-weight:bold}
+                    .sig-col{width:140px}
+                    .tot-row td{background:#ecfdf5;font-weight:bold;font-size:13px}
+                    .sigs{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:28px;text-align:center;font-size:12px}
+                    .sigs div{border-top:1px dashed #64748b;padding-top:6px}
+                    .badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:11px;font-weight:bold;border:1px solid ${allApproved ? '#059669' : '#d97706'};background:${allApproved ? '#d1fae5' : '#fef3c7'};color:${allApproved ? '#065f46' : '#92400e'}}
+                </style></head><body><div class="box">
+                <div class="hdr">
+                    <div>
+                        <h2>${esc(sysName)} — سند صرف سلف جماعية</h2>
+                        <div class="meta"><b>العنوان:</b> ${esc(first.batchTitle || 'سلف منتصف الشهر')} · <b>تاريخ الصرف:</b> ${esc(first.date || todayISO())} · <b>شهر بداية الخصم:</b> ${esc(first.startMonth || '—')}</div>
+                        <div class="meta"><b>المُعد:</b> ${esc(first.by || '—')} · <b>عدد الموظفين:</b> ${items.length} موظف · ${first.financeTxnId ? `<b>قيد الخزينة:</b> ${esc(first.financeTxnId)}` : ''}</div>
+                    </div>
+                    <div style="text-align:left">
+                        <div style="font-family:monospace;font-weight:bold;font-size:13px">${esc(batchId)}</div>
+                        <div style="margin-top:6px"><span class="badge">${allApproved ? 'معتمد رسمياً (مدير + مالية) ✓' : 'قيد الاعتماد الإداري/المالي'}</span></div>
+                    </div>
+                </div>
+                <table>
+                    <thead><tr>
+                        <th style="width:32px;text-align:center">م</th>
+                        <th>الكود</th>
+                        <th>اسم الموظف</th>
+                        <th>القسم</th>
+                        <th>مبلغ السلفة</th>
+                        <th>القسط / الشهر</th>
+                        <th>الأقساط</th>
+                        <th class="sig-col">توقيع المستلم</th>
+                    </tr></thead>
+                    <tbody>
+                        ${items.map((a, idx) => {
+                            const emp = hrEmployees.find(x => x.id === a.empId);
+                            const ic = numOr0(a.installmentsCount) || 1;
+                            return `<tr>
+                                <td style="text-align:center">${idx + 1}</td>
+                                <td style="font-family:monospace">${esc(emp?.empCode || '—')}</td>
+                                <td><b>${esc(a.empName)}</b></td>
+                                <td>${esc(emp ? HR_CAT_META(emp.category).short : '—')}</td>
+                                <td style="font-family:monospace;font-weight:bold">${fmtMoney(a.amount)}</td>
+                                <td style="font-family:monospace">${fmtMoney(a.installment)}</td>
+                                <td style="text-align:center">${ic}</td>
+                                <td class="sig-col" style="height:26px"></td>
+                            </tr>`;
+                        }).join('')}
+                        <tr class="tot-row">
+                            <td colspan="4" style="text-align:center">إجمالي السند الجماعي (${items.length} موظف)</td>
+                            <td colspan="4" style="font-family:monospace;font-size:14px">${fmtMoney(totalAmt)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div class="sigs">
+                    <div><b>إعداد (HR)</b><br><span style="color:#64748b">${esc(first.by || '')}</span></div>
+                    <div><b>اعتماد المدير</b><br><span style="color:#64748b">${esc(first.mgrApprovedBy || '')}</span></div>
+                    <div><b>الإدارة المالية / الخزينة</b><br><span style="color:#64748b">${esc(first.finApprovedBy || '')}</span></div>
+                    <div><b>الاعتماد العام</b><br><span style="color:#64748b">&nbsp;</span></div>
+                </div>
+                </div><script>window.onload=()=>window.print()<\/script></body></html>`);
+            w.document.close();
+        }
+
         function hrAdvancesPageHtml(m) {
             const appMeta = {
                 pending_mgr: { label: 'بانتظار اعتماد المدير',    cls: 'bg-amber-100 text-amber-900 border-amber-300' },
@@ -20836,15 +21175,55 @@
             };
             const totActiveRem = r2(hrAdvances.filter(a => a.status !== 'paid' && a.status !== 'rejected' && hrAdvanceIsApproved(a)).reduce((s, a) => s + hrAdvanceRemaining(a), 0));
             const pendingCount = hrAdvances.filter(a => ['pending_mgr', 'pending_fin'].includes(hrAdvanceApprovalStatus(a))).length;
+
+            // Group Batch Vouchers (سندات السلف الجماعية)
+            const batchMap = {};
+            hrAdvances.forEach(a => {
+                if (a && a.batchId) {
+                    if (!batchMap[a.batchId]) batchMap[a.batchId] = { batchId: a.batchId, title: a.batchTitle || a.batchId, date: a.batchDate || a.date || '', startMonth: a.startMonth || '', items: [] };
+                    batchMap[a.batchId].items.push(a);
+                }
+            });
+            const batches = Object.values(batchMap).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
             return `<div class="space-y-3.5">
                 <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap items-center gap-2">
-                        ${hrCanMovements() ? `<button type="button" onclick="openHrAdvanceModal()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-plus me-1"></i>طلب سلفة جديدة</button>` : ''}
+                        ${(hrCanMovements() || hrCanPayroll()) ? `<button type="button" onclick="openHrBatchAdvanceModal()" class="px-3.5 py-2 rounded-xl bg-gradient-to-l from-violet-700 to-indigo-700 hover:from-violet-800 hover:to-indigo-800 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-file-invoice-dollar me-1"></i>+ سند سلف جماعية (منتصف الشهر)</button>` : ''}
+                        ${hrCanMovements() ? `<button type="button" onclick="openHrAdvanceModal()" class="px-3.5 py-2 rounded-xl bg-violet-100 hover:bg-violet-200 text-violet-900 border border-violet-300 text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>طلب سلفة فردية</button>` : ''}
                         <span class="px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-900 text-xs font-black">إجمالي السلف المعتمدة المتبقية: ${fmtMoney(totActiveRem)}</span>
                         ${pendingCount ? `<span class="px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs font-black">بانتظار الاعتماد: ${pendingCount}</span>` : ''}
                     </div>
                     <span class="text-[11px] text-slate-500 font-bold">⚠️ لا يُخصم قسط السلفة من الراتب إلا بعد اعتماد المدير + الإدارة المالية</span>
                 </div>
+
+                ${batches.length ? `<div class="bg-white rounded-2xl border-2 border-indigo-200 p-4 shadow-sm space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="font-black text-sm text-indigo-950"><i class="fa-solid fa-layer-group text-indigo-600 me-1.5"></i>سندات السلف الجماعية (${batches.length})</h3>
+                        <span class="text-[11px] text-slate-500">كشف جماعي جاهز للطباعة بتوقيع جميع الموظفين</span>
+                    </div>
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5">${batches.map(b => {
+                        const sumAmt = r2(b.items.reduce((s, x) => s + numOr0(x.amount), 0));
+                        const pendMgr = b.items.some(x => hrAdvanceApprovalStatus(x) === 'pending_mgr');
+                        const pendFin = b.items.some(x => hrAdvanceApprovalStatus(x) === 'pending_fin' || hrAdvanceApprovalStatus(x) === 'pending_mgr');
+                        const bid = esc(b.batchId);
+                        return `<div class="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2 text-xs">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="font-black text-slate-900">${esc(b.title)}</div>
+                                    <div class="text-[11px] text-slate-500 font-mono">${bid} · تاريخ: ${esc(b.date)} · خصم: ${esc(b.startMonth)} · <b>${b.items.length} موظف</b></div>
+                                </div>
+                                <span class="font-mono font-black text-indigo-900 text-sm">${fmtMoney(sumAmt)}</span>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-indigo-100">
+                                <button type="button" onclick="hrPrintBatchAdvanceVoucher('${bid}')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة سند للتوقيع A4</button>
+                                <button type="button" onclick="hrExportBatchAdvanceCsv('${bid}')" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-file-excel text-emerald-600 me-1"></i>Excel</button>
+                                ${pendMgr ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','mgr')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-[11px] font-black cursor-pointer">اعتماد المدير للسند ✓</button>` : ''}
+                                ${pendFin ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','fin')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-black cursor-pointer">اعتماد المالية للسند بالكامل ✓</button>` : '<span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-black">معتمد بالكامل ✓</span>'}
+                            </div>
+                        </div>`;
+                    }).join('')}</div>
+                </div>` : ''}
                 ${!hrAdvances.length ? '<div class="bg-white rounded-2xl border p-8 text-center text-xs text-slate-400">لا توجد سلف أو قروض مسجلة بعد</div>' : `
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${hrAdvances.map(a => {
                     const paid = hrAdvancePaidTotal(a), rem = hrAdvanceRemaining(a);
@@ -34373,5 +34752,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62b6edc6cb14524',t:'MTc5NjA1ODI4NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62b6edc6cb14524',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62bc790f853e1e0',t:'MTc5NjA2MTkxOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62bc790f853e1e0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
