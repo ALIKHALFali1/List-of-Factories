@@ -983,6 +983,7 @@
                 ['hr.attendance', 'تسجيل الحضور والانصراف والتأخيرات والغيابات (بإذن وبدون إذن) والسهرات اليومية'],
                 ['hr.movements', 'إضافة الحوافز وبدل السهرات وبدلات السائقين والخصومات والمكافآت والجزاءات والسلف'],
                 ['hr.payroll', 'احتساب واعتماد وصرف مسير الرواتب الشهري وطباعة وتصدير كشوف المرتبات'],
+                ['hr.vouchers_edit', 'تعديل وحذف سندات السلف الجماعية وسندات صرف المستحقات والحوافز (لصاحب الصلاحية فقط 🔒)'],
                 ['hr.settings', 'تعديل سياسات وقواعد HR (قواعد التأخير للأقسام، معامل الغياب، أنواع الإجازات والطلبات)'],
                 ['hr.delete', 'حذف ملفات الموظفين أو الحركات أو السلف (السجل الزمني محمي ولا يُحذف أبداً)']
             ] },
@@ -15376,16 +15377,21 @@
         let hrAttByMonth = {};      // { 'YYYY-MM': { id: rec } }
         let hrMovByMonth = {};      // { 'YYYY-MM': { id: rec } }
         let hrAdvances = [];
+        let hrDisbursements = [];   // Group Disbursement Vouchers (حوافز / مكافآت جماعية / عمولات / تسويات)
         let hrPayrolls = {};        // { 'YYYY-MM': { status, lockedAt, lockedBy, items: { empId: {...} } } }
         let hrSelfData = { profile: null, months: {} }; // Strictly /hrSelf/{myUid}
 
-        let hrTab = '';             // self | employees | attendance | movements | advances | payroll | analytics | settings
+        let hrTab = '';             // self | employees | attendance | movements | advances | disbursements | payroll | reports | org | settings
         let hrMonth = '';           // 'YYYY-MM'
         let hrAttDate = '';         // 'YYYY-MM-DD'
         let hrEmpFilter = { q: '', cat: 'all', status: 'active' };
         let hrMovFilter = { q: '', empId: '', dir: 'all', type: '' };
         let hrAttFilter = { q: '', cat: 'all' };
         let hrPayrollFilter = { q: '', cat: 'all', payState: 'all' };
+        let hrAdvFilter = { q: '', appState: 'all', payState: 'all', batchId: 'all', cat: 'all' };
+        let hrAdvViewMode = 'table'; // 'table' (compact for 120+ employees) | 'cards'
+        let hrDisbFilter = { q: '', type: 'all', status: 'all' };
+        let hrQuickSearchQ = '';
 
         // Strict Permission Helpers (5-Role Privacy Model: Admin / HR / Finance / Dept Manager / Employee)
         const hrCanSelf        = () => isSystemAdmin() || can('hr.self');
@@ -15395,10 +15401,11 @@
         const hrCanAttendance  = () => isSystemAdmin() || can('hr.attendance') || can('hr.dept_manager');
         const hrCanMovements   = () => isSystemAdmin() || can('hr.movements') || can('hr.finance');
         const hrCanPayroll     = () => isSystemAdmin() || can('hr.payroll') || can('hr.finance');
+        const hrCanEditVouchers = () => isSystemAdmin() || can('hr.vouchers_edit') || can('hr.delete');
         const hrCanSettings    = () => isSystemAdmin() || can('hr.settings');
         const hrCanDelete      = () => isSystemAdmin() || can('hr.delete');
         const hrCanViewFinance = () => isSystemAdmin() || can('hr.payroll') || can('hr.finance') || can('hr.employees') || can('hr.movements');
-        const hrCanManageAny   = () => isSystemAdmin() || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete') || can('hr.finance') || can('hr.dept_manager');
+        const hrCanManageAny   = () => isSystemAdmin() || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.vouchers_edit') || can('hr.settings') || can('hr.delete') || can('hr.finance') || can('hr.dept_manager');
         const hrCanAccess      = () => hrCanSelf() || hrCanManageAny();
 
         // Scope Guard: Dept Manager sees ONLY employees in their own division/direct reports (blocks direct ID/URL snooping!)
@@ -15563,13 +15570,25 @@
                         .map(([k, v]) => ({ ...v, id: v.id || k }))
                         .sort((a, b) => String(a.empCode || a.name || '').localeCompare(String(b.empCode || b.name || ''), 'ar'));
                 });
-                bind('hrAdvances', val => {
-                    hrAdvances = Object.entries(val || {})
-                        .filter(([, v]) => v && typeof v === 'object')
-                        .map(([k, v]) => ({ ...v, id: v.id || k }))
-                        .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-                });
-                bind('hrPayrolls', val => { hrPayrolls = val || {}; });
+                if (!hrCanDeptMgr()) {
+                    bind('hrAdvances', val => {
+                        hrAdvances = Object.entries(val || {})
+                            .filter(([, v]) => v && typeof v === 'object')
+                            .map(([k, v]) => ({ ...v, id: v.id || k }))
+                            .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+                    });
+                    const disbRef = rtdb.ref('hrDisbursements');
+                    disbRef.on('value', snap => {
+                        const val = snap.val() || {};
+                        hrDisbursements = Object.entries(val)
+                            .filter(([, v]) => v && typeof v === 'object')
+                            .map(([k, v]) => ({ ...v, id: v.id || k }))
+                            .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+                        if (parseRoute().name === 'hr') hrRepaint();
+                    }, () => {});
+                    hrUnsubs.push(() => disbRef.off('value'));
+                    bind('hrPayrolls', val => { hrPayrolls = val || {}; });
+                }
                 hrWatchMonth(hrCurMonth());
             }
         }
@@ -20049,7 +20068,8 @@
                 { tab: 'leaves', title: 'إدارة الإجازات والأرصدة 🏖️', desc: 'سنوية، مرضية، عارضة، بدون راتب، رسمية + أنواع مخصصة، ودورة موافقة (موظف ← مدير ← HR ← الحضور).', ic: 'fa-umbrella-beach', badge: `${hrScopedEmployees().reduce((s, e) => s + Object.keys(e.leaves || {}).length, 0)} طلب`, color: 'from-violet-600 to-purple-800', show: !finOnly },
                 { tab: 'closing', title: 'تقفيل المرتبات وتوزيعها 💼', desc: 'مسار خطوة بخطوة: البصمة ← حساب وترحيل الحوافز للمرتب ← السلف والخصومات ← الصرف والتقفيل.', ic: 'fa-briefcase', badge: `${paidCount}/${d.calcs.length} مصروف`, color: 'from-emerald-600 to-teal-700', show: !deptOnly && (hrCanPayroll() || hrCanMovements() || can('hr.view')) },
                 { tab: 'payroll', title: 'إدارة الرواتب الكاملة (Payroll)', desc: 'محرك المستحقات والخصومات المعتمدة فقط، معادلة صافي الراتب التفصيلية، ربط بالحسابات، طباعة A4 وExcel.', ic: 'fa-money-check-dollar', badge: fmtMoney(d.totalMonthlyPayroll), color: 'from-slate-800 to-slate-900', show: !deptOnly && (hrCanPayroll() || can('hr.view')) },
-                { tab: 'advances', title: `السلف والقروض المالية (${activeAdvCount})`, desc: 'دورة اعتماد ثنائية (المدير ← الإدارة المالية) وجدول أقساط يرتبط تلقائياً بكشف الراتب بعد الاعتماد.', ic: 'fa-hand-holding-dollar', badge: fmtMoney(d.unsettledAdvancesTotal), color: 'from-amber-600 to-orange-700', show: !deptOnly && (hrCanMovements() || hrCanPayroll() || can('hr.view')) },
+                { tab: 'advances', title: `السلف والقروض المالية (${activeAdvCount})`, desc: 'سندات السلف الجماعية (منتصف الشهر)، السلف الفردية، جدول منظم لـ +120 موظف، وكاشف التكرار.', ic: 'fa-hand-holding-dollar', badge: fmtMoney(d.unsettledAdvancesTotal), color: 'from-amber-600 to-orange-700', show: !deptOnly && (hrCanMovements() || hrCanPayroll() || can('hr.view')) },
+                { tab: 'disbursements', title: `صرف مستحقات الموظفين 💰 (${hrDisbursements.length})`, desc: 'سندات صرف الحوافز والمكافآت الجماعية والعمولات والبدلات بدورة رقابة ثلاثية ومنع الصرف المكرر وترحيل للخزينة.', ic: 'fa-money-bill-trend-up', badge: 'رقابة مالية 🛡️', color: 'from-emerald-700 to-teal-900', show: !deptOnly && (hrCanMovements() || hrCanPayroll() || can('hr.view')) },
                 { tab: 'rewards', title: 'المكافآت والجزاءات 🏆', desc: 'مكافآت أداء واستثنائية ومبيعات، إنذارات شفهية وكتابية وجزاءات مالية بالمرفقات في ملف الموظف.', ic: 'fa-trophy', badge: 'سجل متكامل', color: 'from-rose-600 to-red-700', show: !finOnly && (hrCanMovements() || hrCanEmployees() || hrCanDeptMgr() || can('hr.view')) },
                 { tab: 'drivers', title: 'قسم السائقين والأسطول 🚛', desc: 'الرخص وتنبيهات انتهائها، الربط المباشر بأسطول سيارات النظام دون تكرار، العهد والمخالفات والحوادث.', ic: 'fa-truck-fast', badge: `${hrScopedEmployees().filter(e => e.category === 'driver').length} سائق`, color: 'from-amber-700 to-yellow-800', show: !finOnly },
                 { tab: 'requests', title: 'مركز طلبات الموظفين 📋', desc: 'إجازة، سلفة، استئذان، مأمورية، تعديل بيانات، شهادات راتب وخبرة، شكاوى واقتراحات بسجل إجراءات كامل.', ic: 'fa-inbox', badge: `${hrScopedEmployees().reduce((s, e) => s + Object.keys(e.requests || {}).length, 0)} طلب`, color: 'from-cyan-600 to-sky-800', show: !finOnly },
@@ -21168,13 +21188,14 @@
 
         function hrAdvancesPageHtml(m) {
             const appMeta = {
-                pending_mgr: { label: 'بانتظار اعتماد المدير',    cls: 'bg-amber-100 text-amber-900 border-amber-300' },
-                pending_fin: { label: 'بانتظار الإدارة المالية',  cls: 'bg-sky-100 text-sky-900 border-sky-300' },
-                approved:    { label: 'معتمدة (مدير + مالية) ✓', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
-                rejected:    { label: 'مرفوضة ✕',                cls: 'bg-rose-100 text-rose-800 border-rose-300' }
+                pending_mgr: { label: 'بانتظار المدير',        cls: 'bg-amber-100 text-amber-900 border-amber-300' },
+                pending_fin: { label: 'بانتظار المالية',       cls: 'bg-sky-100 text-sky-900 border-sky-300' },
+                approved:    { label: 'معتمدة (مدير+مالية) ✓', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+                rejected:    { label: 'مرفوضة ✕',              cls: 'bg-rose-100 text-rose-800 border-rose-300' }
             };
             const totActiveRem = r2(hrAdvances.filter(a => a.status !== 'paid' && a.status !== 'rejected' && hrAdvanceIsApproved(a)).reduce((s, a) => s + hrAdvanceRemaining(a), 0));
             const pendingCount = hrAdvances.filter(a => ['pending_mgr', 'pending_fin'].includes(hrAdvanceApprovalStatus(a))).length;
+            const dupIds = hrFindDuplicateAdvanceIds();
 
             // Group Batch Vouchers (سندات السلف الجماعية)
             const batchMap = {};
@@ -21186,21 +21207,33 @@
             });
             const batches = Object.values(batchMap).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
+            const filtered = hrGetFilteredAdvances();
+            const fltTotAmt = r2(filtered.reduce((s, a) => s + numOr0(a.amount), 0));
+            const fltTotPaid = r2(filtered.reduce((s, a) => s + hrAdvancePaidTotal(a), 0));
+            const fltTotRem = r2(filtered.reduce((s, a) => s + hrAdvanceRemaining(a), 0));
+            const canEditV = hrCanEditVouchers();
+
             return `<div class="space-y-3.5">
                 <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap items-center gap-2">
                         ${(hrCanMovements() || hrCanPayroll()) ? `<button type="button" onclick="openHrBatchAdvanceModal()" class="px-3.5 py-2 rounded-xl bg-gradient-to-l from-violet-700 to-indigo-700 hover:from-violet-800 hover:to-indigo-800 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-file-invoice-dollar me-1"></i>+ سند سلف جماعية (منتصف الشهر)</button>` : ''}
                         ${hrCanMovements() ? `<button type="button" onclick="openHrAdvanceModal()" class="px-3.5 py-2 rounded-xl bg-violet-100 hover:bg-violet-200 text-violet-900 border border-violet-300 text-xs font-black cursor-pointer"><i class="fa-solid fa-plus me-1"></i>طلب سلفة فردية</button>` : ''}
-                        <span class="px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-900 text-xs font-black">إجمالي السلف المعتمدة المتبقية: ${fmtMoney(totActiveRem)}</span>
+                        <button type="button" onclick="hrExportFilteredAdvancesCsv()" class="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-file-excel text-emerald-600 me-1"></i>تصدير Excel</button>
+                        <span class="px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-900 text-xs font-black">إجمالي المتبقي المعتمد: ${fmtMoney(totActiveRem)}</span>
                         ${pendingCount ? `<span class="px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs font-black">بانتظار الاعتماد: ${pendingCount}</span>` : ''}
                     </div>
-                    <span class="text-[11px] text-slate-500 font-bold">⚠️ لا يُخصم قسط السلفة من الراتب إلا بعد اعتماد المدير + الإدارة المالية</span>
+                    <span class="text-[11px] text-slate-500 font-bold">⚠️ لا يُخصم قسط السلفة من الراتب إلا بعد اعتماد المدير + المالية</span>
                 </div>
 
-                ${batches.length ? `<div class="bg-white rounded-2xl border-2 border-indigo-200 p-4 shadow-sm space-y-2.5">
-                    <div class="flex items-center justify-between gap-2">
+                ${dupIds.size > 0 ? `<div class="rounded-2xl bg-rose-50 border-2 border-rose-300 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-950">
+                    <div><i class="fa-solid fa-shield-halved text-rose-600 me-1.5"></i><b>كاشف السلف المكررة 🛡️:</b> تم رصد <b>${dupIds.size}</b> سلفة متطابقة لنفس الموظف في نفس التاريخ وبنفس المبلغ — راجعها واحذف المكرر إن كان بالخطأ!</div>
+                    <span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">مميزة بشارة «مكرر؟» في الجدول</span>
+                </div>` : ''}
+
+                ${batches.length ? `<div class="bg-white rounded-2xl border-2 border-indigo-200 p-3.5 shadow-sm space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <h3 class="font-black text-sm text-indigo-950"><i class="fa-solid fa-layer-group text-indigo-600 me-1.5"></i>سندات السلف الجماعية (${batches.length})</h3>
-                        <span class="text-[11px] text-slate-500">كشف جماعي جاهز للطباعة بتوقيع جميع الموظفين</span>
+                        <span class="text-[11px] text-slate-500">${canEditV ? '🔒 لديك صلاحية تعديل السندات وحذف/إضافة موظفين منها' : '🔒 تعديل/حذف السندات محصور بصاحب الصلاحية فقط'}</span>
                     </div>
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5">${batches.map(b => {
                         const sumAmt = r2(b.items.reduce((s, x) => s + numOr0(x.amount), 0));
@@ -21216,48 +21249,146 @@
                                 <span class="font-mono font-black text-indigo-900 text-sm">${fmtMoney(sumAmt)}</span>
                             </div>
                             <div class="flex flex-wrap gap-1.5 pt-1 border-t border-indigo-100">
-                                <button type="button" onclick="hrPrintBatchAdvanceVoucher('${bid}')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة سند للتوقيع A4</button>
-                                <button type="button" onclick="hrExportBatchAdvanceCsv('${bid}')" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-file-excel text-emerald-600 me-1"></i>Excel</button>
-                                ${pendMgr ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','mgr')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-[11px] font-black cursor-pointer">اعتماد المدير للسند ✓</button>` : ''}
-                                ${pendFin ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','fin')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-black cursor-pointer">اعتماد المالية للسند بالكامل ✓</button>` : '<span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-black">معتمد بالكامل ✓</span>'}
+                                <button type="button" onclick="hrPrintBatchAdvanceVoucher('${bid}')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة A4</button>
+                                <button type="button" onclick="hrExportBatchAdvanceCsv('${bid}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-file-excel text-emerald-600 me-1"></i>Excel</button>
+                                <button type="button" onclick="hrAdvFilter.batchId='${bid}';hrRepaint()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 text-[11px] font-black cursor-pointer">عرض موظفيه</button>
+                                ${pendMgr ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','mgr')" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-black cursor-pointer">اعتماد المدير ✓</button>` : ''}
+                                ${pendFin ? `<button type="button" onclick="hrApproveBatchAdvances('${bid}','fin')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-black cursor-pointer">اعتماد المالية ✓</button>` : '<span class="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-black">معتمد ✓</span>'}
+                                ${canEditV ? `<button type="button" onclick="openHrEditBatchAdvanceModal('${bid}')" class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-pen me-1"></i>تعديل السند</button>` : ''}
+                                ${canEditV ? `<button type="button" onclick="hrDeleteBatchAdvances('${bid}')" title="حذف السند بالكامل" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                             </div>
                         </div>`;
                     }).join('')}</div>
                 </div>` : ''}
-                ${!hrAdvances.length ? '<div class="bg-white rounded-2xl border p-8 text-center text-xs text-slate-400">لا توجد سلف أو قروض مسجلة بعد</div>' : `
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">${hrAdvances.map(a => {
+
+                <!-- Search, Filters & View Mode Switch (Built for 120+ Employees!) -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2.5">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2">
+                        <input type="search" value="${esc(hrAdvFilter.q)}" oninput="hrAdvFilter.q=this.value;uiDebounce('hrAdvQ',hrRepaint,120)" placeholder="بحث سريع باسم الموظف، الكود، السبب، رقم السند، أو التاريخ..." class="${INPUT_CLS} lg:col-span-4 text-xs">
+                        <select onchange="hrAdvFilter.payState=this.value;hrRepaint()" class="${INPUT_CLS} lg:col-span-2 text-xs font-bold">
+                            <option value="all" ${hrAdvFilter.payState === 'all' ? 'selected' : ''}>كل حالات السداد</option>
+                            <option value="open" ${hrAdvFilter.payState === 'open' ? 'selected' : ''}>عليها متبقي (نشطة)</option>
+                            <option value="paid" ${hrAdvFilter.payState === 'paid' ? 'selected' : ''}>مسددة بالكامل (0)</option>
+                            <option value="paused" ${hrAdvFilter.payState === 'paused' ? 'selected' : ''}>موقوفة مؤقتاً</option>
+                        </select>
+                        <select onchange="hrAdvFilter.appState=this.value;hrRepaint()" class="${INPUT_CLS} lg:col-span-2 text-xs font-bold">
+                            <option value="all" ${hrAdvFilter.appState === 'all' ? 'selected' : ''}>كل حالات الاعتماد</option>
+                            <option value="approved" ${hrAdvFilter.appState === 'approved' ? 'selected' : ''}>معتمدة ✓</option>
+                            <option value="pending_mgr" ${hrAdvFilter.appState === 'pending_mgr' ? 'selected' : ''}>بانتظار المدير</option>
+                            <option value="pending_fin" ${hrAdvFilter.appState === 'pending_fin' ? 'selected' : ''}>بانتظار المالية</option>
+                            <option value="rejected" ${hrAdvFilter.appState === 'rejected' ? 'selected' : ''}>مرفوضة</option>
+                        </select>
+                        <select onchange="hrAdvFilter.batchId=this.value;hrRepaint()" class="${INPUT_CLS} lg:col-span-2 text-xs font-bold">
+                            <option value="all" ${hrAdvFilter.batchId === 'all' ? 'selected' : ''}>كل السلف (جماعية + فردية)</option>
+                            <option value="single" ${hrAdvFilter.batchId === 'single' ? 'selected' : ''}>سلف فردية فقط</option>
+                            ${batches.map(b => `<option value="${esc(b.batchId)}" ${hrAdvFilter.batchId === b.batchId ? 'selected' : ''}>سند: ${esc(b.title)}</option>`).join('')}
+                        </select>
+                        <div class="lg:col-span-2 flex items-center justify-end gap-1">
+                            <button type="button" onclick="hrAdvViewMode='table';hrRepaint()" title="جدول مضغوط لـ 120+ موظف" class="flex-1 px-2.5 py-2 rounded-xl text-xs font-black cursor-pointer border ${hrAdvViewMode === 'table' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'}"><i class="fa-solid fa-table me-1"></i>جدول</button>
+                            <button type="button" onclick="hrAdvViewMode='cards';hrRepaint()" title="كروت مصغّرة" class="flex-1 px-2.5 py-2 rounded-xl text-xs font-black cursor-pointer border ${hrAdvViewMode === 'cards' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-200'}"><i class="fa-solid fa-grip me-1"></i>كروت</button>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
+                        <div class="flex flex-wrap items-center gap-3 font-bold">
+                            <span>المعروض: <b class="font-mono text-slate-900">${filtered.length}</b> من ${hrAdvances.length}</span>
+                            <span>إجمالي المبالغ: <b class="font-mono text-slate-900">${fmtMoney(fltTotAmt)}</b></span>
+                            <span>المسدد: <b class="font-mono text-emerald-700">${fmtMoney(fltTotPaid)}</b></span>
+                            <span>المتبقي: <b class="font-mono text-rose-700">${fmtMoney(fltTotRem)}</b></span>
+                        </div>
+                        ${(hrAdvFilter.q || hrAdvFilter.appState !== 'all' || hrAdvFilter.payState !== 'all' || hrAdvFilter.batchId !== 'all' || hrAdvFilter.cat !== 'all') ? `<button type="button" onclick="hrAdvFilter={q:'',appState:'all',payState:'all',batchId:'all',cat:'all'};hrRepaint()" class="text-rose-600 font-black hover:underline cursor-pointer">إعادة تعيين الفلاتر ✕</button>` : ''}
+                    </div>
+                </div>
+
+                ${!filtered.length ? '<div class="bg-white rounded-2xl border p-8 text-center text-xs text-slate-400">لا توجد سلف مطابقة للبحث أو الفلتر المحدد</div>' : (hrAdvViewMode === 'table' ? `
+                <!-- Compact ERP Table View (Ideal for 120+ Employees — Preserves ALL Data!) -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 border-b text-slate-700 font-bold"><tr>
+                            <th class="p-2.5 text-start">الموظف والسبب</th>
+                            <th class="p-2.5 text-start">التاريخ / الخصم / الأقساط</th>
+                            <th class="p-2.5 text-start">المبلغ</th>
+                            <th class="p-2.5 text-start">القسط</th>
+                            <th class="p-2.5 text-start">المسدد</th>
+                            <th class="p-2.5 text-start">المتبقي</th>
+                            <th class="p-2.5 text-start">الاعتماد (مدير / مالية)</th>
+                            <th class="p-2.5 text-center">إجراءات</th>
+                        </tr></thead>
+                        <tbody class="divide-y">${filtered.map(a => {
+                            const paid = hrAdvancePaidTotal(a), rem = hrAdvanceRemaining(a);
+                            const appSt = hrAdvanceApprovalStatus(a);
+                            const am = appMeta[appSt] || appMeta.approved;
+                            const instCnt = numOr0(a.installmentsCount) || (numOr0(a.installment) > 0 ? Math.ceil(numOr0(a.amount) / numOr0(a.installment)) : 1);
+                            const isDup = dupIds.has(a.id);
+                            const aid = esc(a.id);
+                            return `<tr class="hover:bg-slate-50 ${isDup ? 'bg-rose-50/50' : (rem <= 0.01 ? 'bg-emerald-50/20' : '')}">
+                                <td class="p-2.5">
+                                    <div class="flex items-center flex-wrap gap-1">
+                                        <button type="button" onclick="hrOpenEmpProfile('${esc(a.empId)}')" class="font-black text-brand-800 hover:underline cursor-pointer">${esc(a.empName)}</button>
+                                        ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">مكرر؟</span>' : ''}
+                                        ${a.batchId ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-bold">سند جماعي</span>` : ''}
+                                    </div>
+                                    ${a.reason ? `<div class="text-[11px] text-slate-500 truncate max-w-[220px]" title="${esc(a.reason)}">${esc(a.reason)}</div>` : ''}
+                                </td>
+                                <td class="p-2.5 font-mono text-[11px] whitespace-nowrap">
+                                    <div>${esc(a.date || '—')}</div>
+                                    <div class="text-[10px] text-slate-500">خصم: ${esc(a.startMonth || '—')} · ${instCnt} قسط</div>
+                                </td>
+                                <td class="p-2.5 font-mono font-bold whitespace-nowrap">${fmtMoney(a.amount)}</td>
+                                <td class="p-2.5 font-mono text-violet-700 font-bold whitespace-nowrap">${fmtMoney(a.installment)}</td>
+                                <td class="p-2.5 font-mono text-emerald-700 font-bold whitespace-nowrap">${fmtMoney(paid)}</td>
+                                <td class="p-2.5 font-mono font-black whitespace-nowrap ${rem > 0 ? 'text-rose-700' : 'text-emerald-700'}">${fmtMoney(rem)}</td>
+                                <td class="p-2.5 whitespace-nowrap">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${am.cls}">${esc(am.label)}</span>
+                                    <div class="text-[10px] text-slate-500 mt-0.5">${a.mgrApprovedBy ? `✓ مدير: ${esc(a.mgrApprovedBy)}` : ''}${a.finApprovedBy ? ` · ✓ مالية: ${esc(a.finApprovedBy)}` : ''}</div>
+                                </td>
+                                <td class="p-2.5 text-center whitespace-nowrap"><div class="inline-flex flex-wrap justify-center gap-1">
+                                    ${appSt === 'pending_mgr' ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','mgr')" class="px-2 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-black cursor-pointer">مدير ✓</button>` : ''}
+                                    ${(appSt === 'pending_fin' || appSt === 'pending_mgr') ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','fin')" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black cursor-pointer">مالية ✓</button>` : ''}
+                                    ${(appSt === 'pending_mgr' || appSt === 'pending_fin') ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','reject')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-black cursor-pointer">رفض</button>` : ''}
+                                    ${appSt === 'approved' && rem > 0.01 ? `<button type="button" onclick="openHrAdvanceManualPayModal('${aid}')" class="px-2 py-1 rounded-lg bg-brand-600 text-white text-[10px] font-black cursor-pointer">سداد</button>` : ''}
+                                    ${appSt === 'approved' && rem > 0.01 ? `<button type="button" onclick="hrToggleAdvancePause('${aid}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold cursor-pointer">${a.status === 'paused' ? 'تفعيل' : 'إيقاف'}</button>` : ''}
+                                    ${canEditV ? `<button type="button" onclick="hrDeleteAdvanceSafe('${aid}')" title="حذف السلفة (لصاحب الصلاحية فقط)" class="${BTN_ICON} text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                                </div></td>
+                            </tr>`;
+                        }).join('')}</tbody>
+                    </table>
+                </div>` : `
+                <!-- Compact Mini Cards View (3 Columns on Desktop — Keeps ALL Data!) -->
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">${filtered.map(a => {
                     const paid = hrAdvancePaidTotal(a), rem = hrAdvanceRemaining(a);
                     const appSt = hrAdvanceApprovalStatus(a);
                     const am = appMeta[appSt] || appMeta.approved;
                     const instCnt = numOr0(a.installmentsCount) || (numOr0(a.installment) > 0 ? Math.ceil(numOr0(a.amount) / numOr0(a.installment)) : 1);
-                    return `<article class="bg-white rounded-2xl border-2 ${appSt === 'approved' ? 'border-slate-200' : 'border-amber-200'} p-4 shadow-sm space-y-2.5">
-                        <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <div class="font-black text-sm text-slate-900">${esc(a.empName)}</div>
-                                <div class="text-[11px] text-slate-500 font-mono">تاريخ الطلب: ${esc(a.date || '—')} · بداية الخصم: ${esc(a.startMonth || '—')} · ${instCnt} قسط</div>
+                    const isDup = dupIds.has(a.id);
+                    const aid = esc(a.id);
+                    return `<article class="bg-white rounded-xl border-2 ${isDup ? 'border-rose-400' : (appSt === 'approved' ? 'border-slate-200' : 'border-amber-200')} p-3 shadow-sm space-y-2 text-xs">
+                        <div class="flex items-start justify-between gap-1.5">
+                            <div class="min-w-0">
+                                <div class="font-black text-slate-900 truncate">${esc(a.empName)} ${isDup ? '<span class="px-1 rounded bg-rose-600 text-white text-[9px]">مكرر؟</span>' : ''}</div>
+                                <div class="text-[10px] text-slate-500 font-mono">${esc(a.date || '—')} · خصم ${esc(a.startMonth || '—')} · ${instCnt} قسط</div>
                             </div>
-                            <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${am.cls}">${esc(am.label)}</span>
+                            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-black border shrink-0 ${am.cls}">${esc(am.label)}</span>
                         </div>
-                        <div class="grid grid-cols-4 gap-1.5 text-center bg-slate-50 rounded-xl border p-2 text-[11px]">
-                            <div><span class="text-slate-500 block text-[9px]">المبلغ</span><b class="font-mono">${fmtMoney(a.amount)}</b></div>
-                            <div><span class="text-slate-500 block text-[9px]">القسط</span><b class="font-mono text-violet-700">${fmtMoney(a.installment)}</b></div>
-                            <div><span class="text-slate-500 block text-[9px]">المسدد</span><b class="font-mono text-emerald-700">${fmtMoney(paid)}</b></div>
-                            <div><span class="text-slate-500 block text-[9px]">المتبقي</span><b class="font-mono text-rose-700">${fmtMoney(rem)}</b></div>
+                        <div class="grid grid-cols-4 gap-1 text-center bg-slate-50 rounded-lg border p-1.5 text-[10px]">
+                            <div><span class="text-slate-400 block text-[8px]">المبلغ</span><b class="font-mono">${fmtMoney(a.amount)}</b></div>
+                            <div><span class="text-slate-400 block text-[8px]">القسط</span><b class="font-mono text-violet-700">${fmtMoney(a.installment)}</b></div>
+                            <div><span class="text-slate-400 block text-[8px]">المسدد</span><b class="font-mono text-emerald-700">${fmtMoney(paid)}</b></div>
+                            <div><span class="text-slate-400 block text-[8px]">المتبقي</span><b class="font-mono text-rose-700">${fmtMoney(rem)}</b></div>
                         </div>
-                        ${a.reason ? `<div class="text-xs text-slate-600">السبب: ${esc(a.reason)}</div>` : ''}
-                        <div class="text-[10px] text-slate-500 flex flex-wrap gap-2">
-                            ${a.mgrApprovedBy ? `<span class="text-sky-700 font-bold">✓ مدير: ${esc(a.mgrApprovedBy)}</span>` : ''}
-                            ${a.finApprovedBy ? `<span class="text-emerald-700 font-bold">✓ مالية: ${esc(a.finApprovedBy)}</span>` : ''}
+                        <div class="text-[10px] text-slate-600 flex flex-wrap justify-between gap-1">
+                            <span class="truncate">${a.reason ? esc(a.reason) : '—'}</span>
+                            <span class="text-slate-400">${a.mgrApprovedBy ? `✓${esc(a.mgrApprovedBy)}` : ''}${a.finApprovedBy ? ` / ✓${esc(a.finApprovedBy)}` : ''}</span>
                         </div>
-                        <div class="flex flex-wrap gap-1.5 pt-2 border-t">
-                            ${appSt === 'pending_mgr' ? `<button type="button" onclick="hrAdvanceApproveAction('${esc(a.id)}','mgr')" class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer">اعتماد المدير ✓</button>` : ''}
-                            ${(appSt === 'pending_fin' || appSt === 'pending_mgr') ? `<button type="button" onclick="hrAdvanceApproveAction('${esc(a.id)}','fin')" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer">اعتماد المالية النهائي ✓</button>` : ''}
-                            ${(appSt === 'pending_mgr' || appSt === 'pending_fin') ? `<button type="button" onclick="hrAdvanceApproveAction('${esc(a.id)}','reject')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-black cursor-pointer">رفض</button>` : ''}
-                            ${appSt === 'approved' && a.status !== 'paid' ? `<button type="button" onclick="openHrAdvanceManualPayModal('${esc(a.id)}')" class="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-black cursor-pointer">سداد دفعة</button>` : ''}
-                            ${appSt === 'approved' && a.status !== 'paid' ? `<button type="button" onclick="hrToggleAdvancePause('${esc(a.id)}')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">${a.status === 'paused' ? 'تفعيل الخصم' : 'إيقاف مؤقت'}</button>` : ''}
+                        <div class="flex flex-wrap gap-1 pt-1.5 border-t">
+                            ${appSt === 'pending_mgr' ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','mgr')" class="px-2 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-black cursor-pointer">مدير ✓</button>` : ''}
+                            ${(appSt === 'pending_fin' || appSt === 'pending_mgr') ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','fin')" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black cursor-pointer">مالية ✓</button>` : ''}
+                            ${(appSt === 'pending_mgr' || appSt === 'pending_fin') ? `<button type="button" onclick="hrAdvanceApproveAction('${aid}','reject')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-black cursor-pointer">رفض</button>` : ''}
+                            ${appSt === 'approved' && rem > 0.01 ? `<button type="button" onclick="openHrAdvanceManualPayModal('${aid}')" class="px-2 py-1 rounded-lg bg-brand-600 text-white text-[10px] font-black cursor-pointer">سداد</button>` : ''}
+                            ${appSt === 'approved' && rem > 0.01 ? `<button type="button" onclick="hrToggleAdvancePause('${aid}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold cursor-pointer">${a.status === 'paused' ? 'تفعيل' : 'إيقاف'}</button>` : ''}
+                            ${canEditV ? `<button type="button" onclick="hrDeleteAdvanceSafe('${aid}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[10px] font-black cursor-pointer ms-auto"><i class="fa-solid fa-trash-can me-0.5"></i>حذف</button>` : ''}
                         </div>
                     </article>`;
-                }).join('')}</div>`}
+                }).join('')}</div>`)}
             </div>`;
         }
 
@@ -22513,6 +22644,933 @@
         }
 
 
+        // =====================================================================
+        // ONYX PRO HR — VOUCHERS CONTROL, 120+ EMP TABLE UX, QUICK SEARCH BAR
+        // & EMPLOYEE DISBURSEMENTS / GROUP BONUSES MODULE (مال يخرج لا يعود 🛡️)
+        // =====================================================================
+
+        // ---- 1) Edit & Delete Batch Advances (STRICTLY Authorized Only: hrCanEditVouchers) ----
+        function hrEditBatchRecalcTotal() {
+            let cnt = 0, sum = 0;
+            document.querySelectorAll('.hr-eb-row').forEach(tr => {
+                if (tr.dataset.removed === '1') return;
+                const amt = numOr0(tr.querySelector('.hr-eb-amt')?.value);
+                if (amt > 0) { cnt++; sum += amt; }
+            });
+            if (el('hrEditBatchCnt')) el('hrEditBatchCnt').textContent = String(cnt);
+            if (el('hrEditBatchSum')) el('hrEditBatchSum').textContent = fmtMoney(r2(sum));
+        }
+
+        function hrEditBatchRemoveRow(btn) {
+            const tr = btn?.closest('tr');
+            if (!tr) return;
+            const removed = tr.dataset.removed === '1';
+            tr.dataset.removed = removed ? '0' : '1';
+            tr.classList.toggle('opacity-40', !removed);
+            tr.classList.toggle('line-through', !removed);
+            tr.classList.toggle('bg-rose-50', !removed);
+            btn.innerHTML = removed ? '<i class="fa-solid fa-trash-can"></i>' : '<i class="fa-solid fa-rotate-left"></i>';
+            btn.title = removed ? 'حذف الموظف من السند' : 'تراجع عن الحذف';
+            hrEditBatchRecalcTotal();
+        }
+
+        function hrEditBatchAddEmp() {
+            const sel = el('hrEditBatchAddSel');
+            const amtInp = el('hrEditBatchAddAmt');
+            const eid = sel?.value;
+            const amt = r2(numOr0(amtInp?.value));
+            if (!eid || amt <= 0) return toast('اختر موظفاً وأدخل مبلغاً أكبر من صفر', 'error');
+            const emp = hrEmployees.find(x => x.id === eid);
+            if (!emp) return;
+            const tb = el('hrEditBatchTbody');
+            if (!tb) return;
+            const tr = document.createElement('tr');
+            tr.className = 'hr-eb-row bg-emerald-50/60';
+            tr.dataset.advId = '';
+            tr.dataset.empId = emp.id;
+            tr.dataset.removed = '0';
+            tr.innerHTML = `
+                <td class="p-2 font-bold text-slate-900">${esc(emp.name)} <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">جديد</span></td>
+                <td class="p-2 text-[11px]">${esc(HR_CAT_META(emp.category).short)}</td>
+                <td class="p-2"><input type="number" step="any" min="0" value="${amt}" dir="ltr" oninput="hrEditBatchRecalcTotal()" class="hr-eb-amt ${INPUT_CLS} !py-1 text-xs font-mono font-black text-violet-900"></td>
+                <td class="p-2"><input type="text" value="" placeholder="ملاحظة..." class="hr-eb-note ${INPUT_CLS} !py-1 text-xs"></td>
+                <td class="p-2 text-center"><button type="button" onclick="hrEditBatchRemoveRow(this)" title="حذف من السند" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs cursor-pointer"><i class="fa-solid fa-trash-can"></i></button></td>`;
+            tb.appendChild(tr);
+            if (amtInp) amtInp.value = '';
+            if (sel) sel.value = '';
+            hrEditBatchRecalcTotal();
+        }
+
+        function openHrEditBatchAdvanceModal(batchId) {
+            if (!hrCanEditVouchers()) return toast('⛔ تعديل وحذف السندات محصور بصاحب الصلاحية فقط (تعديل سندات HR / مدير النظام)', 'error');
+            const items = hrAdvances.filter(a => a && a.batchId === batchId);
+            if (!items.length) return toast('السند غير موجود', 'error');
+            const first = items[0];
+            const totalBefore = r2(items.reduce((s, a) => s + numOr0(a.amount), 0));
+            const existingEmpIds = new Set(items.map(a => a.empId));
+            const addableEmps = hrScopedEmployees().filter(e => hrIsEmpActive(e) && !existingEmpIds.has(e.id));
+            openModal({
+                title: `تعديل سند السلف الجماعية 🔒 — ${esc(first.batchTitle || batchId)}`,
+                size: 'xl',
+                submitText: 'حفظ التعديلات وتوثيقها في السجل ✓',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-950 font-bold">
+                        <i class="fa-solid fa-shield-halved text-amber-700 me-1"></i>وضع التعديل المحمي لصاحب الصلاحية فقط — كل تعديل أو حذف موظف يُسجل تلقائياً باسمك والتاريخ والوقت في السجل الزمني!
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        ${field('عنوان السند *', `<input name="batchTitle" required value="${esc(first.batchTitle || '')}" class="${INPUT_CLS} text-xs font-bold">`)}
+                        ${field('تاريخ الصرف *', `<input name="date" type="date" required value="${esc(first.date || todayISO())}" class="${INPUT_CLS} text-xs font-mono">`)}
+                        ${field('شهر بداية الخصم *', `<input name="startMonth" type="month" required value="${esc(first.startMonth || hrCurMonth())}" dir="ltr" class="${INPUT_CLS} text-xs font-mono">`)}
+                        ${field('عدد الأقساط *', `<input name="instCount" type="number" min="1" max="24" value="${numOr0(first.installmentsCount) || 1}" dir="ltr" class="${INPUT_CLS} text-xs font-mono font-bold">`)}
+                    </div>
+                    ${field('سبب التعديل (إلزامي للرقابة المالية) *', `<input name="editReason" required placeholder="مثال: تصحيح مبلغ موظف / استبعاد موظف لم يستلم / إضافة موظف ناقص" class="${INPUT_CLS} text-xs">`)}
+
+                    <div class="max-h-64 overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b sticky top-0 text-slate-700 font-bold"><tr>
+                                <th class="p-2 text-start">الموظف</th>
+                                <th class="p-2 text-start">القسم</th>
+                                <th class="p-2 text-start w-36">مبلغ السلفة (ج.م)</th>
+                                <th class="p-2 text-start">السبب / ملاحظة</th>
+                                <th class="p-2 text-center w-16">حذف</th>
+                            </tr></thead>
+                            <tbody id="hrEditBatchTbody" class="divide-y">${items.map(a => {
+                                const emp = hrEmployees.find(x => x.id === a.empId);
+                                const paid = hrAdvancePaidTotal(a);
+                                return `<tr class="hr-eb-row hover:bg-slate-50" data-adv-id="${esc(a.id)}" data-emp-id="${esc(a.empId)}" data-removed="0">
+                                    <td class="p-2 font-bold text-slate-900">${esc(a.empName)}${paid > 0 ? `<div class="text-[10px] text-emerald-700 font-normal">مسدد منه: ${fmtMoney(paid)}</div>` : ''}</td>
+                                    <td class="p-2 text-[11px]">${esc(emp ? HR_CAT_META(emp.category).short : '—')}</td>
+                                    <td class="p-2"><input type="number" step="any" min="0" value="${r2(a.amount)}" dir="ltr" oninput="hrEditBatchRecalcTotal()" class="hr-eb-amt ${INPUT_CLS} !py-1 text-xs font-mono font-black text-violet-900"></td>
+                                    <td class="p-2"><input type="text" value="${esc(a.reason || '')}" class="hr-eb-note ${INPUT_CLS} !py-1 text-xs"></td>
+                                    <td class="p-2 text-center"><button type="button" onclick="hrEditBatchRemoveRow(this)" title="حذف الموظف من السند" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs cursor-pointer"><i class="fa-solid fa-trash-can"></i></button></td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>
+
+                    ${addableEmps.length ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 flex flex-wrap items-center gap-2 text-xs">
+                        <span class="font-black text-emerald-900"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف ناقص للسند:</span>
+                        <select id="hrEditBatchAddSel" class="${INPUT_CLS} !w-auto !py-1 text-xs flex-1 min-w-[160px]"><option value="">اختر موظفاً...</option>${addableEmps.map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(HR_CAT_META(e.category).short)})</option>`).join('')}</select>
+                        <input id="hrEditBatchAddAmt" type="number" step="any" min="0" placeholder="المبلغ" dir="ltr" class="${INPUT_CLS} !w-28 !py-1 text-xs font-mono">
+                        <button type="button" onclick="hrEditBatchAddEmp()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer">+ إضافة</button>
+                    </div>` : ''}
+
+                    <div class="rounded-xl bg-slate-900 text-white p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>الإجمالي قبل التعديل: <b class="font-mono text-slate-300">${fmtMoney(totalBefore)}</b></div>
+                        <div>المتبقون في السند: <b id="hrEditBatchCnt" class="font-mono text-amber-300">${items.length}</b> · الإجمالي الجديد: <b id="hrEditBatchSum" class="font-mono text-emerald-300 text-sm">${fmtMoney(totalBefore)}</b></div>
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const batchTitle = String(fd.get('batchTitle') || '').trim() || first.batchTitle;
+                    const date = String(fd.get('date') || first.date || todayISO());
+                    const startMonth = String(fd.get('startMonth') || first.startMonth || hrCurMonth());
+                    const instCount = Math.max(1, parseInt(fd.get('instCount'), 10) || 1);
+                    const editReason = String(fd.get('editReason') || '').trim();
+                    if (!editReason) { toast('اكتب سبب التعديل للرقابة المالية', 'error'); return false; }
+
+                    const now = new Date().toISOString();
+                    const actor = currentUser()?.name || '';
+                    const updates = {};
+                    const removedIds = [];
+                    const addedObjs = [];
+                    const touchedEmps = new Set();
+                    let newTotal = 0;
+
+                    document.querySelectorAll('.hr-eb-row').forEach(tr => {
+                        const advId = tr.dataset.advId;
+                        const empId = tr.dataset.empId;
+                        const removed = tr.dataset.removed === '1';
+                        const amt = r2(numOr0(tr.querySelector('.hr-eb-amt')?.value));
+                        const note = String(tr.querySelector('.hr-eb-note')?.value || '').trim();
+                        const emp = hrEmployees.find(x => x.id === empId);
+
+                        if (advId) {
+                            const orig = hrAdvances.find(x => x.id === advId);
+                            if (!orig) return;
+                            if (removed || amt <= 0) {
+                                updates[`hrAdvances/${advId}`] = null;
+                                removedIds.push(advId);
+                                touchedEmps.add(empId);
+                                hrLogEmpHistory(empId, 'data_edit', `حذف من سند السلف الجماعية (${batchTitle})`, `المبلغ المحذوف: ${fmtMoney(orig.amount)} · السبب: ${editReason}`, batchId);
+                            } else {
+                                const inst = r2(amt / instCount);
+                                newTotal += amt;
+                                const audit = Array.isArray(orig.auditLog) ? [...orig.auditLog] : [];
+                                audit.push({ at: now, by: actor, action: `تعديل السند (${fmtMoney(orig.amount)} → ${fmtMoney(amt)})`, reason: editReason });
+                                const nextObj = { ...orig, amount: amt, totalAmount: amt, installment: inst, monthlyInstallment: inst, installmentsCount: instCount, date, batchDate: date, startMonth, batchTitle, reason: note || batchTitle, auditLog: audit, updatedAt: now, updatedBy: actor };
+                                updates[`hrAdvances/${advId}`] = nextObj;
+                                Object.assign(orig, nextObj);
+                                touchedEmps.add(empId);
+                                if (numOr0(orig.amount) !== amt) {
+                                    hrLogEmpHistory(empId, 'data_edit', `تعديل مبلغ سلفة بالسند (${batchTitle})`, `المبلغ الجديد: ${fmtMoney(amt)} · السبب: ${editReason}`, batchId);
+                                }
+                            }
+                        } else if (!removed && amt > 0 && emp) {
+                            const newId = uid('ADV-');
+                            const inst = r2(amt / instCount);
+                            newTotal += amt;
+                            const approved = hrAdvanceApprovalStatus(first) === 'approved';
+                            const obj = {
+                                id: newId, empId: emp.id, empName: emp.name,
+                                date, amount: amt, totalAmount: amt, installment: inst, monthlyInstallment: inst,
+                                installmentsCount: instCount, startMonth,
+                                reason: note ? `${batchTitle} — ${note}` : batchTitle,
+                                batchId, batchTitle, batchDate: date, financeTxnId: first.financeTxnId || '',
+                                status: 'active', approvalStatus: approved ? 'approved' : hrAdvanceApprovalStatus(first),
+                                mgrApprovedBy: first.mgrApprovedBy || '', finApprovedBy: first.finApprovedBy || '',
+                                payments: {}, auditLog: [{ at: now, by: actor, action: `إضافة للسند أثناء التعديل (${fmtMoney(amt)})`, reason: editReason }],
+                                createdAt: now, by: actor
+                            };
+                            updates[`hrAdvances/${newId}`] = obj;
+                            addedObjs.push(obj);
+                            touchedEmps.add(emp.id);
+                            hrLogEmpHistory(emp.id, 'advance', `إضافة إلى سند سلف جماعية (${batchTitle}) بمبلغ ${fmtMoney(amt)}`, `السبب: ${editReason}`, batchId);
+                        }
+                    });
+
+                    // Sync linked treasury txn amount if existed
+                    if (first.financeTxnId && newTotal > 0) {
+                        updates[`finance/txns/${first.financeTxnId}/amount`] = r2(newTotal);
+                        updates[`finance/txns/${first.financeTxnId}/note`] = `${batchTitle} [معدّل بواسطة ${actor}: ${editReason}] (${batchId})`;
+                    } else if (first.financeTxnId && newTotal <= 0) {
+                        updates[`finance/txns/${first.financeTxnId}`] = null;
+                    }
+
+                    rtdb.ref().update(updates).then(() => {
+                        if (removedIds.length) hrAdvances = hrAdvances.filter(a => !removedIds.includes(a.id));
+                        addedObjs.forEach(o => hrAdvances.push(o));
+                        touchedEmps.forEach(eid => hrSyncEmployeeSelf(eid, startMonth));
+                        hrRepaint();
+                        log('تعديل سند سلف جماعية HR', `${batchTitle} (${fmtMoney(totalBefore)} → ${fmtMoney(r2(newTotal))}) — السبب: ${editReason}`);
+                        toast(`تم حفظ تعديلات السند وتوثيقها بنجاح ✓`, 'success');
+                    }).catch(err => toast('تعذر حفظ التعديلات: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrDeleteBatchAdvances(batchId) {
+            if (!hrCanEditVouchers()) return toast('⛔ حذف السندات محصور بصاحب الصلاحية فقط', 'error');
+            const items = hrAdvances.filter(a => a && a.batchId === batchId);
+            if (!items.length) return;
+            const title = items[0].batchTitle || batchId;
+            const totalAmt = r2(items.reduce((s, a) => s + numOr0(a.amount), 0));
+            const anyPaid = items.some(a => hrAdvancePaidTotal(a) > 0);
+            openModal({
+                title: `تأكيد حذف سند سلف جماعية بالكامل 🚨`,
+                size: 'sm',
+                submitText: 'تأكيد الحذف النهائي',
+                body: `<div class="space-y-3 text-xs">
+                    <div class="rounded-xl bg-rose-50 border-2 border-rose-300 p-3 text-rose-950 space-y-1">
+                        <p class="font-black">حذف سند: ${esc(title)} (${items.length} موظف — إجمالي ${fmtMoney(totalAmt)})؟</p>
+                        ${anyPaid ? '<p class="font-black text-rose-700">⚠️ تحذير: بعض الموظفين في هذا السند تم سداد أقساط منهم بالفعل!</p>' : ''}
+                        <p>سيتم توثيق الحذف باسمك في السجل الزمني المحمي لكل موظف.</p>
+                    </div>
+                    ${field('سبب الحذف (إلزامي) *', `<input name="reason" required placeholder="مثال: سند مكرر بالخطأ / تم الإلغاء قبل الصرف" class="${INPUT_CLS} text-xs">`)}
+                </div>`,
+                onSubmit: fd => {
+                    const reason = String(fd.get('reason') || '').trim();
+                    if (!reason) { toast('اكتب سبب الحذف', 'error'); return false; }
+                    const updates = {};
+                    const ids = new Set();
+                    items.forEach(a => {
+                        updates[`hrAdvances/${a.id}`] = null;
+                        ids.add(a.id);
+                    });
+                    if (items[0].financeTxnId) updates[`finance/txns/${items[0].financeTxnId}`] = null;
+                    rtdb.ref().update(updates).then(() => {
+                        hrAdvances = hrAdvances.filter(a => !ids.has(a.id));
+                        items.forEach(a => {
+                            hrLogEmpHistory(a.empId, 'data_edit', `حذف سند سلف جماعية (${title})`, `المبلغ: ${fmtMoney(a.amount)} · السبب: ${reason}`, batchId);
+                            hrSyncEmployeeSelf(a.empId, a.startMonth || hrCurMonth());
+                        });
+                        hrRepaint();
+                        log('حذف سند سلف جماعية HR', `${title} (${fmtMoney(totalAmt)}) — السبب: ${reason}`);
+                        toast('تم حذف سند السلف وتوثيق العملية ✓', 'success');
+                    }).catch(err => toast('تعذر الحذف: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrDeleteAdvanceSafe(id) {
+            if (!hrCanEditVouchers()) return toast('⛔ حذف السلف محصور بصاحب الصلاحية فقط (تعديل السندات / الحذف / مدير النظام)', 'error');
+            const adv = hrAdvances.find(x => x.id === id);
+            if (!adv) return;
+            const paid = hrAdvancePaidTotal(adv);
+            openModal({
+                title: `حذف سلفة موظف — ${esc(adv.empName)}`,
+                size: 'sm',
+                submitText: 'تأكيد حذف السلفة',
+                body: `<div class="space-y-3 text-xs">
+                    <div class="rounded-xl bg-rose-50 border-2 border-rose-300 p-3 text-rose-950 space-y-1">
+                        <p class="font-black">سلفة ${esc(adv.empName)} بتاريخ ${esc(adv.date || '—')} بمبلغ ${fmtMoney(adv.amount)}</p>
+                        ${paid > 0 ? `<p class="font-black text-rose-700">⚠️ تنبيه: تم سداد ${fmtMoney(paid)} من هذه السلفة بالفعل!</p>` : '<p>لم يُسدد منها أي قسط بعد.</p>'}
+                        <p>سيتم توثيق الحذف باسمك والسبب في السجل الزمني المحمي للموظف.</p>
+                    </div>
+                    ${field('سبب الحذف (إلزامي) *', `<input name="reason" required placeholder="مثال: سلفة مكررة بالخطأ / لم يستلم الموظف المبلغ" class="${INPUT_CLS} text-xs">`)}
+                </div>`,
+                onSubmit: fd => {
+                    const reason = String(fd.get('reason') || '').trim();
+                    if (!reason) { toast('اكتب سبب الحذف أولاً', 'error'); return false; }
+                    rtdb.ref('hrAdvances/' + id).remove().then(() => {
+                        hrAdvances = hrAdvances.filter(x => x.id !== id);
+                        hrLogEmpHistory(adv.empId, 'data_edit', `حذف سلفة بمبلغ ${fmtMoney(adv.amount)}`, `تاريخ السلفة: ${adv.date || '—'} · المسدد قبل الحذف: ${fmtMoney(paid)} · السبب: ${reason}`, id);
+                        hrSyncEmployeeSelf(adv.empId, adv.startMonth || hrCurMonth());
+                        hrRepaint();
+                        log('حذف سلفة HR', `${adv.empName} (${fmtMoney(adv.amount)}) — السبب: ${reason}`);
+                        toast(`تم حذف سلفة ${adv.empName} وتوثيق الحذف في السجل ✓`, 'success');
+                    }).catch(err => toast('تعذر الحذف: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrExportFilteredAdvancesCsv() {
+            const list = hrGetFilteredAdvances();
+            if (!list.length) return toast('لا توجد سلف مطابقة للتصدير', 'info');
+            const headers = ['اسم الموظف', 'القسم', 'التاريخ', 'السند', 'المبلغ', 'القسط', 'المسدد', 'المتبقي', 'بداية الخصم', 'الاعتماد', 'السبب'];
+            const rows = list.map(a => {
+                const emp = hrEmployees.find(x => x.id === a.empId);
+                return [a.empName || '', emp ? HR_CAT_META(emp.category).short : '', a.date || '', a.batchTitle || 'فردية', r2(a.amount), r2(a.installment), hrAdvancePaidTotal(a), hrAdvanceRemaining(a), a.startMonth || '', hrAdvanceApprovalStatus(a), a.reason || ''];
+            });
+            const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const aEl = document.createElement('a');
+            aEl.href = url; aEl.download = `سلف_الموظفين_${hrCurMonth()}.csv`;
+            document.body.appendChild(aEl); aEl.click(); document.body.removeChild(aEl);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast(`تم تصدير ${list.length} سجل سلفة ✓`, 'success');
+        }
+
+        function hrGetFilteredAdvances() {
+            const q = String(hrAdvFilter.q || '').trim().toLowerCase();
+            return hrAdvances.filter(a => {
+                if (!a) return false;
+                const emp = hrEmployees.find(x => x.id === a.empId);
+                if (emp && !hrCanViewEmployee(emp)) return false;
+                const appSt = hrAdvanceApprovalStatus(a);
+                const rem = hrAdvanceRemaining(a);
+                if (hrAdvFilter.appState !== 'all' && appSt !== hrAdvFilter.appState) return false;
+                if (hrAdvFilter.payState === 'open' && (rem <= 0.01 || a.status === 'paid' || a.status === 'rejected')) return false;
+                if (hrAdvFilter.payState === 'paid' && rem > 0.01 && a.status !== 'paid') return false;
+                if (hrAdvFilter.payState === 'paused' && a.status !== 'paused') return false;
+                if (hrAdvFilter.batchId === 'single' && a.batchId) return false;
+                if (hrAdvFilter.batchId !== 'all' && hrAdvFilter.batchId !== 'single' && a.batchId !== hrAdvFilter.batchId) return false;
+                if (hrAdvFilter.cat !== 'all' && emp?.category !== hrAdvFilter.cat) return false;
+                if (q && !`${a.empName || ''} ${emp?.empCode || ''} ${a.reason || ''} ${a.batchTitle || ''} ${a.batchId || ''} ${a.date || ''}`.toLowerCase().includes(q)) return false;
+                return true;
+            });
+        }
+
+        // Duplicate Advance Shield: detects same employee having 2+ active advances on same date or same startMonth & amount
+        function hrFindDuplicateAdvanceIds() {
+            const seen = {};
+            const dupIds = new Set();
+            hrAdvances.forEach(a => {
+                if (!a || a.status === 'rejected') return;
+                const k = `${a.empId}|${a.date || ''}|${r2(a.amount)}`;
+                if (seen[k]) { dupIds.add(seen[k]); dupIds.add(a.id); }
+                else seen[k] = a.id;
+            });
+            return dupIds;
+        }
+
+        // ---- 2) Quick Global Employee Search Next to Months Bar (for 120+ Employees!) ----
+        function hrQuickJumpDropdownHtml(m) {
+            const q = String(hrQuickSearchQ || '').trim().toLowerCase();
+            if (!q) return '';
+            const matches = hrScopedEmployees().filter(e =>
+                `${e.name || ''} ${e.empCode || ''} ${e.biometricId || ''} ${e.phone || ''} ${e.jobTitle || ''} ${e.division || ''}`.toLowerCase().includes(q)
+            ).slice(0, 8);
+            if (!matches.length) {
+                return `<div class="mt-2 rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs text-slate-500 text-center">لا يوجد موظف مطابق لـ «${esc(hrQuickSearchQ)}»</div>`;
+            }
+            const showFinGlobal = !hrCanDeptMgr();
+            return `<div class="mt-2 rounded-xl bg-slate-50 border-2 border-brand-200 p-2 space-y-1.5 shadow-sm">
+                <div class="flex items-center justify-between px-1 text-[10px] font-black text-brand-800">
+                    <span><i class="fa-solid fa-magnifying-glass me-1"></i>نتائج البحث السريع (${matches.length}) — اضغط للانتقال فوراً:</span>
+                    <button type="button" onclick="hrQuickSearchQ='';hrRepaint()" class="text-slate-500 hover:text-rose-600 cursor-pointer">إغلاق ✕</button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">${matches.map(e => {
+                    const eid = esc(e.id);
+                    const canF = showFinGlobal && hrCanViewFinance(e);
+                    const c = canF ? hrComputeEmpMonth(e, m) : null;
+                    const advRem = canF ? r2(hrAdvances.filter(a => a && a.empId === e.id && a.status !== 'paid' && a.status !== 'rejected' && hrAdvanceIsApproved(a)).reduce((s, a) => s + hrAdvanceRemaining(a), 0)) : 0;
+                    return `<div class="bg-white rounded-xl border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="min-w-0">
+                            <div class="font-black text-slate-900 truncate">${esc(e.name)} <span class="font-mono text-[10px] text-slate-400">${esc(e.empCode)}</span></div>
+                            <div class="text-[10px] text-slate-500">${esc(HR_CAT_META(e.category).short)}${canF && c ? ` · صافي ${esc(hrMonthLabel(m))}: <b class="text-emerald-700">${fmtMoney(c.netSalary)}</b>` : ''}${advRem > 0 ? ` · سلف متبقية: <b class="text-rose-700">${fmtMoney(advRem)}</b>` : ''}</div>
+                        </div>
+                        <div class="flex flex-wrap gap-1 shrink-0">
+                            <button type="button" onclick="hrQuickSearchQ='';hrOpenEmpProfile('${eid}')" class="px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black cursor-pointer">ملفه 360°</button>
+                            ${canF ? `<button type="button" onclick="hrQuickSearchQ='';hrAdvFilter.q='${esc(e.name).replace(/'/g, '')}';hrTab='advances';hrRepaint()" class="px-2 py-1 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-black cursor-pointer">سلفه</button>` : ''}
+                            ${canF ? `<button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-800 border border-brand-200 text-[10px] font-black cursor-pointer">مفردات</button>` : ''}
+                            ${canF && hrCanPayroll() && c?.payStatus !== 'paid' ? `<button type="button" onclick="openHrPaySingleModal('${eid}','${esc(m)}')" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-black cursor-pointer">صرف 💵</button>` : ''}
+                        </div>
+                    </div>`;
+                }).join('')}</div>
+            </div>`;
+        }
+
+        // ---- 3) EMPLOYEE DISBURSEMENTS & GROUP BONUSES MODULE (صرف مستحقات الموظفين والحوافز الجماعية 🛡️) ----
+        const HR_DISB_TYPES = {
+            incentives:     { label: 'صرف حوافز جماعية (أقسام/مبيعات)', ic: 'fa-calculator',       cls: 'bg-sky-100 text-sky-900 border-sky-300' },
+            group_bonus:    { label: 'مكافآت جماعية (عيد / أرباح / تميز)', ic: 'fa-gift',             cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+            overtime_night: { label: 'صرف سهرات وإضافي نقدي',           ic: 'fa-moon',             cls: 'bg-indigo-100 text-indigo-900 border-indigo-300' },
+            commissions:    { label: 'صرف عمولات مناديب ومبيعات',        ic: 'fa-percent',          cls: 'bg-teal-100 text-teal-900 border-teal-300' },
+            allowances:     { label: 'بدلات نقدية ومصاريف مأموريات',     ic: 'fa-suitcase',         cls: 'bg-amber-100 text-amber-900 border-amber-300' },
+            settlement:     { label: 'تصفية مستحقات / نهاية خدمة / إجازات', ic: 'fa-scale-balanced', cls: 'bg-rose-100 text-rose-900 border-rose-300' }
+        };
+
+        const HR_DISB_STATUS = {
+            pending_mgr: { label: 'بانتظار اعتماد المدير',    cls: 'bg-amber-100 text-amber-900 border-amber-300' },
+            pending_fin: { label: 'بانتظار مراجعة المالية',  cls: 'bg-sky-100 text-sky-900 border-sky-300' },
+            approved:    { label: 'معتمد وجاهز للصرف ✓',     cls: 'bg-indigo-100 text-indigo-900 border-indigo-300' },
+            paid:        { label: 'تم الصرف والترحيل للخزينة 🔒', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+            rejected:    { label: 'مرفوض ✕',                 cls: 'bg-rose-100 text-rose-900 border-rose-300' }
+        };
+
+        function hrDisbModalRecalc() {
+            let cnt = 0, sum = 0, dupWarn = 0;
+            document.querySelectorAll('.hr-disb-row').forEach(tr => {
+                const chk = tr.querySelector('.hr-disb-chk');
+                const amt = numOr0(tr.querySelector('.hr-disb-amt')?.value);
+                if (chk?.checked && amt > 0) {
+                    cnt++; sum += amt;
+                    if (tr.dataset.hasDup === '1') dupWarn++;
+                }
+            });
+            if (el('hrDisbCnt')) el('hrDisbCnt').textContent = String(cnt);
+            if (el('hrDisbSum')) el('hrDisbSum').textContent = fmtMoney(r2(sum));
+            const wEl = el('hrDisbDupWarn');
+            if (wEl) {
+                wEl.classList.toggle('hidden', dupWarn === 0);
+                wEl.textContent = `⚠️ تحذير منع الصرف المكرر: يوجد (${dupWarn}) موظف مختار سبق صرف مستحق من نفس النوع له في هذا الشهر — راجع جيداً قبل الصرف!`;
+            }
+        }
+
+        function hrDisbModalFilter() {
+            const q = String(el('hrDisbEmpSearch')?.value || '').trim().toLowerCase();
+            const cat = el('hrDisbCatSel')?.value || 'all';
+            document.querySelectorAll('.hr-disb-row').forEach(tr => {
+                const okCat = cat === 'all' || tr.dataset.cat === cat;
+                const okQ = !q || (tr.dataset.search || '').includes(q);
+                tr.classList.toggle('hidden', !(okCat && okQ));
+            });
+        }
+
+        function hrDisbModalQuickFill(mode) {
+            const val = numOr0(el('hrDisbQuickVal')?.value);
+            if (mode !== 'pull_incentives' && val <= 0) return toast('أدخل مبلغاً أو نسبة أكبر من صفر أولاً', 'info');
+            const m = el('hrDisbMonthInp')?.value || hrCurMonth();
+            document.querySelectorAll('.hr-disb-row').forEach(tr => {
+                if (tr.classList.contains('hidden')) return;
+                const eid = tr.dataset.empId;
+                const base = numOr0(tr.dataset.base);
+                const chk = tr.querySelector('.hr-disb-chk');
+                const inp = tr.querySelector('.hr-disb-amt');
+                if (!chk || !inp) return;
+                let amt = 0;
+                if (mode === 'fixed') amt = r2(val);
+                else if (mode === 'pct') amt = Math.round((base * val) / 100);
+                else if (mode === 'pull_incentives') {
+                    const emp = hrEmployees.find(x => x.id === eid);
+                    if (emp) amt = r2(hrComputeEmpMonth(emp, m).totalAdditions);
+                }
+                if (amt > 0) { chk.checked = true; inp.value = amt; }
+            });
+            hrDisbModalRecalc();
+        }
+
+        function openHrDisbursementModal(editId = '') {
+            if (editId && !hrCanEditVouchers()) return toast('⛔ تعديل سندات صرف المستحقات محصور بصاحب الصلاحية فقط 🔒', 'error');
+            if (!editId && !hrCanMovements() && !hrCanPayroll()) return toast('ليس لديك صلاحية إنشاء سند صرف مستحقات', 'error');
+            const existing = editId ? hrDisbursements.find(d => d.id === editId) : null;
+            if (existing && existing.status === 'paid' && !isSystemAdmin()) {
+                return toast('⛔ هذا السند تم صرفه وترحيله بالفعل — التعديل بعد الصرف محصور لمدير النظام فقط مع التوثيق', 'error');
+            }
+            const emps = hrScopedEmployees().filter(hrIsEmpActive);
+            if (!emps.length) return toast('لا يوجد موظفون نشطون', 'info');
+            const curM = existing?.month || hrCurMonth();
+            const curType = existing?.disbType || 'group_bonus';
+            const existMap = {};
+            (existing?.items || []).forEach(it => { existMap[it.empId] = it; });
+
+            // Anti-Double-Payment Shield: find employees who already received same disbType in curM in another voucher
+            const alreadyPaidEmpIds = new Set();
+            hrDisbursements.forEach(d => {
+                if (!d || d.id === editId || d.status === 'rejected') return;
+                if (d.month === curM && d.disbType === curType) {
+                    (d.items || []).forEach(it => alreadyPaidEmpIds.add(it.empId));
+                }
+            });
+
+            openModal({
+                title: existing ? `تعديل سند صرف مستحقات 🔒 — ${esc(existing.voucherNo || existing.title)}` : `إنشاء سند صرف مستحقات ومكافآت جماعية 💰`,
+                size: 'xl',
+                submitText: existing ? 'حفظ التعديلات وتوثيقها ✓' : 'حفظ سند المستحقات ✓',
+                body: `<div class="space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        ${field('نوع المستحق *', `<select name="disbType" class="${INPUT_CLS} text-xs font-bold">${Object.entries(HR_DISB_TYPES).map(([k, v]) => `<option value="${k}" ${curType === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
+                        ${field('عنوان السند *', `<input name="title" required value="${esc(existing?.title || `مكافآت وحوافز شهر ${hrMonthLabel(curM)}`)}" class="${INPUT_CLS} text-xs font-bold">`)}
+                        ${field('التاريخ *', `<input name="date" type="date" required value="${esc(existing?.date || todayISO())}" class="${INPUT_CLS} text-xs font-mono">`)}
+                        ${field('دورة الشهر *', `<input id="hrDisbMonthInp" name="month" type="month" required value="${esc(curM)}" dir="ltr" class="${INPUT_CLS} text-xs font-mono">`)}
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        ${field('طريقة المعالجة المحاسبية (منع الصرف المكرر 🛡️) *', `<select name="payoutMode" class="${INPUT_CLS} text-xs font-bold">
+                            <option value="separate" ${(existing?.payoutMode || 'separate') === 'separate' ? 'selected' : ''}>صرف نقدي/تحويل منفصل خارج المرتب (لا يُكرر داخل الراتب 🔒)</option>
+                            <option value="via_payroll" ${existing?.payoutMode === 'via_payroll' ? 'selected' : ''}>ترحيل إلى مسير رواتب الشهر (يُصرف ضمن المرتب فقط)</option>
+                        </select>`)}
+                        ${field('طريقة الصرف *', `<select name="payMethod" class="${INPUT_CLS} text-xs font-bold">${HR_PAY_METHODS.map(pm => `<option value="${esc(pm)}" ${(existing?.payMethod || '') === pm ? 'selected' : ''}>${esc(pm)}</option>`).join('')}</select>`)}
+                    </div>
+                    ${existing ? field('سبب التعديل (إلزامي للرقابة المالية) *', `<input name="editReason" required placeholder="مثال: تعديل قيمة مكافأة / استبعاد موظف / إضافة موظف" class="${INPUT_CLS} text-xs">`) : ''}
+
+                    <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-black text-emerald-900"><i class="fa-solid fa-bolt me-1"></i>تعبئة سريعة:</span>
+                            <input id="hrDisbQuickVal" type="number" step="any" min="0" placeholder="مبلغ أو %" dir="ltr" class="${INPUT_CLS} !w-24 !py-1 text-xs font-mono">
+                            <button type="button" onclick="hrDisbModalQuickFill('fixed')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer">مبلغ ثابت</button>
+                            <button type="button" onclick="hrDisbModalQuickFill('pct')" class="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black cursor-pointer">نسبة % أساسي</button>
+                            <button type="button" onclick="hrDisbModalQuickFill('pull_incentives')" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black cursor-pointer" title="سحب إجمالي حوافز الشهر المحسوبة لكل موظف"><i class="fa-solid fa-download me-1"></i>سحب حوافز الشهر</button>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <input id="hrDisbEmpSearch" type="search" oninput="hrDisbModalFilter()" placeholder="بحث موظف..." class="${INPUT_CLS} !w-36 !py-1 text-xs">
+                            <select id="hrDisbCatSel" onchange="hrDisbModalFilter()" class="${INPUT_CLS} !w-auto !py-1 text-xs font-bold">
+                                <option value="all">كل الأقسام (${emps.length})</option>
+                                ${Object.entries(HR_CATEGORIES).map(([k, v]) => `<option value="${k}">${esc(v.short)}</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="hrDisbDupWarn" class="hidden rounded-xl bg-rose-100 border-2 border-rose-400 p-2.5 text-xs font-black text-rose-950"></div>
+
+                    <div class="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b sticky top-0 text-slate-700 font-bold"><tr>
+                                <th class="p-2 text-center w-9">✓</th>
+                                <th class="p-2 text-start">الموظف</th>
+                                <th class="p-2 text-start">القسم</th>
+                                <th class="p-2 text-start">الأساسي</th>
+                                <th class="p-2 text-start w-36">المبلغ المستحق (ج.م)</th>
+                                <th class="p-2 text-start">بيان / ملاحظة</th>
+                            </tr></thead>
+                            <tbody class="divide-y">${emps.map(e => {
+                                const ex = existMap[e.id];
+                                const isDup = alreadyPaidEmpIds.has(e.id);
+                                return `<tr class="hr-disb-row hover:bg-emerald-50/40 ${isDup ? 'bg-amber-50/40' : ''}" data-emp-id="${esc(e.id)}" data-cat="${esc(e.category)}" data-base="${numOr0(e.baseSalary)}" data-has-dup="${isDup ? '1' : '0'}" data-search="${esc(`${e.name} ${e.empCode} ${e.jobTitle || ''}`.toLowerCase())}">
+                                    <td class="p-2 text-center"><input type="checkbox" ${ex ? 'checked' : ''} class="hr-disb-chk w-4 h-4 accent-emerald-600 cursor-pointer" onchange="hrDisbModalRecalc()"></td>
+                                    <td class="p-2 font-bold text-slate-900">${esc(e.name)} <span class="text-[10px] font-mono text-slate-400">${esc(e.empCode)}</span>${isDup ? ' <span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[9px] font-black">صُرف له نفس البند هذا الشهر!</span>' : ''}</td>
+                                    <td class="p-2 text-[11px]">${esc(HR_CAT_META(e.category).short)}</td>
+                                    <td class="p-2 font-mono text-slate-600">${fmtMoney(e.baseSalary)}</td>
+                                    <td class="p-2"><input type="number" step="any" min="0" value="${ex ? r2(ex.amount) : ''}" placeholder="0" dir="ltr" class="hr-disb-amt ${INPUT_CLS} !py-1 text-xs font-mono font-black text-emerald-900" oninput="const c=this.closest('tr').querySelector('.hr-disb-chk');if(c)c.checked=Number(this.value)>0;hrDisbModalRecalc()"></td>
+                                    <td class="p-2"><input type="text" value="${esc(ex?.note || '')}" class="hr-disb-note ${INPUT_CLS} !py-1 text-xs" placeholder="اختياري..."></td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>
+
+                    <div class="rounded-xl bg-slate-900 text-white p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>الموظفون المستحقون: <b id="hrDisbCnt" class="font-mono text-amber-300 text-sm">${(existing?.items || []).length}</b> موظف</div>
+                        <div>إجمالي سند الصرف: <b id="hrDisbSum" class="font-mono text-emerald-300 text-base">${fmtMoney(existing?.totalAmount || 0)}</b></div>
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const disbType = String(fd.get('disbType') || 'group_bonus');
+                    const title = String(fd.get('title') || '').trim();
+                    const date = String(fd.get('date') || todayISO());
+                    const month = String(fd.get('month') || hrCurMonth());
+                    const payoutMode = String(fd.get('payoutMode') || 'separate');
+                    const payMethod = String(fd.get('payMethod') || HR_PAY_METHODS[0]);
+                    const editReason = String(fd.get('editReason') || '').trim();
+                    if (!title) { toast('اكتب عنوان السند', 'error'); return false; }
+                    if (existing && !editReason) { toast('اكتب سبب التعديل للرقابة المالية', 'error'); return false; }
+
+                    const items = [];
+                    document.querySelectorAll('.hr-disb-row').forEach(tr => {
+                        const chk = tr.querySelector('.hr-disb-chk');
+                        const amt = r2(numOr0(tr.querySelector('.hr-disb-amt')?.value));
+                        const note = String(tr.querySelector('.hr-disb-note')?.value || '').trim();
+                        const eid = tr.dataset.empId;
+                        const emp = hrEmployees.find(x => x.id === eid);
+                        if (chk?.checked && amt > 0 && emp) {
+                            items.push({ empId: emp.id, empCode: emp.empCode || '', name: emp.name, category: emp.category, amount: amt, note });
+                        }
+                    });
+                    if (!items.length) { toast('اختر موظفاً واحداً على الأقل وأدخل مبلغاً مستحقاً', 'error'); return false; }
+
+                    const totalAmount = r2(items.reduce((s, it) => s + it.amount, 0));
+                    const now = new Date().toISOString();
+                    const actor = currentUser()?.name || '';
+                    const id = existing ? existing.id : uid('DISB-');
+                    const voucherNo = existing?.voucherNo || ('PV-' + date.replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase());
+                    const auditLog = Array.isArray(existing?.auditLog) ? [...existing.auditLog] : [];
+                    auditLog.push(existing
+                        ? { at: now, by: actor, action: `تعديل السند (${fmtMoney(existing.totalAmount)} → ${fmtMoney(totalAmount)} · ${existing.items?.length || 0} → ${items.length} موظف)`, reason: editReason }
+                        : { at: now, by: actor, action: `إنشاء سند صرف مستحقات (${items.length} موظف · ${fmtMoney(totalAmount)})`, reason: title });
+
+                    const doc = {
+                        ...(existing || {}),
+                        id, voucherNo, disbType, title, date, month, payoutMode, payMethod,
+                        items, empCount: items.length, totalAmount,
+                        status: existing ? existing.status : 'pending_mgr',
+                        auditLog,
+                        createdBy: existing?.createdBy || actor,
+                        createdAt: existing?.createdAt || now,
+                        updatedAt: now, updatedBy: actor
+                    };
+
+                    const updates = { [`hrDisbursements/${id}`]: doc };
+                    if (existing?.financeTxnId) {
+                        updates[`finance/txns/${existing.financeTxnId}/amount`] = totalAmount;
+                        updates[`finance/txns/${existing.financeTxnId}/note`] = `${title} (${voucherNo}) [معدّل: ${editReason}]`;
+                    }
+                    rtdb.ref().update(updates).then(() => {
+                        const idx = hrDisbursements.findIndex(d => d.id === id);
+                        if (idx >= 0) hrDisbursements[idx] = doc; else hrDisbursements.unshift(doc);
+                        hrRepaint();
+                        log(existing ? 'تعديل سند صرف مستحقات HR' : 'إنشاء سند صرف مستحقات HR', `${voucherNo} — ${title} (${items.length} موظف · ${fmtMoney(totalAmount)})`);
+                        toast(existing ? `تم حفظ تعديل السند ${voucherNo} وتوثيقه ✓` : `تم إنشاء السند ${voucherNo} (${items.length} موظف · ${fmtMoney(totalAmount)}) — بانتظار الاعتماد ✓`, 'success');
+                    }).catch(err => toast('تعذر حفظ السند: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+            setTimeout(hrDisbModalRecalc, 40);
+        }
+
+        function hrActionDisbursement(id, step) {
+            const doc = hrDisbursements.find(d => d.id === id);
+            if (!doc) return;
+            if (step === 'mgr' && !hrCanMovements() && !hrCanEmployees() && !hrCanPayroll()) return toast('ليس لديك صلاحية اعتماد المدير', 'error');
+            if ((step === 'fin' || step === 'pay') && !hrCanPayroll()) return toast('اعتماد وصرف السند محصور لصلاحية الرواتب / الإدارة المالية', 'error');
+
+            const actor = currentUser()?.name || '';
+            const now = new Date().toISOString();
+            const auditLog = Array.isArray(doc.auditLog) ? [...doc.auditLog] : [];
+            const updates = {};
+
+            if (step === 'mgr') {
+                auditLog.push({ at: now, by: actor, action: 'اعتماد المدير ← تحويل للمراجعة المالية' });
+                updates[`hrDisbursements/${id}/status`] = 'pending_fin';
+                updates[`hrDisbursements/${id}/mgrApprovedBy`] = actor;
+                updates[`hrDisbursements/${id}/mgrApprovedAt`] = now;
+                updates[`hrDisbursements/${id}/auditLog`] = auditLog;
+            } else if (step === 'fin') {
+                auditLog.push({ at: now, by: actor, action: 'اعتماد الإدارة المالية النهائي — جاهز للصرف ✓' });
+                updates[`hrDisbursements/${id}/status`] = 'approved';
+                updates[`hrDisbursements/${id}/finApprovedBy`] = actor;
+                updates[`hrDisbursements/${id}/finApprovedAt`] = now;
+                if (!doc.mgrApprovedBy) { updates[`hrDisbursements/${id}/mgrApprovedBy`] = actor; updates[`hrDisbursements/${id}/mgrApprovedAt`] = now; }
+                updates[`hrDisbursements/${id}/auditLog`] = auditLog;
+            } else if (step === 'reject') {
+                const reason = prompt('سبب رفض سند الصرف:') || '';
+                if (!reason.trim()) return;
+                auditLog.push({ at: now, by: actor, action: 'رفض السند ✕', reason: reason.trim() });
+                updates[`hrDisbursements/${id}/status`] = 'rejected';
+                updates[`hrDisbursements/${id}/rejectReason`] = reason.trim();
+                updates[`hrDisbursements/${id}/auditLog`] = auditLog;
+            } else if (step === 'pay') {
+                if (doc.status === 'paid') return toast('تم صرف هذا السند بالفعل 🔒', 'info');
+                const finTxnId = doc.payoutMode === 'separate' ? uid('FTX-HR-DISB-') : '';
+                auditLog.push({ at: now, by: actor, action: `تأكيد الصرف الفعلي (${fmtMoney(doc.totalAmount)} · ${doc.payMethod})${finTxnId ? ' + ترحيل للخزينة ' + finTxnId : ' + ترحيل لكشف الرواتب'}` });
+                updates[`hrDisbursements/${id}/status`] = 'paid';
+                updates[`hrDisbursements/${id}/paidBy`] = actor;
+                updates[`hrDisbursements/${id}/paidAt`] = now;
+                updates[`hrDisbursements/${id}/financeTxnId`] = finTxnId;
+                updates[`hrDisbursements/${id}/auditLog`] = auditLog;
+
+                // Separate cash payout -> Post single auditable expense txn to Treasury finance/txns
+                if (finTxnId) {
+                    updates[`finance/txns/${finTxnId}`] = {
+                        id: finTxnId, type: 'out', amount: r2(doc.totalAmount),
+                        category: 'صرف مستحقات ومكافآت موظفين HR',
+                        method: doc.payMethod || HR_PAY_METHODS[0],
+                        date: todayISO(), source: 'hr_payroll', voucherNo: doc.voucherNo,
+                        note: `${doc.title} (${doc.voucherNo} · ${doc.empCount} موظف)`,
+                        by: actor, createdAt: now
+                    };
+                }
+                // Via payroll -> Post approved movements into hrMovements/{month}
+                if (doc.payoutMode === 'via_payroll') {
+                    const ym = doc.month || hrCurMonth();
+                    (doc.items || []).forEach(it => {
+                        const movId = uid('MOV-');
+                        const mv = {
+                            id: movId, empId: it.empId, empName: it.name, month: ym, date: doc.date || todayISO(),
+                            dir: 'add', type: doc.disbType === 'commissions' ? 'commission' : 'incentive',
+                            amount: r2(it.amount), note: `${doc.title} (${doc.voucherNo})${it.note ? ' · ' + it.note : ''}`,
+                            approved: true, voucherNo: doc.voucherNo, createdAt: now, by: actor
+                        };
+                        updates[`hrMovements/${ym}/${movId}`] = mv;
+                        if (!hrMovByMonth[ym]) hrMovByMonth[ym] = {};
+                        hrMovByMonth[ym][movId] = mv;
+                    });
+                }
+            }
+
+            rtdb.ref().update(updates).then(() => {
+                if (step === 'mgr') { doc.status = 'pending_fin'; doc.mgrApprovedBy = actor; }
+                else if (step === 'fin') { doc.status = 'approved'; doc.finApprovedBy = actor; }
+                else if (step === 'reject') { doc.status = 'rejected'; }
+                else if (step === 'pay') {
+                    doc.status = 'paid'; doc.paidBy = actor; doc.paidAt = now;
+                    const tLabel = (HR_DISB_TYPES[doc.disbType] || HR_DISB_TYPES.group_bonus).label;
+                    (doc.items || []).forEach(it => {
+                        hrLogEmpHistory(it.empId, doc.disbType === 'settlement' ? 'settlement' : 'reward', `${tLabel}: ${doc.title} (${fmtMoney(it.amount)})`, `سند رقم: ${doc.voucherNo} · ${doc.payoutMode === 'separate' ? 'صرف نقدي منفصل' : 'مُرحّل للمرتب'}${it.note ? ' · ' + it.note : ''}`, fmtMoney(it.amount));
+                        hrSyncEmployeeSelf(it.empId, doc.month || hrCurMonth());
+                    });
+                    log('صرف سند مستحقات موظفين HR', `${doc.voucherNo} — ${doc.title} (${fmtMoney(doc.totalAmount)})`);
+                }
+                doc.auditLog = auditLog;
+                hrRepaint();
+                toast(step === 'pay' ? `تم الصرف الفعلي والتقفيل للسند ${doc.voucherNo} (${fmtMoney(doc.totalAmount)}) ✓` : 'تم تحديث حالة السند بنجاح ✓', 'success');
+                if (step === 'pay') setTimeout(() => hrPrintDisbursementVoucher(id), 250);
+            }).catch(err => toast('تعذر التحديث: ' + (err?.message || ''), 'error'));
+        }
+
+        function hrDeleteDisbursement(id) {
+            if (!hrCanEditVouchers()) return toast('⛔ حذف سندات المستحقات محصور بصاحب الصلاحية فقط', 'error');
+            const doc = hrDisbursements.find(d => d.id === id);
+            if (!doc) return;
+            if (doc.status === 'paid' && !isSystemAdmin()) return toast('⛔ لا يمكن حذف سند تم صرفه فعلياً إلا بواسطة مدير النظام', 'error');
+            const reason = prompt(`سبب حذف السند ${doc.voucherNo} (${fmtMoney(doc.totalAmount)}):`) || '';
+            if (!reason.trim()) return;
+            const updates = { [`hrDisbursements/${id}`]: null };
+            if (doc.financeTxnId) updates[`finance/txns/${doc.financeTxnId}`] = null;
+            rtdb.ref().update(updates).then(() => {
+                hrDisbursements = hrDisbursements.filter(d => d.id !== id);
+                hrRepaint();
+                log('حذف سند صرف مستحقات HR', `${doc.voucherNo} — ${doc.title} (${fmtMoney(doc.totalAmount)}) — السبب: ${reason.trim()}`);
+                toast(`تم حذف السند ${doc.voucherNo} وتوثيق الحذف ✓`, 'success');
+            }).catch(err => toast('تعذر الحذف: ' + (err?.message || ''), 'error'));
+        }
+
+        function openHrDisbAuditModal(id) {
+            const doc = hrDisbursements.find(d => d.id === id);
+            if (!doc) return;
+            const logs = Array.isArray(doc.auditLog) ? [...doc.auditLog].reverse() : [];
+            openModal({
+                title: `سجل الرقابة والتعديلات — ${esc(doc.voucherNo)}`,
+                size: 'md',
+                hideSubmit: true,
+                body: `<div class="space-y-2 text-xs">
+                    <div class="rounded-xl bg-slate-900 text-white p-3">
+                        <div class="font-black">${esc(doc.title)}</div>
+                        <div class="text-[11px] text-slate-300 mt-0.5">${esc(doc.voucherNo)} · ${doc.empCount} موظف · الإجمالي: <b>${fmtMoney(doc.totalAmount)}</b>${doc.financeTxnId ? ` · قيد الخزينة: ${esc(doc.financeTxnId)}` : ''}</div>
+                    </div>
+                    ${!logs.length ? '<p class="text-slate-400 text-center py-4">لا توجد حركات تدقيق مسجلة</p>' : `
+                    <div class="divide-y rounded-xl border bg-white">${logs.map(l => `<div class="p-2.5 space-y-0.5">
+                        <div class="flex justify-between gap-2"><b class="text-slate-900">${esc(l.action)}</b><span class="font-mono text-[10px] text-slate-400">${esc(String(l.at || '').replace('T', ' ').slice(0, 16))}</span></div>
+                        <div class="text-[11px] text-slate-600">بواسطة: <b>${esc(l.by || '—')}</b>${l.reason ? ` · السبب: <span class="text-brand-800">${esc(l.reason)}</span>` : ''}</div>
+                    </div>`).join('')}</div>`}
+                </div>`
+            });
+        }
+
+        function hrExportDisbursementCsv(id) {
+            const doc = hrDisbursements.find(d => d.id === id);
+            if (!doc) return;
+            const headers = ['م', 'الكود', 'اسم الموظف', 'القسم', 'المبلغ المستحق', 'الملاحظة', 'رقم السند', 'التاريخ'];
+            const rows = (doc.items || []).map((it, i) => [i + 1, it.empCode || '', it.name || '', HR_CAT_META(it.category).short, r2(it.amount), it.note || '', doc.voucherNo, doc.date]);
+            const csv = '\uFEFF' + [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const aEl = document.createElement('a');
+            aEl.href = url; aEl.download = `سند_مستحقات_${doc.voucherNo}.csv`;
+            document.body.appendChild(aEl); aEl.click(); document.body.removeChild(aEl);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast('تم تصدير السند إلى Excel/CSV ✓', 'success');
+        }
+
+        function hrPrintDisbursementVoucher(id) {
+            const doc = hrDisbursements.find(d => d.id === id);
+            if (!doc) return;
+            const tm = HR_DISB_TYPES[doc.disbType] || HR_DISB_TYPES.group_bonus;
+            const sm = HR_DISB_STATUS[doc.status] || HR_DISB_STATUS.pending_mgr;
+            const sysName = appData?.settings?.systemName || 'مؤسسة الرحمة';
+            const w = window.open('', '_blank', 'width=960,height=780');
+            if (!w) return toast('يرجى السماح بالنوافذ المنبثقة للطباعة', 'info');
+            w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>سند صرف مستحقات — ${esc(doc.voucherNo)}</title>
+                <style>
+                    @page{size:A4 portrait;margin:12mm}
+                    body{font-family:Tahoma,Arial,sans-serif;color:#0f172a;margin:0;padding:10px}
+                    .box{border:2px solid #0f172a;border-radius:10px;padding:16px}
+                    .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #cbd5e1;padding-bottom:10px;margin-bottom:12px}
+                    h2{margin:0 0 4px;font-size:18px}
+                    .meta{font-size:12px;color:#475569;line-height:1.7}
+                    table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+                    th,td{border:1px solid #94a3b8;padding:7px 8px;text-align:right}
+                    th{background:#f1f5f9;font-weight:bold}
+                    .sig-col{width:145px}
+                    .tot-row td{background:#ecfdf5;font-weight:bold;font-size:13px}
+                    .sigs{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:28px;text-align:center;font-size:12px}
+                    .sigs div{border-top:1px dashed #64748b;padding-top:6px}
+                    .badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:11px;font-weight:bold;border:1px solid #0f172a;background:#f8fafc}
+                </style></head><body><div class="box">
+                <div class="hdr">
+                    <div>
+                        <h2>${esc(sysName)} — سند صرف مستحقات الموظفين</h2>
+                        <div class="meta"><b>البند:</b> ${esc(tm.label)} · <b>العنوان:</b> ${esc(doc.title)}</div>
+                        <div class="meta"><b>التاريخ:</b> ${esc(doc.date)} · <b>دورة الشهر:</b> ${esc(doc.month)} · <b>طريقة الصرف:</b> ${esc(doc.payMethod)} · <b>المعالجة:</b> ${doc.payoutMode === 'separate' ? 'صرف منفصل خارج المرتب' : 'مُرحّل لمسير المرتب'}</div>
+                        ${doc.financeTxnId ? `<div class="meta"><b>رقم قيد الخزينة:</b> <span style="font-family:monospace">${esc(doc.financeTxnId)}</span></div>` : ''}
+                    </div>
+                    <div style="text-align:left">
+                        <div style="font-family:monospace;font-weight:bold;font-size:14px">${esc(doc.voucherNo)}</div>
+                        <div style="margin-top:6px"><span class="badge">${esc(sm.label)}</span></div>
+                    </div>
+                </div>
+                <table>
+                    <thead><tr>
+                        <th style="width:32px;text-align:center">م</th>
+                        <th>الكود</th>
+                        <th>اسم الموظف</th>
+                        <th>القسم</th>
+                        <th>المبلغ المستحق</th>
+                        <th>بيان / ملاحظة</th>
+                        <th class="sig-col">توقيع المستلم</th>
+                    </tr></thead>
+                    <tbody>
+                        ${(doc.items || []).map((it, idx) => `<tr>
+                            <td style="text-align:center">${idx + 1}</td>
+                            <td style="font-family:monospace">${esc(it.empCode || '—')}</td>
+                            <td><b>${esc(it.name)}</b></td>
+                            <td>${esc(HR_CAT_META(it.category).short)}</td>
+                            <td style="font-family:monospace;font-weight:bold">${fmtMoney(it.amount)}</td>
+                            <td>${esc(it.note || '—')}</td>
+                            <td class="sig-col" style="height:26px"></td>
+                        </tr>`).join('')}
+                        <tr class="tot-row">
+                            <td colspan="4" style="text-align:center">إجمالي سند صرف المستحقات (${doc.empCount} موظف)</td>
+                            <td colspan="3" style="font-family:monospace;font-size:15px">${fmtMoney(doc.totalAmount)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div class="sigs">
+                    <div><b>إعداد (HR)</b><br><span style="color:#64748b">${esc(doc.createdBy || '')}</span></div>
+                    <div><b>اعتماد المدير</b><br><span style="color:#64748b">${esc(doc.mgrApprovedBy || '')}</span></div>
+                    <div><b>الإدارة المالية / الخزينة</b><br><span style="color:#64748b">${esc(doc.finApprovedBy || doc.paidBy || '')}</span></div>
+                    <div><b>الاعتماد العام</b><br><span style="color:#64748b">&nbsp;</span></div>
+                </div>
+                </div><script>window.onload=()=>window.print()<\/script></body></html>`);
+            w.document.close();
+        }
+
+        function hrDisbursementsPageHtml(m) {
+            // Live Monthly Cash Outflow Control Dashboard ("مال يخرج لا يعود 🛡️")
+            const paidSalariesMonth = r2(Object.values(hrPayrolls[m]?.items || {}).filter(x => x && x.payStatus === 'paid').reduce((s, x) => s + numOr0(x.netSalary), 0));
+            const advOutMonth = r2(hrAdvances.filter(a => a && String(a.date || '').startsWith(m) && a.status !== 'rejected' && hrAdvanceIsApproved(a)).reduce((s, a) => s + numOr0(a.amount), 0));
+            const disbPaidMonth = r2(hrDisbursements.filter(d => d && d.month === m && d.status === 'paid' && d.payoutMode === 'separate').reduce((s, d) => s + numOr0(d.totalAmount), 0));
+            const disbPendingAmt = r2(hrDisbursements.filter(d => d && ['pending_mgr', 'pending_fin', 'approved'].includes(d.status)).reduce((s, d) => s + numOr0(d.totalAmount), 0));
+            const totalCashOut = r2(paidSalariesMonth + advOutMonth + disbPaidMonth);
+
+            const q = String(hrDisbFilter.q || '').trim().toLowerCase();
+            const list = hrDisbursements.filter(d => {
+                if (!d) return false;
+                if (hrDisbFilter.type !== 'all' && d.disbType !== hrDisbFilter.type) return false;
+                if (hrDisbFilter.status !== 'all' && d.status !== hrDisbFilter.status) return false;
+                if (q && !`${d.voucherNo} ${d.title} ${d.createdBy} ${(d.items || []).map(x => x.name).join(' ')}`.toLowerCase().includes(q)) return false;
+                return true;
+            });
+
+            return `<div class="space-y-4">
+                <!-- Cash Outflow Financial Control Bar -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div class="bg-slate-900 text-white rounded-2xl p-3.5 shadow">
+                        <div class="text-[11px] text-slate-300 font-bold"><i class="fa-solid fa-shield-halved text-emerald-400 me-1"></i>إجمالي المال الخارج فعلياً (${esc(hrMonthLabel(m))})</div>
+                        <div class="text-xl font-black font-mono text-emerald-300 mt-1">${fmtMoney(totalCashOut)}</div>
+                        <div class="text-[10px] text-slate-400">رواتب مصروفة + سلف + مستحقات منفصلة</div>
+                    </div>
+                    <div class="bg-white rounded-2xl border-2 border-emerald-200 p-3.5">
+                        <div class="text-[11px] text-emerald-800 font-bold">سندات مستحقات ومكافآت مصروفة</div>
+                        <div class="text-lg font-black font-mono text-emerald-900 mt-1">${fmtMoney(disbPaidMonth)}</div>
+                        <div class="text-[10px] text-slate-500">صرف نقدي منفصل عن المرتب</div>
+                    </div>
+                    <div class="bg-white rounded-2xl border-2 border-violet-200 p-3.5">
+                        <div class="text-[11px] text-violet-800 font-bold">سلف معتمدة خارجة هذا الشهر</div>
+                        <div class="text-lg font-black font-mono text-violet-900 mt-1">${fmtMoney(advOutMonth)}</div>
+                        <div class="text-[10px] text-slate-500">تُخصم تلقائياً وفق جدول الأقساط</div>
+                    </div>
+                    <div class="bg-amber-50 rounded-2xl border-2 border-amber-200 p-3.5">
+                        <div class="text-[11px] text-amber-900 font-bold">سندات بانتظار الاعتماد/الصرف</div>
+                        <div class="text-lg font-black font-mono text-amber-950 mt-1">${fmtMoney(disbPendingAmt)}</div>
+                        <div class="text-[10px] text-amber-800">محجوزة تحت المراجعة الرقابية</div>
+                    </div>
+                </div>
+
+                <!-- Action & Filter Bar -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            ${(hrCanMovements() || hrCanPayroll()) ? `<button type="button" onclick="openHrDisbursementModal()" class="px-4 py-2 rounded-xl bg-gradient-to-l from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-money-bill-trend-up me-1.5"></i>+ سند صرف مستحقات / مكافآت جماعية</button>` : ''}
+                            <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">دورة اعتماد ثلاثية: إعداد ← مدير ← مالية ← صرف وترحيل للخزينة 🔒</span>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input type="search" value="${esc(hrDisbFilter.q)}" oninput="hrDisbFilter.q=this.value;uiDebounce('hrDbQ',hrRepaint,120)" placeholder="بحث برقم السند، العنوان، أو اسم موظف داخل السند..." class="${INPUT_CLS} sm:col-span-6 text-xs">
+                        <select onchange="hrDisbFilter.type=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold">
+                            <option value="all">كل بنود الصرف</option>
+                            ${Object.entries(HR_DISB_TYPES).map(([k, v]) => `<option value="${k}" ${hrDisbFilter.type === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                        </select>
+                        <select onchange="hrDisbFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold">
+                            <option value="all">كل الحالات</option>
+                            ${Object.entries(HR_DISB_STATUS).map(([k, v]) => `<option value="${k}" ${hrDisbFilter.status === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+
+                ${!list.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+                    <i class="fa-solid fa-file-invoice-dollar text-4xl text-slate-300"></i>
+                    <p class="font-bold text-slate-600 text-sm">لا توجد سندات صرف مستحقات أو مكافآت جماعية بعد</p>
+                    <p class="text-xs text-slate-400">استخدم زر «+ سند صرف مستحقات / مكافآت جماعية» لصرف حوافز أو مكافآت جماعية أو عمولات برقابة مالية كاملة وسند توقيع A4.</p>
+                </div>` : `
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+                    <table class="w-full text-xs">
+                        <thead class="bg-slate-50 border-b text-slate-700 font-bold"><tr>
+                            <th class="p-3 text-start">رقم السند والعنوان</th>
+                            <th class="p-3 text-start">البند والمعالجة</th>
+                            <th class="p-3 text-center">الموظفين</th>
+                            <th class="p-3 text-start">الإجمالي</th>
+                            <th class="p-3 text-start">الحالة والاعتمادات</th>
+                            <th class="p-3 text-center">إجراءات الرقابة والصرف</th>
+                        </tr></thead>
+                        <tbody class="divide-y">${list.map(d => {
+                            const tm = HR_DISB_TYPES[d.disbType] || HR_DISB_TYPES.group_bonus;
+                            const sm = HR_DISB_STATUS[d.status] || HR_DISB_STATUS.pending_mgr;
+                            const did = esc(d.id);
+                            return `<tr class="hover:bg-slate-50">
+                                <td class="p-3">
+                                    <div class="font-black text-slate-900">${esc(d.title)}</div>
+                                    <div class="text-[11px] text-slate-500 font-mono">${esc(d.voucherNo)} · ${esc(d.date)} · دورة ${esc(d.month)}${d.financeTxnId ? ` · <span class="text-indigo-700 font-bold">خزينة ${esc(d.financeTxnId)}</span>` : ''}</div>
+                                </td>
+                                <td class="p-3">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${tm.cls}"><i class="fa-solid ${tm.ic} me-1"></i>${esc(tm.label)}</span>
+                                    <div class="text-[10px] text-slate-500 mt-0.5">${d.payoutMode === 'separate' ? 'صرف منفصل خارج المرتب 🔒' : 'مُرحّل لمسير المرتب'} · ${esc(d.payMethod)}</div>
+                                </td>
+                                <td class="p-3 text-center font-mono font-black">${d.empCount || (d.items || []).length}</td>
+                                <td class="p-3 font-mono font-black text-sm text-emerald-800 whitespace-nowrap">${fmtMoney(d.totalAmount)}</td>
+                                <td class="p-3">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${sm.cls}">${esc(sm.label)}</span>
+                                    <div class="text-[10px] text-slate-500 mt-0.5">${d.mgrApprovedBy ? `مدير: ${esc(d.mgrApprovedBy)}` : ''}${d.finApprovedBy ? ` · مالية: ${esc(d.finApprovedBy)}` : ''}${d.paidBy ? ` · صرف: ${esc(d.paidBy)}` : ''}</div>
+                                </td>
+                                <td class="p-3 text-center whitespace-nowrap"><div class="inline-flex flex-wrap justify-center gap-1">
+                                    ${d.status === 'pending_mgr' ? `<button type="button" onclick="hrActionDisbursement('${did}','mgr')" class="px-2 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-black cursor-pointer">اعتماد مدير ✓</button>` : ''}
+                                    ${(d.status === 'pending_fin' || d.status === 'pending_mgr') && hrCanPayroll() ? `<button type="button" onclick="hrActionDisbursement('${did}','fin')" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-black cursor-pointer">اعتماد مالية ✓</button>` : ''}
+                                    ${d.status === 'approved' && hrCanPayroll() ? `<button type="button" onclick="hrActionDisbursement('${did}','pay')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black cursor-pointer shadow-sm"><i class="fa-solid fa-money-bill-wave me-1"></i>صرف وترحيل ✓</button>` : ''}
+                                    <button type="button" onclick="hrPrintDisbursementVoucher('${did}')" title="طباعة سند الصرف للتوقيع A4" class="${BTN_ICON} text-slate-900 bg-slate-100 hover:bg-slate-200"><i class="fa-solid fa-print"></i></button>
+                                    <button type="button" onclick="hrExportDisbursementCsv('${did}')" title="تصدير Excel" class="${BTN_ICON} text-emerald-700 hover:bg-emerald-50"><i class="fa-solid fa-file-excel"></i></button>
+                                    <button type="button" onclick="openHrDisbAuditModal('${did}')" title="سجل الرقابة والتعديلات" class="${BTN_ICON} text-indigo-700 hover:bg-indigo-50"><i class="fa-solid fa-clock-rotate-left"></i></button>
+                                    ${hrCanEditVouchers() && (d.status !== 'paid' || isSystemAdmin()) ? `<button type="button" onclick="openHrDisbursementModal('${did}')" title="تعديل السند (لصاحب الصلاحية فقط)" class="${BTN_ICON} text-amber-700 hover:bg-amber-50"><i class="fa-solid fa-pen"></i></button>` : ''}
+                                    ${hrCanEditVouchers() && (d.status !== 'paid' || isSystemAdmin()) ? `<button type="button" onclick="hrDeleteDisbursement('${did}')" title="حذف السند (لصاحب الصلاحية فقط)" class="${BTN_ICON} text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                                </div></td>
+                            </tr>`;
+                        }).join('')}</tbody>
+                    </table>
+                </div>`}
+            </div>`;
+        }
+
+
         // ---- Main HR Workspace Renderer ----
         function hrBodyHtml() {
             if (hrPermDenied) {
@@ -22544,7 +23602,8 @@
                 leaves:      { title: 'إدارة الإجازات والأرصدة (Leave Management)', sub: 'سنوية، مرضية، عارضة، بدون راتب، رسمية + أنواع مخصصة ودورة اعتماد (موظف ← مدير ← HR ← الحضور)', ic: 'fa-umbrella-beach' },
                 incentives:  { title: 'حوافز الأقسام (نظام كل قسم)',      sub: 'كل قسم بنظام حوافزه المخصص وترحيل فوري إلى مرتب الشهر', ic: 'fa-calculator' },
                 movements:   { title: 'الحركات والسهرات والخصومات',       sub: 'تسجيل وتعديل أي حافز أو سهرة أو خصم بتاريخ اليوم داخل دورة الشهر', ic: 'fa-moon' },
-                advances:    { title: `السلف والقروض المالية (${hrAdvances.filter(a => a.status === 'active').length})`, sub: 'دورة اعتماد مزدوجة (المدير ← الإدارة المالية) وربط تلقائي بكشف الراتب بعد الاعتماد', ic: 'fa-hand-holding-dollar' },
+                advances:    { title: `السلف والقروض وسندات منتصف الشهر (${hrAdvances.filter(a => a.status === 'active').length})`, sub: 'سندات السلف الجماعية، جدول مضغوط لـ +120 موظف، كاشف التكرار، وتعديل وحذف السندات لصاحب الصلاحية فقط', ic: 'fa-hand-holding-dollar' },
+                disbursements:{ title: `صرف مستحقات الموظفين والحوافز الجماعية (${hrDisbursements.length})`, sub: 'سندات الحوافز والمكافآت الجماعية والعمولات والبدلات — دورة اعتماد ثلاثية، منع الصرف المكرر، وترحيل للخزينة', ic: 'fa-money-bill-trend-up' },
                 rewards:     { title: 'المكافآت والجزاءات بالمرفقات',     sub: 'مكافآت الأداء والاستثنائية والمبيعات، الإنذارات الشفهية والكتابية والجزاءات المالية والمخالفات', ic: 'fa-trophy' },
                 drivers:     { title: 'قسم السائقين وربط أسطول السيارات', sub: 'رخص القيادة وتنبيهات انتهائها، الربط المباشر بأسطول النظام، العهد والمخالفات والحوادث والمصروفات', ic: 'fa-truck-fast' },
                 requests:    { title: 'مركز طلبات الموظفين (Employee Requests)', sub: 'إجازة، سلفة، استئذان، مأمورية، تعديل بيانات، شهادات راتب وخبرة، شكاوى واقتراحات بسجل إجراءات كامل', ic: 'fa-inbox' },
@@ -22559,14 +23618,14 @@
             const deptOnly = hrCanDeptMgr() && !hrCanPayroll() && !hrCanEmployees() && !isSystemAdmin();
             const allowedMgrTabs = new Set(['hub', 'reports']);
             if (finOnly) {
-                ['payroll', 'closing', 'advances', 'movements', 'incentives'].forEach(t => allowedMgrTabs.add(t));
+                ['payroll', 'closing', 'advances', 'disbursements', 'movements', 'incentives'].forEach(t => allowedMgrTabs.add(t));
             } else if (deptOnly) {
                 ['employees', 'emp_profile', 'org', 'attendance', 'leaves', 'rewards', 'drivers', 'requests', 'performance'].forEach(t => allowedMgrTabs.add(t));
             } else {
                 ['closing', 'employees', 'emp_profile', 'org', 'leaves', 'rewards', 'drivers', 'requests', 'performance'].forEach(t => allowedMgrTabs.add(t));
                 if (hrCanAttendance() || can('hr.view')) allowedMgrTabs.add('attendance');
                 if (hrCanMovements() || can('hr.view')) { allowedMgrTabs.add('incentives'); allowedMgrTabs.add('movements'); }
-                if (hrCanMovements() || hrCanPayroll() || can('hr.view')) allowedMgrTabs.add('advances');
+                if (hrCanMovements() || hrCanPayroll() || can('hr.view')) { allowedMgrTabs.add('advances'); allowedMgrTabs.add('disbursements'); }
                 if (hrCanPayroll() || can('hr.view')) allowedMgrTabs.add('payroll');
                 if (hrCanSettings()) allowedMgrTabs.add('settings');
             }
@@ -22593,14 +23652,21 @@
                         ${(!deptOnly && hrTab !== 'closing') ? `<button type="button" onclick="hrTab='closing';hrClosingStep=1;hrRepaint()" class="px-4 py-2 rounded-xl bg-gradient-to-l from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white text-xs font-black cursor-pointer shadow"><i class="fa-solid fa-briefcase me-1.5"></i>تقفيل المرتبات</button>` : ''}
                     </div>` : ''}
                 </div>
-                <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
-                    <span class="text-slate-500 font-bold shrink-0">الدورات:</span>
-                    ${knownMonths.slice(0, 7).map(km => {
-                        const isLk = hrPayrolls[km]?.status === 'locked';
-                        const active = km === m;
-                        return `<button type="button" onclick="hrSetMonth('${esc(km)}')" class="px-2.5 py-1 rounded-lg font-bold whitespace-nowrap cursor-pointer border ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'}">${esc(hrMonthLabel(km))}${isLk ? ' ✓' : ''}</button>`;
-                    }).join('')}
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
+                        <span class="text-slate-500 font-bold shrink-0">الدورات:</span>
+                        ${knownMonths.slice(0, 7).map(km => {
+                            const isLk = hrPayrolls[km]?.status === 'locked';
+                            const active = km === m;
+                            return `<button type="button" onclick="hrSetMonth('${esc(km)}')" class="px-2.5 py-1 rounded-lg font-bold whitespace-nowrap cursor-pointer border ${active ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'}">${esc(hrMonthLabel(km))}${isLk ? ' ✓' : ''}</button>`;
+                        }).join('')}
+                    </div>
+                    ${isMgr ? `<div class="relative flex-1 min-w-[200px] max-w-xs">
+                        <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                        <input type="search" value="${esc(hrQuickSearchQ)}" oninput="hrQuickSearchQ=this.value;uiDebounce('hrQJ',hrRepaint,120)" placeholder="بحث سريع عن موظف (الاسم / الكود / البصمة)..." class="${INPUT_CLS} !py-1 !ps-7 !pe-2 text-xs">
+                    </div>` : ''}
                 </div>
+                ${isMgr ? hrQuickJumpDropdownHtml(m) : ''}
             </div>`;
 
             // Top Executive KPIs (Shown on Hub Dashboard only for clean dedicated sub-pages!)
@@ -22822,6 +23888,10 @@
             // TAB 4: DUAL-APPROVAL ADVANCES / LOANS (ONYX Pro Part 2)
             else if (hrTab === 'advances') {
                 panel = hrAdvancesPageHtml(m);
+            }
+            // TAB: EMPLOYEE DISBURSEMENTS & GROUP INCENTIVES (Financial Control Shield)
+            else if (hrTab === 'disbursements') {
+                panel = hrDisbursementsPageHtml(m);
             }
             // TAB: LEAVE MANAGEMENT
             else if (hrTab === 'leaves') {
@@ -34752,5 +35822,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62bc790f853e1e0',t:'MTc5NjA2MTkxOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62bc790f853e1e0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a62c02e88eb59620',t:'MTc5NjA2NDM0OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a62c02e88eb59620',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
