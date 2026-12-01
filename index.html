@@ -16981,13 +16981,21 @@
                             ${field('بدل سكن / وجبات', `<input name="allowHousing" type="number" step="any" min="0" value="${numOr0(e.allowHousing)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('بدل طبيعة عمل / أخرى', `<input name="allowNature" type="number" step="any" min="0" value="${numOr0(e.allowNature)}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('نظام الوردية / الشيفت', `<select id="hrEmpShiftKeySel" name="shiftKey" onchange="hrEmpShiftPresetChanged()" class="${INPUT_CLS}">${Object.entries(HR_SHIFTS).map(([k, o]) => `<option value="${k}" ${(e.shiftKey || 'showroom') === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
-                            ${field('وقت الحضور الرسمي', `<input id="hrEmpShiftStartInp" name="shiftStart" type="time" value="${esc(hrEmpShiftStart(e))}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
-                            ${field('وقت الانصراف الرسمي', `<input id="hrEmpShiftEndInp" name="shiftEnd" type="time" value="${esc(hrEmpShiftEnd(e))}" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('وقت الحضور الرسمي', `<input id="hrEmpShiftStartInp" name="shiftStart" type="time" value="${esc(hrEmpShiftStart(e))}" oninput="hrEmpShiftLivePreview()" onchange="hrEmpShiftLivePreview()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
+                            ${field('وقت الانصراف الرسمي (24س: 10م = 22:00)', `<input id="hrEmpShiftEndInp" name="shiftEnd" type="time" value="${esc(hrEmpShiftEnd(e))}" oninput="hrEmpShiftLivePreview()" onchange="hrEmpShiftLivePreview()" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('يوم الراحة الأسبوعية', `<select name="weeklyOffDay" class="${INPUT_CLS}"><option value="" ${!e.weeklyOffDay ? 'selected' : ''}>— بدون يوم ثابت —</option>${HR_WEEKDAYS.map(day => `<option value="${day}" ${(e.weeklyOffDay || '') === day ? 'selected' : ''}>${day}</option>`).join('')}</select>`)}
                             ${field('عدد أيام العمل / شهر *', `<input name="workDaysPerMonth" type="number" step="1" min="1" max="31" required value="${hrEmpWorkDays(e)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                            ${field('عدد ساعات العمل / يوم *', `<input id="hrEmpWorkHrsInp" name="workHoursPerDay" type="number" step="0.5" min="1" max="24" required value="${hrEmpWorkHours(e)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                            ${field('عدد ساعات العمل / يوم *', `<input id="hrEmpWorkHrsInp" name="workHoursPerDay" type="number" step="0.5" min="1" max="24" required value="${hrEmpWorkHours(e)}" oninput="hrEmpShiftLivePreview()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
                             ${field('أجر اليوم اليدوي (0 = تلقائي)', `<input name="dailyRateOverride" type="number" step="any" min="0" value="${numOr0(e.dailyRateOverride)}" placeholder="0 = تلقائي" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                         </div>
+                        <div id="hrEmpShiftPreview">${(() => {
+                            const s = hrEmpShiftStart(e), en = hrEmpShiftEnd(e), wh = hrEmpWorkHours(e);
+                            const chk = hrCheckShiftSanity(s, en, wh);
+                            return `<div class="rounded-xl px-3 py-2 text-[11px] border ${chk.ok ? 'bg-white border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'} flex flex-wrap items-center justify-between gap-2">
+                                <span><i class="fa-solid ${chk.ok ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-rose-600'} me-1"></i>${chk.ok ? `الدوام: <b>من ${esc(hrFmtTime12(s))} إلى ${esc(hrFmtTime12(en))}</b> (${chk.spanHours} ساعة)` : `<b>${esc(chk.warning)}</b>`}</span>
+                                ${chk.suggestedEnd ? `<button type="button" onclick="el('hrEmpShiftEndInp').value='${esc(chk.suggestedEnd)}';el('hrEmpWorkHrsInp').value=${chk.suggestedHours};hrEmpShiftLivePreview()" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer">تصحيح إلى ${esc(chk.suggestedEnd)} (${chk.suggestedHours}س) ✓</button>` : ''}
+                            </div>`;
+                        })()}</div>
                     </div>
 
                     <!-- Dynamic Section: Sales Reps Only -->
@@ -17907,17 +17915,26 @@
                 ? (numOr0(cur.absentDays) > 0 ? numOr0(cur.absentDays) : (numOr0(hrConfig.absentUnexcusedMult) || 2))
                 : (initStatus === 'absent_excused' ? (numOr0(cur.absentDays) > 0 ? numOr0(cur.absentDays) : (numOr0(hrConfig.absentExcusedMult) || 1)) : 0);
 
+            const offS = hrEmpShiftStart(emp);
+            const offE = hrEmpShiftEnd(emp);
+            const offH = hrEmpWorkHours(emp);
+            const shiftChk = hrCheckShiftSanity(offS, offE, offH);
+
             openModal({
                 title: `سجل الحضور والانصراف ليوم ${fmtDateAr(d)} — ${esc(emp.name)}`,
                 size: 'lg',
                 submitText: 'حفظ سجل اليوم ✓',
                 body: `<div class="space-y-3">
                     <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 text-xs flex flex-wrap justify-between gap-2">
-                        <span>الدوام الرسمي: <b class="font-mono">${esc(hrEmpShiftStart(emp))} — ${esc(hrEmpShiftEnd(emp))}</b> (${hrEmpWorkHours(emp)}س)</span>
+                        <span>الدوام الرسمي: <b class="text-brand-800">من ${esc(hrFmtTime12(offS))} إلى ${esc(hrFmtTime12(offE))}</b> (${offH}س)</span>
                         <span>أجر اليوم: <b>${fmtMoney(daily)}</b></span>
                         <span>بدون إذن افتراضي (×${hrConfig.absentUnexcusedMult || 2}): <b class="text-rose-700">${fmtMoney(r2(daily * (hrConfig.absentUnexcusedMult || 2)))}</b></span>
                         ${allowNight ? `<span>السهرة: <b class="text-indigo-700">${fmtMoney(nRate)}</b></span>` : ''}
                     </div>
+                    ${!shiftChk.ok ? `<div class="rounded-xl bg-rose-50 border-2 border-rose-300 p-3 text-xs text-rose-950 flex flex-wrap items-center justify-between gap-2">
+                        <span><i class="fa-solid fa-triangle-exclamation text-rose-600 me-1"></i><b>${esc(shiftChk.warning)}</b></span>
+                        ${shiftChk.suggestedEnd ? `<button type="button" onclick="hrQuickFixEmpShift('${esc(empId)}','${esc(offS)}','${esc(shiftChk.suggestedEnd)}',${shiftChk.suggestedHours},'${esc(m)}','${esc(d)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer shadow-sm">تصحيح الدوام إلى ${esc(shiftChk.suggestedEnd)} (${shiftChk.suggestedHours}س) وإعادة حساب الشهر ✓</button>` : `<button type="button" onclick="hrQuickFixEmpShift('${esc(empId)}','${esc(offS)}','${esc(offE)}',${shiftChk.spanHours},'${esc(m)}','${esc(d)}')" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-black cursor-pointer">ضبط ساعات العمل إلى ${shiftChk.spanHours}س وإعادة الحساب</button>`}
+                    </div>` : ''}
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         ${field('حالة الحضور لليوم *', `<select id="hrAttStSel" name="status" onchange="hrAttModalRecalc('${esc(empId)}', true)" class="${INPUT_CLS} font-bold">${Object.entries(HR_ATT_STATUS).map(([k, o]) => `<option value="${k}" ${initStatus === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
                         ${field('وقت تسجيل الحضور الفعلي', `<input id="hrAttInInp" name="checkIn" type="time" value="${esc(cur.checkIn || '')}" oninput="hrAttModalTimesChanged('${esc(empId)}')" dir="ltr" class="${INPUT_CLS} font-mono font-bold text-emerald-700">`)}
@@ -17995,6 +18012,8 @@
                         ...cur,
                         id: recId, empId, date: d, month: m, status,
                         checkIn, checkOut,
+                        autoClosedIn: (checkIn === (cur.checkIn || '')) ? !!cur.autoClosedIn : false,
+                        autoClosedOut: (checkOut === (cur.checkOut || '')) ? !!cur.autoClosedOut : false,
                         officialStart: hrEmpShiftStart(emp), officialEnd: hrEmpShiftEnd(emp),
                         lateMins, earlyLeaveMins, actualWorkHours, overtimeHours,
                         permissionMins, permissionReason, missionLocation,
@@ -18006,7 +18025,7 @@
                         note: autoAbsNote,
                         updatedAt: new Date().toISOString(), by: currentUser()?.name || ''
                     };
-                    rtdb.ref(`hrAttendance/${m}/${recId}`).set(obj).then(() => {
+                    rtdb.ref(`hrAttendance/${m}/${recId}`).set(hrSanitizeForFb(obj)).then(() => {
                         if (!hrAttByMonth[m]) hrAttByMonth[m] = {};
                         hrAttByMonth[m][recId] = obj;
                         if (obj.status === 'absent_unexcused' || obj.status === 'absent_excused') {
@@ -18015,6 +18034,7 @@
                             hrLogEmpHistory(empId, 'lateness', `تأخير حضور (${numOr0(obj.lateMins)} دقيقة) يوم ${d}`, `دخول: ${obj.checkIn || '—'}${obj.note ? ' · ' + obj.note : ''}`, obj.deduction > 0 ? `خصم ${fmtMoney(obj.deduction)}` : '');
                         }
                         hrSyncEmployeeSelf(empId, m);
+                        hrCacheSave();
                         hrRepaint();
                         toast(`تم حفظ سجل ${emp.name} ليوم ${fmtDateAr(d)} ✓`, 'success');
                     }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
@@ -18027,11 +18047,18 @@
         function hrAttModalTimesChanged(empId) {
             const emp = hrEmployees.find(x => x.id === empId);
             if (!emp) return;
-            const mt = hrComputeAttMetrics(emp, el('hrAttInInp')?.value || '', el('hrAttOutInp')?.value || '');
-            if (el('hrAttLateInp')) el('hrAttLateInp').value = mt.lateMins;
-            if (el('hrAttEarlyInp')) el('hrAttEarlyInp').value = mt.earlyLeaveMins;
+            const ci = el('hrAttInInp')?.value || '';
+            const co = el('hrAttOutInp')?.value || '';
+            const mt = hrComputeAttMetrics(emp, ci, co);
+            const grace = Math.max(0, Math.round(numOr0(hrDeptLateRule(emp).graceMinutes)));
+            if (el('hrAttLateInp')) el('hrAttLateInp').value = mt.lateMins > grace ? mt.lateMins : 0;
+            if (el('hrAttEarlyInp')) el('hrAttEarlyInp').value = mt.earlyLeaveMins > grace ? mt.earlyLeaveMins : 0;
             if (el('hrAttActHrsInp')) el('hrAttActHrsInp').value = mt.actualWorkHours;
             if (el('hrAttOtHrsInp')) el('hrAttOtHrsInp').value = mt.overtimeHours;
+            const stSel = el('hrAttStSel');
+            if (stSel && ['present', 'late', 'early_leave'].includes(stSel.value)) {
+                stSel.value = mt.lateMins > grace ? 'late' : (mt.earlyLeaveMins > grace ? 'early_leave' : 'present');
+            }
             hrAttModalRecalc(empId, false);
         }
 
@@ -19886,10 +19913,17 @@
                 const approvedDedTot = r2(empAtts.filter(a => numOr0(a.deduction) > 0 && hrAttDedIsApproved(a, emp)).reduce((s, a) => s + numOr0(a.deduction), 0));
                 const pendingDedTot = r2(empAtts.filter(a => numOr0(a.deduction) > 0 && !hrAttDedIsApproved(a, emp)).reduce((s, a) => s + numOr0(a.deduction), 0));
 
+                const offS = hrEmpShiftStart(emp), offE = hrEmpShiftEnd(emp), offH = hrEmpWorkHours(emp);
+                const shChk = hrCheckShiftSanity(offS, offE, offH);
+
                 subHtml = `<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                    ${!shChk.ok ? `<div class="rounded-xl bg-rose-50 border-2 border-rose-300 p-3 text-xs text-rose-950 flex flex-wrap items-center justify-between gap-2">
+                        <span><i class="fa-solid fa-triangle-exclamation text-rose-600 me-1"></i><b>${esc(shChk.warning)}</b></span>
+                        ${shChk.suggestedEnd ? `<button type="button" onclick="hrQuickFixEmpShift('${eid}','${esc(offS)}','${esc(shChk.suggestedEnd)}',${shChk.suggestedHours},'${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer shadow-sm">تصحيح الدوام إلى ${esc(shChk.suggestedEnd)} (${shChk.suggestedHours}س) وإعادة حساب الشهر ✓</button>` : `<button type="button" onclick="hrQuickFixEmpShift('${eid}','${esc(offS)}','${esc(offE)}',${shChk.spanHours},'${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-black cursor-pointer">ضبط الساعات إلى ${shChk.spanHours}س وإعادة الحساب</button>`}
+                    </div>` : ''}
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="space-y-0.5">
-                            <div class="text-xs font-black text-slate-900">كشف حضور وانصراف جميع أيام شهر ${esc(hrMonthLabel(m))} (${daysInMo} يوم) — دوام: <span class="font-mono text-brand-700">${esc(hrEmpShiftStart(emp))} - ${esc(hrEmpShiftEnd(emp))}</span></div>
+                            <div class="text-xs font-black text-slate-900">كشف حضور وانصراف جميع أيام شهر ${esc(hrMonthLabel(m))} (${daysInMo} يوم) — دوام: <span class="text-brand-700">من ${esc(hrFmtTime12(offS))} إلى ${esc(hrFmtTime12(offE))} (${offH}س)</span></div>
                             <div class="text-[11px] text-slate-600 flex flex-wrap gap-2">
                                 <span>حضور: <b class="text-emerald-700">${calc.presentDays}</b></span>
                                 <span>تأخير: <b class="text-amber-700">${calc.lateMinsTotal} د</b></span>
@@ -19900,6 +19934,7 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5">
                             <button type="button" onclick="hrEmpAttShowAllDays=!hrEmpAttShowAllDays;hrRepaint()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black cursor-pointer">${hrEmpAttShowAllDays ? 'عرض الأيام المرصودة فقط' : `عرض كل أيام الشهر (${daysInMo})`}</button>
+                            ${(hrCanAttendance() || hrCanEmployees()) && empAtts.length ? `<button type="button" onclick="hrRecalcEmpMonthAtt('${eid}','${esc(m)}')" class="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 text-[11px] font-black cursor-pointer" title="إعادة حساب تأخيرات وساعات كل أيام الشهر حسب مواعيد دوام الموظف"><i class="fa-solid fa-rotate me-1"></i>إعادة حساب الشهر</button>` : ''}
                             ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',true)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer shadow-sm"><i class="fa-solid fa-check-double me-1"></i>اعتماد بصمة الشهر للمرتب ✓</button>` : ''}
                             ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',false)" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-black cursor-pointer" title="تعليق خصومات البصمة لحين المراجعة">تعليق الخصومات</button>` : ''}
                             ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-fingerprint me-1"></i>استيراد بصمة</button>` : ''}
@@ -20417,6 +20452,157 @@
             endEl.value = d.toISOString().slice(0, 10);
         }
 
+        function hrFmtTime12(hhmm) {
+            const s = String(hhmm || '').trim();
+            const m = s.match(/^(\d{1,2}):(\d{2})/);
+            if (!m) return s || '—';
+            let h = parseInt(m[1], 10);
+            const mm = m[2];
+            const suf = h >= 12 ? 'م' : 'ص';
+            const h12 = (h % 12) === 0 ? 12 : (h % 12);
+            return `${h12}:${mm} ${suf} (${String(h).padStart(2, '0')}:${mm})`;
+        }
+
+        function hrCheckShiftSanity(startStr, endStr, workHrs = 0) {
+            const sM = hrTimeToMins(startStr);
+            const eM = hrTimeToMins(endStr);
+            if (sM === null || eM === null) return { ok: true, spanHours: workHrs || 0, warning: '', suggestedEnd: '' };
+            let diff = eM - sM;
+            const crossesMidnight = diff <= 0;
+            if (diff <= 0) diff += 1440;
+            const spanHours = r2(diff / 60);
+            // Detect AM/PM mistake: e.g. start 13:00 and end 10:00 (21h!) when user meant 22:00 (9h)
+            if (crossesMidnight && eM < 12 * 60 && sM >= 6 * 60 && spanHours >= 14) {
+                const pmEndM = eM + 12 * 60;
+                const pmDiff = pmEndM - sM;
+                if (pmDiff > 0 && pmDiff <= 14 * 60) {
+                    const sugH = String(Math.floor(pmEndM / 60)).padStart(2, '0');
+                    const sugMin = String(pmEndM % 60).padStart(2, '0');
+                    const suggestedEnd = `${sugH}:${sugMin}`;
+                    const sugHours = r2(pmDiff / 60);
+                    return {
+                        ok: false, spanHours, suggestedEnd, suggestedHours: sugHours,
+                        warning: `خطأ شائع في التوقيت: وقت الانصراف «${endStr}» يعني ${hrFmtTime12(endStr)} (أي مدة الشيفت ${spanHours} ساعة لليوم التالي!) — هل تقصد ${hrFmtTime12(suggestedEnd)} (${sugHours} ساعات)؟`
+                    };
+                }
+            }
+            if (workHrs > 0 && Math.abs(spanHours - workHrs) >= 2) {
+                return {
+                    ok: false, spanHours, suggestedEnd: '', suggestedHours: spanHours,
+                    warning: `تنبيه: الفرق بين بداية الدوام (${hrFmtTime12(startStr)}) ونهايته (${hrFmtTime12(endStr)}) هو ${spanHours} ساعة، بينما «ساعات العمل الرسمية» المسجلة للموظف هي ${workHrs} ساعة.`
+                };
+            }
+            return { ok: true, spanHours, warning: '', suggestedEnd: '' };
+        }
+
+        function hrEmpShiftLivePreview() {
+            const box = el('hrEmpShiftPreview');
+            if (!box) return;
+            const s = el('hrEmpShiftStartInp')?.value || '';
+            const e = el('hrEmpShiftEndInp')?.value || '';
+            const h = numOr0(el('hrEmpWorkHrsInp')?.value);
+            const chk = hrCheckShiftSanity(s, e, h);
+            box.innerHTML = `<div class="rounded-xl px-3 py-2 text-[11px] border ${chk.ok ? 'bg-white border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'} flex flex-wrap items-center justify-between gap-2">
+                <span><i class="fa-solid ${chk.ok ? 'fa-circle-check text-emerald-600' : 'fa-triangle-exclamation text-rose-600'} me-1"></i>
+                    ${chk.ok ? `الدوام: <b>من ${esc(hrFmtTime12(s))} إلى ${esc(hrFmtTime12(e))}</b> (${chk.spanHours} ساعة)` : `<b>${esc(chk.warning)}</b>`}
+                </span>
+                ${chk.suggestedEnd ? `<button type="button" onclick="el('hrEmpShiftEndInp').value='${esc(chk.suggestedEnd)}';el('hrEmpWorkHrsInp').value=${chk.suggestedHours};hrEmpShiftLivePreview()" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black cursor-pointer">تصحيح إلى ${esc(chk.suggestedEnd)} (${chk.suggestedHours}س) ✓</button>` : (!chk.ok && chk.spanHours > 0 ? `<button type="button" onclick="el('hrEmpWorkHrsInp').value=${chk.spanHours};hrEmpShiftLivePreview()" class="px-2 py-0.5 rounded-lg bg-amber-600 text-white font-black cursor-pointer">ضبط ساعات العمل إلى ${chk.spanHours}س</button>` : '')}
+            </div>`;
+        }
+
+        function hrQuickFixEmpShift(empId, newStart, newEnd, newHrs, ym = hrCurMonth(), reopenDate = '') {
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return;
+            const patch = { shiftStart: newStart, shiftEnd: newEnd, workHoursPerDay: r2(numOr0(newHrs) || 9), updatedAt: new Date().toISOString() };
+            rtdb.ref(`hrEmployees/${empId}`).update(patch).then(() => {
+                Object.assign(emp, patch);
+                hrRecalcEmpMonthAtt(empId, ym, () => {
+                    if (reopenDate) openHrAttendanceDetailModal(empId, reopenDate);
+                });
+            }).catch(err => toast('تعذر تحديث الدوام: ' + (err?.message || ''), 'error'));
+        }
+
+        function hrRecalcEmpMonthAtt(empId, ym = hrCurMonth(), afterCb = null) {
+            if (!hrCanAttendance() && !hrCanEmployees()) return toast('ليس لديك صلاحية إعادة حساب الحضور', 'error');
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return;
+            const map = hrAttByMonth[ym] || {};
+            const updates = {};
+            const now = new Date().toISOString();
+            const by = currentUser()?.name || '';
+            const offStart = hrEmpShiftStart(emp);
+            const offEnd = hrEmpShiftEnd(emp);
+            const grace = Math.max(0, Math.round(numOr0(hrDeptLateRule(emp).graceMinutes)));
+            let cnt = 0;
+
+            Object.values(map).forEach(r => {
+                if (!r || r.empId !== empId) return;
+                // Skip manual non-attendance days (absences/leaves/day_off/holidays)
+                if (['absent_excused', 'absent_unexcused', 'sick', 'paid_leave', 'unpaid_leave', 'day_off', 'public_holiday', 'mission', 'special'].includes(r.status)) return;
+                let ci = r.checkIn || '';
+                let co = r.checkOut || '';
+                let acIn = !!r.autoClosedIn;
+                let acOut = !!r.autoClosedOut;
+                if (!ci && !co) return;
+
+                // Re-evaluate single-punch auto-closed records against the corrected shift!
+                if (acIn || acOut) {
+                    const realPunch = acIn ? co : ci;
+                    if (realPunch) {
+                        const sM = hrTimeToMins(offStart);
+                        let eM = hrTimeToMins(offEnd);
+                        if (sM !== null && eM !== null && eM <= sM) eM += 1440;
+                        const pM = hrTimeToMins(realPunch);
+                        const midM = (sM !== null && eM !== null) ? Math.floor((sM + eM) / 2) : (13 * 60);
+                        if (pM !== null && pM > midM) {
+                            ci = offStart; co = realPunch; acIn = true; acOut = false;
+                        } else {
+                            ci = realPunch; co = offEnd; acIn = false; acOut = true;
+                        }
+                    }
+                }
+
+                const mt = hrComputeAttMetrics(emp, ci, co);
+                const isLate = mt.lateMins > grace;
+                const isEarly = !isLate && mt.earlyLeaveMins > grace;
+                const stAuto = isLate ? 'late' : (isEarly ? 'early_leave' : 'present');
+                const ded = isLate ? hrCalcLateDeduction(emp, mt.lateMins) : (isEarly ? r2(hrMinuteRate(emp) * mt.earlyLeaveMins) : 0);
+                const updated = {
+                    ...r,
+                    checkIn: ci, checkOut: co,
+                    autoClosedIn: acIn, autoClosedOut: acOut,
+                    officialStart: offStart, officialEnd: offEnd,
+                    status: stAuto,
+                    lateMins: isLate ? mt.lateMins : 0,
+                    earlyLeaveMins: mt.earlyLeaveMins,
+                    actualWorkHours: mt.actualWorkHours,
+                    overtimeHours: mt.overtimeHours,
+                    deduction: ded,
+                    updatedAt: now, by
+                };
+                updates[`hrAttendance/${ym}/${r.id}`] = updated;
+                hrAttByMonth[ym][r.id] = updated;
+                cnt++;
+            });
+
+            if (!cnt) {
+                toast(`تم تحديث دوام ${emp.name} (${hrFmtTime12(offStart)} ← ${hrFmtTime12(offEnd)})`, 'success');
+                hrRepaint();
+                if (afterCb) afterCb();
+                return;
+            }
+            hrSafeBatchUpdate(updates, 80).then(res => {
+                if (res.okCount === 0 && res.failCount > 0) {
+                    return toast('تعذر حفظ إعادة الحساب: ' + (res.lastError?.code || res.lastError?.message || ''), 'error');
+                }
+                hrSyncEmployeeSelf(empId, ym);
+                hrCacheSave();
+                hrRepaint();
+                toast(`تم إعادة حساب ${cnt} يوم لـ ${emp.name} وفق الدوام (${offStart} - ${offEnd}) بنجاح ✓`, 'success');
+                if (afterCb) afterCb();
+            }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
+        }
+
         function hrComputeAttMetrics(emp, checkIn, checkOut, cfg = hrConfig) {
             const officialStart = hrEmpShiftStart(emp);
             const officialEnd = hrEmpShiftEnd(emp);
@@ -20427,12 +20613,17 @@
             const outM = hrTimeToMins(checkOut);
 
             let lateMins = 0, earlyLeaveMins = 0, actualWorkHours = 0, overtimeHours = 0;
-            if (sM !== null && inM !== null && inM > sM) {
-                lateMins = inM - sM;
+            if (sM !== null && inM !== null) {
+                let inDiff = inM - sM;
+                // Handle night shift starting near midnight if employee arrives early after midnight
+                if (inDiff < -720) inDiff += 1440;
+                if (inDiff > 0) lateMins = inDiff;
             }
             if (eM !== null && outM !== null) {
                 const effEnd = (sM !== null && eM <= sM) ? eM + 1440 : eM;
-                const effOut = (inM !== null && outM < inM) ? outM + 1440 : outM;
+                let effOut = outM;
+                if (inM !== null && outM < inM) effOut += 1440;
+                else if (sM !== null && eM <= sM && outM < sM) effOut += 1440;
                 if (effOut < effEnd) earlyLeaveMins = effEnd - effOut;
             }
             if (inM !== null && outM !== null) {
@@ -36786,5 +36977,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6323ebdee2fe289',t:'MTc5NjEyOTcxNA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6323ebdee2fe289',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a632475cee02e27d',t:'MTc5NjEzMDA2Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a632475cee02e27d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
