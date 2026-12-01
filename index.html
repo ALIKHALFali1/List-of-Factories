@@ -4998,22 +4998,22 @@
         let modalCloseTimer = null;
         function openModal({ title, body, submitText = 'حفظ', onSubmit = null, danger = false, size = 'md', onOpen = null }) {
             clearTimeout(modalCloseTimer); modalCloseTimer = null;
-            const sizes = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl' };
+            const sizes = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-3xl', xl: 'max-w-5xl' };
             modalSubmit = onSubmit;
             modalSeq++;
             el('modalHost').innerHTML = `
-                <div id="modalBackdrop" class="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+                <div id="modalBackdrop" class="fixed inset-0 z-[60] bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
                      onclick="if (event.target === this) closeModal()">
-                    <form id="modalForm" class="modal-panel bg-white rounded-2xl w-full max-w-full ${sizes[size]} shadow-2xl border border-slate-100 flex flex-col overflow-hidden"
+                    <form id="modalForm" class="modal-panel bg-white text-slate-900 rounded-2xl w-full max-w-full ${sizes[size] || sizes.md} shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
                           ${onSubmit ? 'onsubmit="submitModal(event)"' : 'onsubmit="event.preventDefault()"'}>
-                        <div class="flex justify-between items-center gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 shrink-0">
+                        <div class="flex justify-between items-center gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white shrink-0">
                             <h3 class="text-base sm:text-lg font-bold text-slate-800 min-w-0 break-words">${title}</h3>
                             <button type="button" onclick="closeModal()" aria-label="إغلاق" class="${BTN_ICON} shrink-0 text-slate-400 hover:text-slate-600 hover:bg-slate-100">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </div>
-                        <div class="px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-w-0">${body}</div>
-                        <div class="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end shrink-0 bg-white">
+                        <div class="px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-w-0 bg-white">${body}</div>
+                        <div class="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end shrink-0 bg-white">
                             <button type="button" onclick="closeModal()" class="${BTN_SECONDARY} w-full sm:w-auto">إغلاق</button>
                             ${onSubmit ? `<button type="submit" class="${BTN_PRIMARY} w-full sm:w-auto ${danger ? '!bg-rose-600 hover:!bg-rose-700' : ''}">${submitText}</button>` : ''}
                         </div>
@@ -15548,9 +15548,10 @@
 
             if (focusSnap) {
                 try {
+                    const _cssEsc = s => (typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function') ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&');
                     let target = null;
-                    if (focusSnap.id) target = box.querySelector('#' + CSS.escape(focusSnap.id));
-                    if (!target && focusSnap.focusKey) target = box.querySelector(`[data-hr-focus="${CSS.escape(focusSnap.focusKey)}"]`);
+                    if (focusSnap.id) target = box.querySelector('#' + _cssEsc(focusSnap.id));
+                    if (!target && focusSnap.focusKey) target = box.querySelector(`[data-hr-focus="${_cssEsc(focusSnap.focusKey)}"]`);
                     if (!target && focusSnap.oninputAttr) {
                         const cands = box.querySelectorAll(focusSnap.tag);
                         for (const c of cands) {
@@ -15583,7 +15584,17 @@
             }
         }
 
-        // ---- Global HR Date Range Filter ("من تاريخ ← إلى تاريخ") Helpers ----
+        function hrOnQuickSearchInput(val) {
+            hrQuickSearchQ = String(val || '');
+            const host = el('hrQuickJumpHost');
+            if (host) host.innerHTML = hrQuickJumpDropdownHtml(hrCurMonth());
+        }
+        function hrApplyDateInputsFromBar() {
+            const f = String(el('hrDateFromInp')?.value || '').trim();
+            const t = String(el('hrDateToInp')?.value || '').trim();
+            if ((f && f.length !== 10) || (t && t.length !== 10)) return;
+            hrSetDateRange(f, t);
+        }
         function hrHasDateRange() {
             return !!(hrDateRange.from || hrDateRange.to);
         }
@@ -19060,9 +19071,19 @@
             return null;
         }
 
+        let hrBioManualEdits = {}; // { 'bioId|date': { checkIn, checkOut } }
+
+        function hrEditBioPreviewTime(rowKey, which, val) {
+            if (!hrBioManualEdits[rowKey]) hrBioManualEdits[rowKey] = {};
+            hrBioManualEdits[rowKey][which] = String(val || '').trim();
+            hrRenderBioImportPreview();
+        }
+
         function openHrBiometricImportModal() {
             if (!hrCanAttendance()) return toast('ليس لديك صلاحية استيراد الحضور من البصمة', 'error');
             hrBioImportPreview = null;
+            hrBioManualEdits = {};
+            const reqManualDef = hrConfig?.requireManualDedApproval === true;
             openModal({
                 title: 'استيراد الحضور والانصراف والتأخير والغياب من ملف البصمة 👆',
                 size: 'xl',
@@ -19070,23 +19091,33 @@
                 body: `<div class="space-y-3.5">
                     <div class="rounded-2xl bg-indigo-50/80 border border-indigo-200 p-3.5 text-xs text-indigo-950 space-y-1">
                         <p class="font-black"><i class="fa-solid fa-fingerprint text-indigo-600 me-1"></i>قراءة ذكية لملف جهاز البصمة (.txt / .dat / .csv / .xlsx)</p>
-                        <p class="text-[11px] text-indigo-900">• يدعم الترميز العربي Windows-1256 وUTF-8 تلقائياً · يرتّب البصمات زمنياً ويزيل البصمات المكررة · يحسب أول بصمة «حضور» وآخر بصمة «انصراف» · يحسب التأخير من موعد الشيفت الخاص بكل موظف (مع فترة السماح ${numOr0(hrConfig.graceMinutes)} دقيقة) · ويدمج أكثر من ملف داخل نفس الشهر بحرية والتقفيل شهرياً!</p>
+                        <p class="text-[11px] text-indigo-900">• يدعم الترميز العربي Windows-1256 وUTF-8 تلقائياً · يغلق البصمة المفردة تلقائياً على موعد دوام الموظف (مع صلاحية التعديل الفوري) · يحسب التأخير من موعد الشيفت الخاص بكل موظف (سماح ${numOr0(hrConfig.graceMinutes)} د) · ويمكنك مراجعة أيام كل موظف من ملفه قبل اعتماد الخصم في المرتب!</p>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         ${field('1) اختر ملف البصمة المسحوب من الجهاز *', `<input type="file" accept=".txt,.dat,.csv,.xlsx,.xls" onchange="hrHandleBioImportFile(this)" class="${INPUT_CLS} text-xs cursor-pointer">`)}
                         ${field('القسم الافتراضي (في حالة إنشاء غير المسجلين)', `<select id="hrBioDefCat" class="${INPUT_CLS} text-xs">${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${k === 'warehouse' ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
                     </div>
-                    <div class="flex flex-wrap gap-4 text-xs font-bold text-slate-700 bg-slate-50 rounded-xl border border-slate-200 p-2.5">
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input id="hrBioMarkAbsent" type="checkbox" checked onchange="hrRenderBioImportPreview()" class="w-4 h-4">
-                            <span>احتساب غياب تلقائي للموظفين النشطين الذين لم يبصموا في أيام الملف (مع استثناء يوم إجازتهم الأسبوعي)</span>
+                    <div class="space-y-2 text-xs font-bold text-slate-700 bg-slate-50 rounded-xl border border-slate-200 p-3">
+                        <label class="flex items-center gap-2 cursor-pointer text-emerald-900">
+                            <input id="hrBioAutoCloseSingle" type="checkbox" checked onchange="hrRenderBioImportPreview()" class="w-4 h-4 accent-emerald-600">
+                            <span>🔒 إغلاق البصمة المفردة تلقائياً (لو الموظف بصم حضور فقط مثلاً 10:00 يُغلق الانصراف تلقائياً على موعد نهاية دوامه مثل 17:00 — أو العكس — مع إمكانية تعديل الوقت يدوياً)</span>
                         </label>
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input id="hrBioAutoCreate" type="checkbox" onchange="hrRenderBioImportPreview()" class="w-4 h-4">
-                            <span>إنشاء الموظفين غير المسجلين في النظام تلقائياً بكود البصمة</span>
+                        <label class="flex items-center gap-2 cursor-pointer text-amber-900">
+                            <input id="hrBioRequireReview" type="checkbox" ${reqManualDef ? 'checked' : ''} onchange="hrRenderBioImportPreview()" class="w-4 h-4 accent-amber-600">
+                            <span>⏳ حفظ خصومات التأخير والغياب «للمراجعة أولاً» (لا تسمّع في المرتب إلا بعد مراجعة ملف كل موظف والموافقة عليها)</span>
                         </label>
+                        <div class="flex flex-wrap gap-4 pt-1 border-t border-slate-200">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input id="hrBioMarkAbsent" type="checkbox" checked onchange="hrRenderBioImportPreview()" class="w-4 h-4">
+                                <span>احتساب غياب تلقائي للموظفين النشطين الذين لم يبصموا (مع استثناء يوم الإجازة الأسبوعي)</span>
+                            </label>
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input id="hrBioAutoCreate" type="checkbox" onchange="hrRenderBioImportPreview()" class="w-4 h-4">
+                                <span>إنشاء الموظفين غير المسجلين تلقائياً بكود البصمة</span>
+                            </label>
+                        </div>
                     </div>
-                    <div id="hrBioPreviewBox" class="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center text-xs text-slate-500">ارفع ملف البصمة (مثل «يوم 27 الى 29.txt») لمعاينة الحضور والتأخيرات والغيابات قبل الحفظ...</div>
+                    <div id="hrBioPreviewBox" class="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-center text-xs text-slate-500">ارفع ملف البصمة (مثل «يوم 27 الى 29.txt») لمعاينة الحضور والتأخيرات والإغلاق التلقائي قبل الحفظ...</div>
                 </div>`,
                 onSubmit: () => hrCommitBiometricImport()
             });
@@ -19098,6 +19129,7 @@
             const reader = new FileReader();
             reader.onload = ev => {
                 try {
+                    hrBioManualEdits = {};
                     hrBioImportPreview = hrParseBiometricBuffer(ev.target.result, file.name);
                     hrBioImportPreview.fileName = file.name;
                     hrRenderBioImportPreview();
@@ -19114,6 +19146,7 @@
             if (!p || !p.dailyRecords.length) return null;
             const markAbsent = !!el('hrBioMarkAbsent')?.checked;
             const autoCreate = !!el('hrBioAutoCreate')?.checked;
+            const autoCloseSingle = el('hrBioAutoCloseSingle') ? !!el('hrBioAutoCloseSingle').checked : true;
             const matchedRows = [];
             const unmatchedUsers = new Map();
             const presentEmpDate = new Set();
@@ -19124,20 +19157,58 @@
                     unmatchedUsers.set(dr.bioId, dr.name);
                     if (!autoCreate) return;
                 }
-                const mt = emp ? hrComputeAttMetrics(emp, dr.checkIn, dr.checkOut) : { lateMins: 0, earlyLeaveMins: 0, actualWorkHours: 0, overtimeHours: 0, officialStart: '09:00', officialEnd: '17:00' };
-                const grace = Math.max(0, Math.round(numOr0(hrConfig.graceMinutes)));
+                const rowKey = `${dr.bioId}|${dr.date}`;
+                const offStart = emp ? hrEmpShiftStart(emp) : '09:00';
+                const offEnd = emp ? hrEmpShiftEnd(emp) : '17:00';
+                let checkIn = dr.checkIn || '';
+                let checkOut = dr.checkOut || '';
+                let autoClosedIn = false;
+                let autoClosedOut = false;
+
+                // Single-punch auto-close logic (e.g. shift 09:00-17:00, punched only 10:00 -> auto-close checkOut at 17:00)
+                if (autoCloseSingle && checkIn && !checkOut) {
+                    const sM = hrTimeToMins(offStart);
+                    let eM = hrTimeToMins(offEnd);
+                    if (eM !== null && sM !== null && eM <= sM) eM += 1440;
+                    const pM = hrTimeToMins(checkIn);
+                    const midM = (sM !== null && eM !== null) ? Math.floor((sM + eM) / 2) : (13 * 60);
+                    if (pM !== null && pM > midM) {
+                        // Single punch was in second half of shift -> treat as check-out, auto-close check-in at shiftStart
+                        checkOut = checkIn;
+                        checkIn = offStart;
+                        autoClosedIn = true;
+                    } else {
+                        // Single punch was in first half of shift -> treat as check-in, auto-close check-out at shiftEnd
+                        checkOut = offEnd;
+                        autoClosedOut = true;
+                    }
+                }
+
+                // Apply any manual time edits made by user in preview table
+                const ed = hrBioManualEdits[rowKey];
+                if (ed) {
+                    if (ed.checkIn !== undefined) { checkIn = ed.checkIn; autoClosedIn = false; }
+                    if (ed.checkOut !== undefined) { checkOut = ed.checkOut; autoClosedOut = false; }
+                }
+
+                const mt = emp ? hrComputeAttMetrics(emp, checkIn, checkOut) : { lateMins: 0, earlyLeaveMins: 0, actualWorkHours: 0, overtimeHours: 0, officialStart: offStart, officialEnd: offEnd };
+                const grace = emp ? Math.max(0, Math.round(numOr0(hrDeptLateRule(emp).graceMinutes))) : Math.max(0, Math.round(numOr0(hrConfig.graceMinutes)));
                 const isLate = mt.lateMins > grace;
                 const isEarly = !isLate && mt.earlyLeaveMins > grace;
                 const stAuto = isLate ? 'late' : (isEarly ? 'early_leave' : 'present');
                 const ded = (emp && isLate) ? hrCalcLateDeduction(emp, mt.lateMins) : 0;
                 if (emp) presentEmpDate.add(`${emp.id}|${dr.date}`);
+                const closeTag = autoClosedOut ? ' (إغلاق انصراف تلقائي 🔒)' : (autoClosedIn ? ' (إغلاق حضور تلقائي 🔒)' : (!checkOut ? ' (بصمة واحدة)' : ''));
                 matchedRows.push({
+                    rowKey,
                     emp,
                     bioId: dr.bioId,
                     name: emp ? emp.name : dr.name,
                     date: dr.date,
-                    checkIn: dr.checkIn,
-                    checkOut: dr.checkOut,
+                    checkIn,
+                    checkOut,
+                    autoClosedIn,
+                    autoClosedOut,
                     officialStart: mt.officialStart,
                     officialEnd: mt.officialEnd,
                     status: stAuto,
@@ -19146,7 +19217,7 @@
                     actualWorkHours: mt.actualWorkHours,
                     overtimeHours: mt.overtimeHours,
                     deduction: ded,
-                    note: `بصمة: دخول ${dr.checkIn}${dr.checkOut ? ' · خروج ' + dr.checkOut : ' (بصمة واحدة)'}${mt.actualWorkHours ? ' · ' + mt.actualWorkHours + 'س' : ''}${dr.device ? ' · جهاز ' + dr.device : ''}`
+                    note: `بصمة: دخول ${checkIn || '—'}${checkOut ? ' · خروج ' + checkOut : ''}${closeTag}${mt.actualWorkHours ? ' · ' + mt.actualWorkHours + 'س' : ''}${dr.device ? ' · جهاز ' + dr.device : ''}`
                 });
             });
 
@@ -19183,46 +19254,57 @@
                 return;
             }
             const lateCnt = plan.matchedRows.filter(x => x.status === 'late').length;
+            const autoClosedCnt = plan.matchedRows.filter(x => x.autoClosedIn || x.autoClosedOut).length;
             const absCnt = plan.absentRows.filter(x => x.status === 'absent_unexcused').length;
             const offCnt = plan.absentRows.filter(x => x.status === 'day_off').length;
 
             box.innerHTML = `<div class="space-y-3 text-start">
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 text-center">
                     <div class="rounded-xl bg-white border border-slate-200 p-2"><div class="text-[10px] text-slate-500">إجمالي البصمات</div><div class="text-sm font-black text-slate-900">${plan.rawPunchesCount}</div><div class="text-[10px] text-slate-400">${plan.dates.length} يوم</div></div>
                     <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2"><div class="text-[10px] text-emerald-700">سجلات حضور</div><div class="text-sm font-black text-emerald-800">${plan.matchedRows.length}</div></div>
+                    <div class="rounded-xl bg-teal-50 border border-teal-200 p-2"><div class="text-[10px] text-teal-800">إغلاق تلقائي 🔒</div><div class="text-sm font-black text-teal-900">${autoClosedCnt}</div><div class="text-[9px] text-teal-700">قابل للتعديل</div></div>
                     <div class="rounded-xl bg-amber-50 border border-amber-200 p-2"><div class="text-[10px] text-amber-800">حالات تأخير</div><div class="text-sm font-black text-amber-900">${lateCnt}</div></div>
-                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-2"><div class="text-[10px] text-rose-700">غياب تلقائي</div><div class="text-sm font-black text-rose-800">${absCnt}</div><div class="text-[10px] text-slate-400">إجازة أسبوعية: ${offCnt}</div></div>
-                    <div class="rounded-xl bg-indigo-50 border border-indigo-200 p-2"><div class="text-[10px] text-indigo-700">غير مطابقين</div><div class="text-sm font-black text-indigo-900">${plan.unmatchedUsers.size}</div><div class="text-[10px] text-indigo-600">من ${plan.uniqueUsers} بالملف</div></div>
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-2"><div class="text-[10px] text-rose-700">غياب تلقائي</div><div class="text-sm font-black text-rose-800">${absCnt}</div><div class="text-[10px] text-slate-400">راحة: ${offCnt}</div></div>
+                    <div class="rounded-xl bg-indigo-50 border border-indigo-200 p-2"><div class="text-[10px] text-indigo-700">غير مطابقين</div><div class="text-sm font-black text-indigo-900">${plan.unmatchedUsers.size}</div><div class="text-[10px] text-indigo-600">من ${plan.uniqueUsers}</div></div>
                 </div>
-                <div class="text-[11px] font-bold text-slate-700 bg-white rounded-xl border border-slate-200 px-3 py-2">
-                    نطاق التواريخ بالملف: <span class="font-mono text-brand-700">${esc(plan.dates[0])} ← ${esc(plan.dates[plan.dates.length - 1])}</span>
+                <div class="text-[11px] font-bold text-slate-700 bg-white rounded-xl border border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <span>نطاق التواريخ بالملف: <span class="font-mono text-brand-700">${esc(plan.dates[0])} ← ${esc(plan.dates[plan.dates.length - 1])}</span></span>
+                    <span class="text-[10px] text-teal-700">✏️ يمكنك تعديل أي وقت دخول/خروج مباشرة من الجدول قبل الحفظ أو لاحقاً من ملف الموظف</span>
                 </div>
                 ${plan.unmatchedUsers.size ? `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-950 space-y-1">
                     <div class="font-black"><i class="fa-solid fa-circle-info me-1"></i>يوجد ${plan.unmatchedUsers.size} كود بصمة غير مربوط بموظف في النظام حالياً:</div>
                     <div class="text-[10px] text-amber-900 max-h-16 overflow-y-auto">${[...plan.unmatchedUsers.entries()].slice(0, 20).map(([k, v]) => `<span class="inline-block bg-white border border-amber-200 rounded px-1.5 py-0.5 m-0.5 font-mono">${esc(k)}: ${esc(v)}</span>`).join('')}${plan.unmatchedUsers.size > 20 ? ` <b>+${plan.unmatchedUsers.size - 20} آخرين</b>` : ''}</div>
                     <div class="text-[10px] text-amber-800">فعّل خيار «إنشاء الموظفين غير المسجلين تلقائياً بكود البصمة» أعلاه أو أضف كود البصمة في ملف كل موظف.</div>
                 </div>` : ''}
-                <div class="max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                <div class="max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white">
                     <table class="w-full text-[11px]">
-                        <thead class="bg-slate-100 sticky top-0"><tr>
+                        <thead class="bg-slate-100 sticky top-0 z-10"><tr>
                             <th class="p-2 text-start">التاريخ</th>
-                            <th class="p-2 text-start">كود بصمة</th>
-                            <th class="p-2 text-start">الموظف</th>
-                            <th class="p-2 text-start">دخول</th>
-                            <th class="p-2 text-start">خروج</th>
+                            <th class="p-2 text-start">الموظف (الشيفت)</th>
+                            <th class="p-2 text-center">دخول (قابل للتعديل)</th>
+                            <th class="p-2 text-center">خروج (قابل للتعديل)</th>
                             <th class="p-2 text-start">الحالة</th>
                             <th class="p-2 text-start">تأخير / خصم</th>
                         </tr></thead>
-                        <tbody class="divide-y divide-slate-100">${plan.matchedRows.slice(0, 100).map(r => {
+                        <tbody class="divide-y divide-slate-100">${plan.matchedRows.slice(0, 120).map(r => {
                             const st = HR_ATT_STATUS[r.status] || HR_ATT_STATUS.present;
-                            return `<tr>
-                                <td class="p-2 font-mono">${esc(r.date)}</td>
-                                <td class="p-2 font-mono text-indigo-700">${esc(r.bioId)}</td>
-                                <td class="p-2 font-bold">${esc(r.name)}${!r.emp ? ' <span class="text-[9px] bg-sky-100 text-sky-800 px-1 rounded">جديد</span>' : ''}</td>
-                                <td class="p-2 font-mono font-bold text-emerald-700">${esc(r.checkIn)}</td>
-                                <td class="p-2 font-mono text-slate-600">${esc(r.checkOut || '—')}</td>
-                                <td class="p-2"><span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${st.cls}">${esc(st.label)}</span></td>
-                                <td class="p-2 font-mono text-rose-700">${r.lateMins > 0 ? `${r.lateMins} د (${fmtMoney(r.deduction)})` : '—'}</td>
+                            const rk = esc(r.rowKey);
+                            return `<tr class="${(r.autoClosedIn || r.autoClosedOut) ? 'bg-teal-50/40' : ''}">
+                                <td class="p-1.5 font-mono whitespace-nowrap">${esc(r.date)}</td>
+                                <td class="p-1.5">
+                                    <div class="font-bold text-slate-900">${esc(r.name)}${!r.emp ? ' <span class="text-[9px] bg-sky-100 text-sky-800 px-1 rounded">جديد</span>' : ''}</div>
+                                    <div class="text-[9px] font-mono text-slate-400">#${esc(r.bioId)} · ${esc(r.officialStart)}-${esc(r.officialEnd)}</div>
+                                </td>
+                                <td class="p-1.5 text-center whitespace-nowrap">
+                                    <input type="time" value="${esc(r.checkIn)}" onchange="hrEditBioPreviewTime('${rk}','checkIn',this.value)" dir="ltr" class="border ${r.autoClosedIn ? 'border-teal-400 bg-teal-50' : 'border-slate-200 bg-white'} rounded px-1.5 py-0.5 text-[11px] font-mono font-bold text-emerald-800">
+                                    ${r.autoClosedIn ? '<span class="block text-[9px] text-teal-700 font-black">تلقائي 🔒</span>' : ''}
+                                </td>
+                                <td class="p-1.5 text-center whitespace-nowrap">
+                                    <input type="time" value="${esc(r.checkOut)}" onchange="hrEditBioPreviewTime('${rk}','checkOut',this.value)" dir="ltr" class="border ${r.autoClosedOut ? 'border-teal-400 bg-teal-50' : 'border-slate-200 bg-white'} rounded px-1.5 py-0.5 text-[11px] font-mono font-bold text-slate-800">
+                                    ${r.autoClosedOut ? '<span class="block text-[9px] text-teal-700 font-black">تلقائي 🔒</span>' : ''}
+                                </td>
+                                <td class="p-1.5 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${st.cls}">${esc(st.short || st.label)}</span></td>
+                                <td class="p-1.5 font-mono text-rose-700 whitespace-nowrap">${r.lateMins > 0 ? `${r.lateMins} د (${fmtMoney(r.deduction)})` : '—'}</td>
                             </tr>`;
                         }).join('')}</tbody>
                     </table>
@@ -19234,6 +19316,7 @@
             const plan = hrBuildBioPlan();
             if (!plan) { toast('ارفع ملف البصمة أولاً', 'error'); return false; }
             const autoCreate = !!el('hrBioAutoCreate')?.checked;
+            const requireReview = !!el('hrBioRequireReview')?.checked;
             const defCat = el('hrBioDefCat')?.value || 'warehouse';
             const now = new Date().toISOString();
             const by = currentUser()?.name || '';
@@ -19278,11 +19361,20 @@
                 touchedEmpIds.add(emp.id);
                 const recId = `${emp.id}_${row.date}`;
                 const existing = hrAttByMonth[ym]?.[recId] || {};
+                const dedVal = r2(numOr0(row.deduction));
+                const dedApproved = requireReview ? false : (hrDeptLateRule(emp).autoApprove !== false && hrConfig?.requireManualDedApproval !== true);
                 const rec = {
                     ...existing,
                     id: recId, empId: emp.id, date: row.date, status: row.status,
                     checkIn: row.checkIn || '', checkOut: row.checkOut || '',
-                    lateMins: row.lateMins || 0, deduction: r2(numOr0(row.deduction)),
+                    autoClosedIn: !!row.autoClosedIn,
+                    autoClosedOut: !!row.autoClosedOut,
+                    lateMins: row.lateMins || 0,
+                    earlyLeaveMins: row.earlyLeaveMins || 0,
+                    actualWorkHours: r2(numOr0(row.actualWorkHours)),
+                    overtimeHours: r2(numOr0(row.overtimeHours)),
+                    deduction: dedVal,
+                    deductionApproved: dedVal > 0 ? dedApproved : true,
                     nightShiftCount: numOr0(existing.nightShiftCount),
                     nightShiftBonus: r2(numOr0(existing.nightShiftBonus)),
                     note: row.note || '', source: 'biometric', updatedAt: now, by
@@ -19433,6 +19525,30 @@
                     </tr>`).join('')}</tbody></table>` : '<p style="font-size:11px;color:#64748b">لا توجد إجراءات إدارية مسجلة في الملف حتى الآن.</p>'}
                 </div>`;
             printHtml(html);
+        }
+
+        let hrEmpAttShowAllDays = true; // Show ALL calendar days of the month (1..30/31) in employee profile!
+        function hrApproveEmpMonthAtt(empId, ym, approveVal = true) {
+            if (!hrCanAttendance() && !hrCanPayroll()) return toast('ليس لديك صلاحية اعتماد البصمة والخصومات', 'error');
+            const map = hrAttByMonth[ym] || {};
+            const updates = {};
+            const now = new Date().toISOString();
+            const by = currentUser()?.name || '';
+            let cnt = 0;
+            Object.values(map).forEach(r => {
+                if (!r || r.empId !== empId) return;
+                updates[`hrAttendance/${ym}/${r.id}/deductionApproved`] = !!approveVal;
+                updates[`hrAttendance/${ym}/${r.id}/deductionApprovedBy`] = approveVal ? by : '';
+                updates[`hrAttendance/${ym}/${r.id}/deductionApprovedAt`] = approveVal ? now : '';
+                r.deductionApproved = !!approveVal;
+                cnt++;
+            });
+            if (!cnt) return toast('لا توجد سجلات حضور لهذا الموظف في هذا الشهر', 'info');
+            rtdb.ref().update(updates).then(() => {
+                hrSyncEmployeeSelf(empId, ym);
+                hrRepaint();
+                toast(approveVal ? `تم اعتماد بصمة وخصومات الموظف للشهر (${cnt} يوم) وتسميعها في المرتب ✓` : `تم تعليق اعتماد خصومات الشهر (${cnt} يوم) لحين المراجعة`, approveVal ? 'success' : 'info');
+            }).catch(err => toast('تعذر التحديث: ' + (err?.message || ''), 'error'));
         }
 
         function hrEmpProfileHtml(m) {
@@ -19590,37 +19706,83 @@
                     </div>
                 </div>`;
             } else if (hrEmpProfileSub === 'attendance') {
+                // Build full calendar days of month m (1..28/29/30/31) so manager sees EVERY day after biometric upload!
+                const [yNum, moNum] = String(m || hrCurMonth()).split('-').map(Number);
+                const daysInMo = new Date(yNum || 2026, moNum || 1, 0).getDate();
+                const attByDate = {};
+                empAtts.forEach(a => { if (a && a.date) attByDate[a.date] = a; });
+                const allDays = [];
+                for (let day = 1; day <= daysInMo; day++) {
+                    const ds = `${m}-${String(day).padStart(2, '0')}`;
+                    const rec = attByDate[ds] || null;
+                    if (!hrEmpAttShowAllDays && !rec) continue;
+                    allDays.push({ date: ds, day, rec });
+                }
+                const pendingDedCnt = empAtts.filter(a => numOr0(a.deduction) > 0 && !hrAttDedIsApproved(a, emp)).length;
+                const approvedDedTot = r2(empAtts.filter(a => numOr0(a.deduction) > 0 && hrAttDedIsApproved(a, emp)).reduce((s, a) => s + numOr0(a.deduction), 0));
+                const pendingDedTot = r2(empAtts.filter(a => numOr0(a.deduction) > 0 && !hrAttDedIsApproved(a, emp)).reduce((s, a) => s + numOr0(a.deduction), 0));
+
                 subHtml = `<div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="text-xs font-black text-slate-800">سجل الحضور والانصراف لدورة ${esc(hrMonthLabel(m))} — حضور: ${calc.presentDays} · تأخير: ${calc.lateMinsTotal} د · غياب بدون إذن: ${calc.unexcusedDays}</div>
-                        ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-fingerprint me-1"></i>استيراد من البصمة</button>` : ''}
+                        <div class="space-y-0.5">
+                            <div class="text-xs font-black text-slate-900">كشف حضور وانصراف جميع أيام شهر ${esc(hrMonthLabel(m))} (${daysInMo} يوم) — دوام: <span class="font-mono text-brand-700">${esc(hrEmpShiftStart(emp))} - ${esc(hrEmpShiftEnd(emp))}</span></div>
+                            <div class="text-[11px] text-slate-600 flex flex-wrap gap-2">
+                                <span>حضور: <b class="text-emerald-700">${calc.presentDays}</b></span>
+                                <span>تأخير: <b class="text-amber-700">${calc.lateMinsTotal} د</b></span>
+                                <span>غياب بدون إذن: <b class="text-rose-700">${calc.unexcusedDays}</b></span>
+                                <span>خصم معتمد بالمرتب: <b class="font-mono text-rose-700">-${fmtMoney(approvedDedTot)}</b></span>
+                                ${pendingDedCnt ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black">⏳ بانتظار موافقتك: ${pendingDedCnt} يوم (-${fmtMoney(pendingDedTot)})</span>` : ''}
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" onclick="hrEmpAttShowAllDays=!hrEmpAttShowAllDays;hrRepaint()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black cursor-pointer">${hrEmpAttShowAllDays ? 'عرض الأيام المرصودة فقط' : `عرض كل أيام الشهر (${daysInMo})`}</button>
+                            ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',true)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer shadow-sm"><i class="fa-solid fa-check-double me-1"></i>اعتماد بصمة الشهر للمرتب ✓</button>` : ''}
+                            ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',false)" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-black cursor-pointer" title="تعليق خصومات البصمة لحين المراجعة">تعليق الخصومات</button>` : ''}
+                            ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-fingerprint me-1"></i>استيراد بصمة</button>` : ''}
+                        </div>
                     </div>
-                    ${!empAtts.length ? '<p class="text-xs text-slate-400 text-center py-6">لا توجد سجلات حضور أو بصمة لهذا الموظف في هذا الشهر بعد.</p>' : `
-                    <div class="overflow-x-auto"><table class="w-full text-xs">
-                        <thead class="bg-slate-50 border-b"><tr>
-                            <th class="p-2 text-start">التاريخ</th>
-                            <th class="p-2 text-start">دخول</th>
-                            <th class="p-2 text-start">خروج</th>
-                            <th class="p-2 text-center">ساعات فعلية</th>
-                            <th class="p-2 text-center">إضافي</th>
-                            <th class="p-2 text-start">الحالة</th>
-                            <th class="p-2 text-start">تأخير / انصراف مبكر / خصم</th>
-                            <th class="p-2 text-center">تعديل</th>
-                        </tr></thead>
-                        <tbody class="divide-y">${empAtts.map(a => {
-                            const ast = HR_ATT_STATUS[a.status] || HR_ATT_STATUS.present;
-                            return `<tr class="hover:bg-slate-50">
-                                <td class="p-2 font-mono font-bold">${esc(a.date)} <span class="text-[10px] text-slate-400">${esc(hrIsoWeekdayAr(a.date))}</span></td>
-                                <td class="p-2 font-mono text-emerald-700 font-bold">${esc(a.checkIn || '—')}</td>
-                                <td class="p-2 font-mono text-slate-600">${esc(a.checkOut || '—')}</td>
-                                <td class="p-2 text-center font-mono">${numOr0(a.actualWorkHours) > 0 ? a.actualWorkHours + 'س' : '—'}</td>
-                                <td class="p-2 text-center font-mono text-emerald-700 font-bold">${numOr0(a.overtimeHours) > 0 ? '+' + a.overtimeHours + 'س' : '—'}</td>
-                                <td class="p-2"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${ast.cls}">${esc(ast.short || ast.label)}</span></td>
-                                <td class="p-2 font-mono text-rose-700">${numOr0(a.lateMins) > 0 ? `تأخير ${numOr0(a.lateMins)}د ` : ''}${numOr0(a.earlyLeaveMins) > 0 ? `مبكر ${numOr0(a.earlyLeaveMins)}د ` : ''}${numOr0(a.deduction) > 0 ? '-' + fmtMoney(a.deduction) : '—'}</td>
-                                <td class="p-2 text-center">${hrCanAttendance() ? `<button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(a.date)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer">تعديل</button>` : ''}</td>
-                            </tr>`;
-                        }).join('')}</tbody>
-                    </table></div>`}
+                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table class="w-full text-xs border-collapse">
+                            <thead class="bg-slate-100 border-b text-slate-700 font-black"><tr>
+                                <th class="p-2 text-start whitespace-nowrap">التاريخ / اليوم</th>
+                                <th class="p-2 text-center whitespace-nowrap">دخول</th>
+                                <th class="p-2 text-center whitespace-nowrap">خروج</th>
+                                <th class="p-2 text-center whitespace-nowrap">ساعات / إضافي</th>
+                                <th class="p-2 text-start whitespace-nowrap">الحالة</th>
+                                <th class="p-2 text-start whitespace-nowrap">التأخير / الخصم</th>
+                                <th class="p-2 text-center whitespace-nowrap">اعتماد للمرتب</th>
+                                <th class="p-2 text-center whitespace-nowrap">تعديل</th>
+                            </tr></thead>
+                            <tbody class="divide-y divide-slate-200">${allDays.map(({ date: ds, rec: a }) => {
+                                const wd = hrIsoWeekdayAr(ds);
+                                const isWeeklyOff = emp.weeklyOffDay && hrNormalizeAr(emp.weeklyOffDay) === hrNormalizeAr(wd);
+                                if (!a) {
+                                    return `<tr class="${isWeeklyOff ? 'bg-slate-50/90 text-slate-400' : 'hover:bg-slate-50 text-slate-500'}">
+                                        <td class="p-2 font-mono whitespace-nowrap">${esc(ds)} <span class="text-[10px]">${esc(wd)}</span></td>
+                                        <td class="p-2 text-center font-mono text-slate-300">—</td>
+                                        <td class="p-2 text-center font-mono text-slate-300">—</td>
+                                        <td class="p-2 text-center font-mono text-slate-300">—</td>
+                                        <td class="p-2 whitespace-nowrap">${isWeeklyOff ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">راحة أسبوعية</span>' : '<span class="text-[10px] text-slate-400">غير مرصود</span>'}</td>
+                                        <td class="p-2 font-mono text-slate-300">—</td>
+                                        <td class="p-2 text-center text-slate-300">—</td>
+                                        <td class="p-2 text-center">${hrCanAttendance() ? `<button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(ds)}')" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[10px] font-bold cursor-pointer">+ رصد / تعديل</button>` : '—'}</td>
+                                    </tr>`;
+                                }
+                                const ast = HR_ATT_STATUS[a.status] || HR_ATT_STATUS.present;
+                                const isDedApp = hrAttDedIsApproved(a, emp);
+                                return `<tr class="hover:bg-slate-50 ${(a.autoClosedIn || a.autoClosedOut) ? 'bg-teal-50/35' : (a.status === 'absent_unexcused' ? 'bg-rose-50/30' : '')}">
+                                    <td class="p-2 font-mono font-bold whitespace-nowrap">${esc(ds)} <span class="text-[10px] text-slate-400">${esc(wd)}</span></td>
+                                    <td class="p-2 text-center font-mono text-emerald-700 font-bold whitespace-nowrap">${esc(a.checkIn || '—')}${a.autoClosedIn ? ' <span title="إغلاق حضور تلقائي قابل للتعديل" class="px-1 rounded bg-teal-100 text-teal-800 text-[9px]">تلقائي</span>' : ''}</td>
+                                    <td class="p-2 text-center font-mono text-slate-700 font-bold whitespace-nowrap">${esc(a.checkOut || '—')}${a.autoClosedOut ? ' <span title="إغلاق انصراف تلقائي قابل للتعديل" class="px-1 rounded bg-teal-100 text-teal-800 text-[9px]">تلقائي</span>' : ''}</td>
+                                    <td class="p-2 text-center font-mono whitespace-nowrap">${numOr0(a.actualWorkHours) > 0 ? a.actualWorkHours + 'س' : '—'}${numOr0(a.overtimeHours) > 0 ? ` <span class="text-emerald-700 font-black">+${a.overtimeHours}س</span>` : ''}</td>
+                                    <td class="p-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${ast.cls}">${esc(ast.short || ast.label)}</span></td>
+                                    <td class="p-2 font-mono text-rose-700 whitespace-nowrap">${numOr0(a.lateMins) > 0 ? `تأخير ${numOr0(a.lateMins)}د ` : ''}${numOr0(a.earlyLeaveMins) > 0 ? `مبكر ${numOr0(a.earlyLeaveMins)}د ` : ''}${numOr0(a.deduction) > 0 ? '<b>-' + fmtMoney(a.deduction) + '</b>' : '—'}</td>
+                                    <td class="p-2 text-center whitespace-nowrap">${numOr0(a.deduction) > 0 && (hrCanAttendance() || hrCanPayroll()) ? `<button type="button" onclick="hrToggleAttDedApproval('${eid}','${esc(ds)}')" class="px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer border ${isDedApp ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}">${isDedApp ? '✓ معتمد' : '⏳ موافقة؟'}</button>` : '<span class="text-[10px] text-emerald-700 font-bold">✓</span>'}</td>
+                                    <td class="p-2 text-center whitespace-nowrap">${hrCanAttendance() ? `<button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(ds)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[11px] font-black cursor-pointer">تعديل</button>` : '—'}</td>
+                                </tr>`;
+                            }).join('')}</tbody>
+                        </table>
+                    </div>
                 </div>`;
             } else {
                 subHtml = `<div class="space-y-3">
@@ -20619,6 +20781,44 @@
             </div>`;
         }
 
+        function hrToggleAttRowMenu(ev, empId, dateStr) {
+            if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+            const menu = el('rowMenu');
+            if (!menu) return;
+            const btn = ev?.currentTarget;
+            const m = String(dateStr || hrCurAttDate()).slice(0, 7);
+            const rec = (hrAttByMonth[m] && hrAttByMonth[m][`${empId}_${dateStr}`]) || null;
+            const eid = esc(empId);
+            const d = esc(dateStr);
+            const item = (lbl, ic, cls, fn, active) => `<button type="button" onclick="el('rowMenu').classList.add('hidden');${fn}" class="w-full text-start px-3 py-2 text-xs font-bold flex items-center gap-2 hover:bg-slate-100 cursor-pointer ${active ? 'bg-brand-50 text-brand-800 font-black' : cls}">
+                <i class="fa-solid ${ic} w-4 text-center"></i><span>${lbl}</span>${active ? '<i class="fa-solid fa-check ms-auto text-brand-600 text-[10px]"></i>' : ''}
+            </button>`;
+            menu.innerHTML = `<div class="px-3 py-1.5 text-[10px] font-black text-slate-400 border-b border-slate-100">تسجيل حالة اليوم (${d})</div>
+                ${item('حاضر', 'fa-circle-check text-emerald-600', 'text-emerald-800', `hrQuickSetAttendance('${eid}','${d}','present')`, rec?.status === 'present')}
+                ${item('تأخير', 'fa-clock text-amber-600', 'text-amber-900', `openHrAttendanceDetailModal('${eid}','${d}','late')`, rec?.status === 'late')}
+                ${item('انصراف مبكر', 'fa-door-open text-orange-600', 'text-orange-800', `openHrAttendanceDetailModal('${eid}','${d}','early_leave')`, rec?.status === 'early_leave')}
+                ${item('مأمورية خارجية', 'fa-briefcase text-cyan-600', 'text-cyan-800', `openHrAttendanceDetailModal('${eid}','${d}','mission')`, rec?.status === 'mission')}
+                ${item('استئذان', 'fa-user-clock text-teal-600', 'text-teal-800', `openHrAttendanceDetailModal('${eid}','${d}','permission')`, rec?.status === 'permission')}
+                ${item('غياب بإذن', 'fa-file-circle-check text-sky-600', 'text-sky-800', `openHrAttendanceDetailModal('${eid}','${d}','absent_excused')`, rec?.status === 'absent_excused')}
+                ${item('غياب بدون إذن', 'fa-triangle-exclamation text-rose-600', 'text-rose-800', `openHrAttendanceDetailModal('${eid}','${d}','absent_unexcused')`, rec?.status === 'absent_unexcused')}
+                <div class="border-t border-slate-100 my-1"></div>
+                ${item('تفاصيل وتعديل الوقت/الخصم', 'fa-sliders text-slate-700', 'text-slate-900', `openHrAttendanceDetailModal('${eid}','${d}')`, false)}
+                ${item('عرض كل أيام الشهر للموظف', 'fa-calendar-days text-brand-600', 'text-brand-800', `hrOpenEmpProfile('${eid}','attendance')`, false)}`;
+            menu.classList.remove('hidden');
+            if (btn && btn.getBoundingClientRect) {
+                const r = btn.getBoundingClientRect();
+                const mw = menu.offsetWidth || 224;
+                const mh = menu.offsetHeight || 310;
+                let left = r.left;
+                if (left + mw > window.innerWidth - 10) left = Math.max(10, window.innerWidth - mw - 10);
+                if (left < 10) left = 10;
+                let top = r.bottom + 6;
+                if (top + mh > window.innerHeight - 10) top = Math.max(10, r.top - mh - 6);
+                menu.style.left = left + 'px';
+                menu.style.top = top + 'px';
+            }
+        }
+
         // ---- ONYX Pro Full Attendance Workspace (Check-In/Out, Shifts, Early Leave, Actual & Overtime Hours, Missions, Permissions, Official Holidays) ----
         function hrAttendancePageHtml(m) {
             const d = hrCurAttDate();
@@ -20763,8 +20963,8 @@
                                     ${st ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${st.cls}">${esc(st.label)}</span>` : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-400">لم يُرصد</span>'}
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
-                                    ${rec?.checkIn ? `<span class="font-mono font-bold text-emerald-700">دخول: ${esc(rec.checkIn)}</span>` : ''}
-                                    ${rec?.checkOut ? `<span class="font-mono font-bold text-slate-700">خروج: ${esc(rec.checkOut)}</span>` : ''}
+                                    ${rec?.checkIn ? `<span class="font-mono font-bold text-emerald-700">دخول: ${esc(rec.checkIn)}${rec.autoClosedIn ? ' <span class="px-1 rounded bg-teal-100 text-teal-800 text-[9px]">تلقائي</span>' : ''}</span>` : ''}
+                                    ${rec?.checkOut ? `<span class="font-mono font-bold text-slate-700">خروج: ${esc(rec.checkOut)}${rec.autoClosedOut ? ' <span class="px-1 rounded bg-teal-100 text-teal-800 text-[9px]">تلقائي</span>' : ''}</span>` : ''}
                                     ${numOr0(rec?.actualWorkHours) > 0 ? `<span class="font-mono text-brand-700 font-bold">ساعات فعلية: ${rec.actualWorkHours}س</span>` : ''}
                                     ${numOr0(rec?.overtimeHours) > 0 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono font-black">إضافي: +${rec.overtimeHours}س</span>` : ''}
                                     ${numOr0(rec?.lateMins) > 0 ? `<span class="text-amber-800 font-bold">تأخير: ${rec.lateMins} د</span>` : ''}
@@ -20777,15 +20977,11 @@
                                 </div>
                             </div>
                         </div>
-                        ${hrCanAttendance() ? `<div class="flex flex-wrap gap-1 shrink-0">
-                            <button type="button" onclick="hrQuickSetAttendance('${eid}','${esc(d)}','present')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'present' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 border border-emerald-200 text-emerald-800'}">حاضر</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','late')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'late' ? 'bg-amber-600 text-white' : 'bg-amber-50 border border-amber-200 text-amber-900'}">تأخير</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','early_leave')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'early_leave' ? 'bg-orange-600 text-white' : 'bg-orange-50 border border-orange-200 text-orange-800'}">انصراف مبكر</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','mission')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'mission' ? 'bg-cyan-600 text-white' : 'bg-cyan-50 border border-cyan-200 text-cyan-800'}">مأمورية</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','permission')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'permission' ? 'bg-teal-600 text-white' : 'bg-teal-50 border border-teal-200 text-teal-800'}">استئذان</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','absent_excused')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'absent_excused' ? 'bg-sky-600 text-white' : 'bg-sky-50 border border-sky-200 text-sky-800'}">بإذن</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}','absent_unexcused')" class="px-2 py-1 rounded-lg text-[11px] font-black cursor-pointer ${rec?.status === 'absent_unexcused' ? 'bg-rose-600 text-white' : 'bg-rose-50 border border-rose-200 text-rose-800'}">بدون إذن</button>
-                            <button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(d)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-black bg-slate-900 text-white cursor-pointer"><i class="fa-solid fa-sliders me-1"></i>تفاصيل</button>
+                        ${hrCanAttendance() ? `<div class="flex items-center gap-1.5 shrink-0 self-end xl:self-center">
+                            <button type="button" onclick="hrOpenEmpProfile('${eid}','attendance')" title="عرض كل أيام الشهر للموظف" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-brand-50 text-slate-700 hover:text-brand-800 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-calendar-days me-1"></i>أيام الشهر</button>
+                            <button type="button" data-menu-btn="1" onclick="hrToggleAttRowMenu(event,'${eid}','${esc(d)}')" aria-label="خيارات الحضور والانصراف" title="خيارات الحضور (حاضر / تأخير / انصراف مبكر / مأمورية / استئذان / غياب / تفاصيل)" class="w-9 h-9 rounded-xl bg-slate-900 hover:bg-brand-700 text-white flex items-center justify-center cursor-pointer shadow-sm">
+                                <i class="fa-solid fa-ellipsis-vertical text-sm"></i>
+                            </button>
                         </div>` : ''}
                     </div>`;
                 }).join('') || '<div class="bg-white rounded-2xl border p-8 text-center text-xs text-slate-400">لا يوجد موظفون مطابقون للبحث أو الفلتر المحدد.</div>'}</div>`}
@@ -20880,43 +21076,43 @@
                 title: 'قواعد التأخير والغياب حسب القسم/الوظيفة واعتماد الخصومات',
                 size: 'lg',
                 submitText: 'حفظ القواعد المعتمدة ✓',
-                body: `<div class="space-y-3">
+                body: `<div class="space-y-3 bg-white text-slate-900">
                     <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-2 text-xs">
                         <label class="flex items-center gap-2 font-black text-amber-950 cursor-pointer">
                             <input type="checkbox" name="requireManualDedApproval" ${reqManual ? 'checked' : ''} class="w-4 h-4 accent-amber-600">
                             <span>عدم تطبيق أي خصم غياب أو تأخير تلقائياً في الراتب إلا بعد موافقة المسؤول الصريحة (اعتماد الخصم)</span>
                         </label>
-                        <div class="grid grid-cols-2 gap-2.5 pt-1">
-                            ${field('مضاعف ساعة العمل الإضافي (Overtime)', `<input name="overtimeRateMult" type="number" step="0.05" min="1" value="${otMult}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                            ${field('السماح الافتراضي للشركة (دقائق)', `<input name="graceMinutes" type="number" min="0" value="${numOr0(hrConfig?.graceMinutes ?? 15)}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                            ${field('مضاعف ساعة العمل الإضافي (Overtime)', `<input name="overtimeRateMult" type="number" step="0.05" min="1" value="${otMult}" dir="ltr" class="${INPUT_CLS} bg-white text-slate-900 font-mono font-bold">`)}
+                            ${field('السماح الافتراضي للشركة (دقائق)', `<input name="graceMinutes" type="number" min="0" value="${numOr0(hrConfig?.graceMinutes ?? 15)}" dir="ltr" class="${INPUT_CLS} bg-white text-slate-900 font-mono font-bold">`)}
                         </div>
                     </div>
-                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                        <table class="w-full text-xs">
-                            <thead class="bg-slate-50 border-b font-bold text-slate-700"><tr>
-                                <th class="p-2 text-start">القسم / طبيعة الوظيفة</th>
-                                <th class="p-2 text-center">فترة السماح (د)</th>
-                                <th class="p-2 text-start">طريقة احتساب التأخير</th>
-                                <th class="p-2 text-center">مضاعف</th>
-                                <th class="p-2 text-center">اعتماد تلقائي</th>
+                    <div class="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-sm">
+                        <table class="w-full text-xs bg-white text-slate-900 border-collapse">
+                            <thead class="bg-slate-100 border-b border-slate-200 font-black text-slate-800"><tr>
+                                <th class="p-2.5 text-start">القسم / طبيعة الوظيفة</th>
+                                <th class="p-2.5 text-center">فترة السماح (د)</th>
+                                <th class="p-2.5 text-start">طريقة احتساب التأخير</th>
+                                <th class="p-2.5 text-center">مضاعف</th>
+                                <th class="p-2.5 text-center">اعتماد تلقائي</th>
                             </tr></thead>
-                            <tbody class="divide-y">${Object.entries(HR_CATEGORIES).map(([k, o]) => {
+                            <tbody class="divide-y divide-slate-200 bg-white">${Object.entries(HR_CATEGORIES).map(([k, o]) => {
                                 const r = rules[k] || {};
                                 const g = r.graceMinutes ?? (hrConfig?.graceMinutes ?? 15);
                                 const dm = r.deductMode || 'minute';
                                 const mult = r.lateMultiplier ?? (hrConfig?.lateMultiplier || 1);
                                 const aa = r.autoApprove !== false;
-                                return `<tr>
-                                    <td class="p-2 font-bold"><i class="fa-solid ${o.ic} me-1"></i>${esc(o.short)}</td>
-                                    <td class="p-2 text-center"><input name="grace_${k}" type="number" min="0" value="${g}" dir="ltr" class="w-16 border rounded-lg px-2 py-1 text-center font-mono"></td>
-                                    <td class="p-2"><select name="mode_${k}" class="border rounded-lg px-2 py-1 text-xs font-bold">
+                                return `<tr class="bg-white hover:bg-slate-50">
+                                    <td class="p-2.5 font-bold text-slate-900 whitespace-nowrap"><i class="fa-solid ${o.ic} text-brand-600 me-1.5"></i>${esc(o.short)}</td>
+                                    <td class="p-2 text-center"><input name="grace_${k}" type="number" min="0" value="${g}" dir="ltr" class="w-16 border border-slate-300 bg-white text-slate-900 rounded-lg px-2 py-1 text-center font-mono font-bold"></td>
+                                    <td class="p-2"><select name="mode_${k}" class="border border-slate-300 bg-white text-slate-900 rounded-lg px-2 py-1 text-xs font-bold">
                                         <option value="minute" ${dm === 'minute' ? 'selected' : ''}>خصم بالدقيقة</option>
                                         <option value="quarter_day" ${dm === 'quarter_day' ? 'selected' : ''}>خصم ربع يوم</option>
                                         <option value="half_day" ${dm === 'half_day' ? 'selected' : ''}>خصم نصف يوم</option>
                                         <option value="none" ${dm === 'none' ? 'selected' : ''}>تنبيه فقط (بدون خصم)</option>
                                     </select></td>
-                                    <td class="p-2 text-center"><input name="mult_${k}" type="number" step="0.25" min="0" value="${mult}" dir="ltr" class="w-16 border rounded-lg px-2 py-1 text-center font-mono"></td>
-                                    <td class="p-2 text-center"><input name="auto_${k}" type="checkbox" ${aa ? 'checked' : ''} class="w-4 h-4 accent-emerald-600"></td>
+                                    <td class="p-2 text-center"><input name="mult_${k}" type="number" step="0.25" min="0" value="${mult}" dir="ltr" class="w-16 border border-slate-300 bg-white text-slate-900 rounded-lg px-2 py-1 text-center font-mono font-bold"></td>
+                                    <td class="p-2 text-center"><input name="auto_${k}" type="checkbox" ${aa ? 'checked' : ''} class="w-4 h-4 accent-emerald-600 cursor-pointer"></td>
                                 </tr>`;
                             }).join('')}</tbody>
                         </table>
@@ -24196,14 +24392,15 @@
                     </div>
                     ${isMgr ? `<div class="relative flex-1 min-w-[200px] max-w-xs">
                         <i class="fa-solid fa-magnifying-glass text-slate-400 text-[11px] absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-                        <input type="search" data-hr-focus="quickSearch" value="${esc(hrQuickSearchQ)}" oninput="hrQuickSearchQ=this.value;uiDebounce('hrQJ',hrRepaint,120)" placeholder="بحث سريع عن موظف (الاسم / الكود / البصمة)..." class="${INPUT_CLS} !py-1 !ps-7 !pe-2 text-xs">
+                        <input id="hrQuickSearchInp" type="search" data-hr-focus="quickSearch" value="${esc(hrQuickSearchQ)}" oninput="hrOnQuickSearchInput(this.value)" placeholder="بحث سريع عن موظف (الاسم / الكود / البصمة)..." class="${INPUT_CLS} !py-1 !ps-7 !pe-2 text-xs">
                     </div>` : ''}
                 </div>
                 ${isMgr ? `<div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
                     <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-black text-slate-700"><i class="fa-solid fa-calendar-range text-brand-600 me-1"></i>بحث بالتاريخ:</span>
-                        <label class="inline-flex items-center gap-1 text-slate-500 font-bold">من <input type="date" value="${esc(hrDateRange.from)}" onchange="hrSetDateRange(this.value, hrDateRange.to)" dir="ltr" class="border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-mono font-bold bg-slate-50 text-slate-900"></label>
-                        <label class="inline-flex items-center gap-1 text-slate-500 font-bold">إلى <input type="date" value="${esc(hrDateRange.to)}" onchange="hrSetDateRange(hrDateRange.from, this.value)" dir="ltr" class="border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-mono font-bold bg-slate-50 text-slate-900"></label>
+                        <label class="inline-flex items-center gap-1 text-slate-500 font-bold">من <input id="hrDateFromInp" type="date" value="${esc(hrDateRange.from)}" onblur="hrApplyDateInputsFromBar()" onkeydown="if(event.key==='Enter'){event.preventDefault();hrApplyDateInputsFromBar();}" dir="ltr" class="border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-mono font-bold bg-slate-50 text-slate-900"></label>
+                        <label class="inline-flex items-center gap-1 text-slate-500 font-bold">إلى <input id="hrDateToInp" type="date" value="${esc(hrDateRange.to)}" onblur="hrApplyDateInputsFromBar()" onkeydown="if(event.key==='Enter'){event.preventDefault();hrApplyDateInputsFromBar();}" dir="ltr" class="border border-slate-200 rounded-lg px-2 py-0.5 text-[11px] font-mono font-bold bg-slate-50 text-slate-900"></label>
+                        <button type="button" onclick="hrApplyDateInputsFromBar()" class="px-2.5 py-0.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-black cursor-pointer">تطبيق</button>
                         <button type="button" onclick="hrApplyQuickDateRange('today')" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">اليوم</button>
                         <button type="button" onclick="hrApplyQuickDateRange('last7')" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">آخر 7 أيام</button>
                         <button type="button" onclick="hrApplyQuickDateRange('first15')" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">1-15</button>
@@ -24211,10 +24408,10 @@
                     </div>
                     <div class="flex items-center gap-1.5">
                         ${hrHasDateRange() ? `<span class="px-2 py-0.5 rounded-full bg-brand-100 text-brand-900 font-black">فلتر الفترة نشط (${esc(hrDateRange.from || '...')} ← ${esc(hrDateRange.to || '...')})</span>` : ''}
-                        <button type="button" onclick="openHrPeriodActivityModal()" class="px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-black cursor-pointer"><i class="fa-solid fa-magnifying-glass-chart me-1"></i>ماذا حدث في هذه الفترة؟</button>
+                        <button type="button" onclick="openHrPeriodActivityModal()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-black cursor-pointer"><i class="fa-solid fa-magnifying-glass-chart me-1"></i>ماذا حدث في هذه الفترة؟</button>
                     </div>
                 </div>` : ''}
-                ${isMgr ? hrQuickJumpDropdownHtml(m) : ''}
+                ${isMgr ? `<div id="hrQuickJumpHost">${hrQuickJumpDropdownHtml(m)}</div>` : ''}
             </div>`;
 
             // Top Executive KPIs (Shown on Hub Dashboard only for clean dedicated sub-pages!)
@@ -36423,5 +36620,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a631a809f809e1b7',t:'MTc5NjEyMzU0Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a631a809f809e1b7',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a632021aa8751898',t:'MTc5NjEyNzIzMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a632021aa8751898',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
