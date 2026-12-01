@@ -5266,6 +5266,7 @@
                 if (typeof hrCanManageAny === 'function') {
                     hrTab = hrCanManageAny() ? 'hub' : 'self';
                     hrQuickSearchQ = '';
+                    if (typeof hrPersistUiState === 'function') hrPersistUiState();
                 }
                 if (parseRoute().name === 'hr') {
                     if (typeof hrRepaint === 'function') hrRepaint();
@@ -15416,6 +15417,135 @@
         let hrDashShowKpis = false; // Show Modules Launcher FIRST; compact KPIs expandable on demand
         let hrDateRange = { from: '', to: '' }; // Global From-To date filter across HR sections
 
+        // ---- Persistent HR UI State & Instant Cache (prevents losing current page/month/profile/data on page Refresh!) ----
+        const HR_UI_STATE_KEY = 'alrahma_hr_ui_state_v1';
+        function hrPersistUiState() {
+            try {
+                const payload = {
+                    tab: hrTab || '',
+                    month: hrMonth || '',
+                    attDate: hrAttDate || '',
+                    selectedEmpId: typeof hrSelectedEmpId !== 'undefined' ? hrSelectedEmpId : '',
+                    empProfileSub: typeof hrEmpProfileSub !== 'undefined' ? hrEmpProfileSub : 'actions',
+                    dateRange: hrDateRange || { from: '', to: '' },
+                    closingStep: typeof hrClosingStep !== 'undefined' ? hrClosingStep : 1,
+                    incentiveCat: typeof hrIncentiveCat !== 'undefined' ? hrIncentiveCat : 'sales',
+                    empAttShowAllDays: typeof hrEmpAttShowAllDays !== 'undefined' ? !!hrEmpAttShowAllDays : true,
+                    advViewMode: hrAdvViewMode || 'table',
+                    incViewMode: hrIncViewMode || 'table'
+                };
+                localStorage.setItem(HR_UI_STATE_KEY, JSON.stringify(payload));
+            } catch (e) {}
+        }
+        function hrRestoreUiState() {
+            try {
+                const raw = localStorage.getItem(HR_UI_STATE_KEY);
+                if (!raw) return;
+                const s = JSON.parse(raw);
+                if (!s || typeof s !== 'object') return;
+                if (!hrTab && typeof s.tab === 'string' && s.tab) hrTab = s.tab;
+                if ((!hrMonth || !/^\d{4}-\d{2}$/.test(hrMonth)) && typeof s.month === 'string' && /^\d{4}-\d{2}$/.test(s.month)) hrMonth = s.month;
+                if ((!hrAttDate || !/^\d{4}-\d{2}-\d{2}$/.test(hrAttDate)) && typeof s.attDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.attDate)) hrAttDate = s.attDate;
+                if (typeof hrSelectedEmpId !== 'undefined' && !hrSelectedEmpId && typeof s.selectedEmpId === 'string') hrSelectedEmpId = s.selectedEmpId;
+                if (typeof hrEmpProfileSub !== 'undefined' && typeof s.empProfileSub === 'string' && s.empProfileSub) hrEmpProfileSub = s.empProfileSub;
+                if (s.dateRange && typeof s.dateRange === 'object' && !hrDateRange.from && !hrDateRange.to) {
+                    hrDateRange = { from: String(s.dateRange.from || ''), to: String(s.dateRange.to || '') };
+                }
+                if (typeof hrClosingStep !== 'undefined' && Number(s.closingStep) >= 1 && Number(s.closingStep) <= 4) hrClosingStep = Number(s.closingStep);
+                if (typeof hrIncentiveCat !== 'undefined' && typeof s.incentiveCat === 'string' && s.incentiveCat) hrIncentiveCat = s.incentiveCat;
+                if (typeof hrEmpAttShowAllDays !== 'undefined' && typeof s.empAttShowAllDays === 'boolean') hrEmpAttShowAllDays = s.empAttShowAllDays;
+                if (s.advViewMode === 'table' || s.advViewMode === 'cards') hrAdvViewMode = s.advViewMode;
+                if (s.incViewMode === 'table' || s.incViewMode === 'cards') hrIncViewMode = s.incViewMode;
+            } catch (e) {}
+        }
+        function hrCacheKey() {
+            const uidStr = (typeof fbUser !== 'undefined' && fbUser && fbUser.uid) ? fbUser.uid : 'anon';
+            return 'alrahma_hr_cache_v1_' + uidStr;
+        }
+        function hrCacheSave() {
+            try {
+                const m = hrCurMonth();
+                const snap = {
+                    savedAt: Date.now(),
+                    month: m,
+                    config: hrConfig,
+                    employees: Array.isArray(hrEmployees) ? hrEmployees : [],
+                    attMonth: hrAttByMonth[m] || {},
+                    movMonth: hrMovByMonth[m] || {},
+                    advances: Array.isArray(hrAdvances) ? hrAdvances : [],
+                    disbursements: Array.isArray(hrDisbursements) ? hrDisbursements : [],
+                    payrolls: hrPayrolls || {}
+                };
+                const json = JSON.stringify(snap);
+                if (json.length < 3500000) localStorage.setItem(hrCacheKey(), json);
+            } catch (e) {}
+        }
+        function hrCacheLoad() {
+            try {
+                const raw = localStorage.getItem(hrCacheKey());
+                if (!raw) return false;
+                const snap = JSON.parse(raw);
+                if (!snap || typeof snap !== 'object') return false;
+                if (snap.config && typeof snap.config === 'object') hrConfig = { ...HR_DEFAULT_CFG, ...snap.config };
+                if (Array.isArray(snap.employees) && !hrEmployees.length) hrEmployees = snap.employees;
+                if (snap.month && snap.attMonth && (!hrAttByMonth[snap.month] || !Object.keys(hrAttByMonth[snap.month]).length)) {
+                    hrAttByMonth[snap.month] = snap.attMonth;
+                }
+                if (snap.month && snap.movMonth && (!hrMovByMonth[snap.month] || !Object.keys(hrMovByMonth[snap.month]).length)) {
+                    hrMovByMonth[snap.month] = snap.movMonth;
+                }
+                if (Array.isArray(snap.advances) && !hrAdvances.length) hrAdvances = snap.advances;
+                if (Array.isArray(snap.disbursements) && !hrDisbursements.length) hrDisbursements = snap.disbursements;
+                if (snap.payrolls && typeof snap.payrolls === 'object' && !Object.keys(hrPayrolls).length) hrPayrolls = snap.payrolls;
+                return true;
+            } catch (e) { return false; }
+        }
+        function hrSanitizeForFb(val) {
+            if (val === undefined) return null;
+            if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+            if (val === null || typeof val !== 'object') return val;
+            if (Array.isArray(val)) return val.map(hrSanitizeForFb);
+            const out = {};
+            for (const [k, v] of Object.entries(val)) {
+                if (v === undefined) continue;
+                out[k] = hrSanitizeForFb(v);
+            }
+            return out;
+        }
+        async function hrSafeBatchUpdate(updates, chunkSize = 80) {
+            if (!rtdb || !fbUser) throw new Error('غير متصل بقاعدة البيانات السحابية — يرجى التأكد من تسجيل الدخول والاتصال بالإنترنت');
+            const entries = Object.entries(updates || {}).filter(([, v]) => v !== undefined);
+            if (!entries.length) return { okCount: 0, failCount: 0, lastError: null };
+            let okCount = 0;
+            let failCount = 0;
+            let lastError = null;
+            for (let i = 0; i < entries.length; i += chunkSize) {
+                const slice = entries.slice(i, i + chunkSize);
+                const batchObj = {};
+                for (const [path, val] of slice) {
+                    batchObj[path] = hrSanitizeForFb(val);
+                }
+                try {
+                    await rtdb.ref().update(batchObj);
+                    okCount += slice.length;
+                } catch (batchErr) {
+                    // Fallback: write items individually so one rejected path never drops the entire batch!
+                    lastError = batchErr;
+                    for (const [path, val] of slice) {
+                        try {
+                            await rtdb.ref(path).set(hrSanitizeForFb(val));
+                            okCount++;
+                        } catch (itemErr) {
+                            failCount++;
+                            lastError = itemErr;
+                            console.error('HR save path failed:', path, itemErr);
+                        }
+                    }
+                }
+            }
+            return { okCount, failCount, lastError };
+        }
+
         // Strict Permission Helpers (5-Role Privacy Model: Admin / HR / Finance / Dept Manager / Employee)
         const hrCanSelf        = () => isSystemAdmin() || can('hr.self');
         const hrCanDeptMgr     = () => can('hr.dept_manager') && !isSystemAdmin() && !can('hr.employees') && !can('hr.view');
@@ -15482,6 +15612,7 @@
             if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
             hrMonth = ym;
             hrAttDate = todayISO().startsWith(ym) ? todayISO() : (ym + '-01');
+            hrPersistUiState();
             if (hrCanManageAny()) hrWatchMonth(ym);
             hrRepaint();
         }
@@ -15523,6 +15654,7 @@
         }
 
         function hrRepaint() {
+            hrPersistUiState();
             const box = el('hrRoot');
             if (!box) return;
             // Preserve active input focus & caret position across re-renders (fixes typing 1 char and losing focus!)
@@ -15923,12 +16055,20 @@
             hrMonthWatched = m;
 
             const attRef = rtdb.ref('hrAttendance/' + m);
-            const attCb = snap => { hrAttByMonth[m] = snap.val() || {}; if (parseRoute().name === 'hr') hrRepaint(); };
+            const attCb = snap => {
+                hrAttByMonth[m] = snap.val() || {};
+                uiDebounce('hrCache', hrCacheSave, 600);
+                if (parseRoute().name === 'hr') hrRepaint();
+            };
             attRef.on('value', attCb, err => { if (err && err.code === 'PERMISSION_DENIED') hrPermDenied = true; });
             hrMonthUnsubs.push(() => attRef.off('value', attCb));
 
             const movRef = rtdb.ref('hrMovements/' + m);
-            const movCb = snap => { hrMovByMonth[m] = snap.val() || {}; if (parseRoute().name === 'hr') hrRepaint(); };
+            const movCb = snap => {
+                hrMovByMonth[m] = snap.val() || {};
+                uiDebounce('hrCache', hrCacheSave, 600);
+                if (parseRoute().name === 'hr') hrRepaint();
+            };
             movRef.on('value', movCb, err => { if (err && err.code === 'PERMISSION_DENIED') hrPermDenied = true; });
             hrMonthUnsubs.push(() => movRef.off('value', movCb));
         }
@@ -15937,6 +16077,8 @@
             if (hrStarted || !rtdb || !fbUser || !hrCanAccess()) return;
             hrStarted = true;
             hrPermDenied = false;
+            hrRestoreUiState();
+            hrCacheLoad();
             const myUid = fbUser.uid;
 
             // 1. Always subscribe to own isolated self-service node /hrSelf/{myUid}
@@ -15966,7 +16108,12 @@
                 };
                 const bind = (path, handler) => {
                     const ref = rtdb.ref(path);
-                    ref.on('value', snap => { hrPermDenied = false; handler(snap.val()); if (parseRoute().name === 'hr') hrRepaint(); }, onErr);
+                    ref.on('value', snap => {
+                        hrPermDenied = false;
+                        handler(snap.val());
+                        uiDebounce('hrCache', hrCacheSave, 600);
+                        if (parseRoute().name === 'hr') hrRepaint();
+                    }, onErr);
                     hrUnsubs.push(() => ref.off('value'));
                 };
                 bind('hrConfig', val => { hrConfig = { ...HR_DEFAULT_CFG, ...(val || {}) }; });
@@ -15990,6 +16137,7 @@
                             .filter(([, v]) => v && typeof v === 'object')
                             .map(([k, v]) => ({ ...v, id: v.id || k }))
                             .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+                        uiDebounce('hrCache', hrCacheSave, 600);
                         if (parseRoute().name === 'hr') hrRepaint();
                     }, () => {});
                     hrUnsubs.push(() => disbRef.off('value'));
@@ -19408,14 +19556,26 @@
                 return false;
             }
             const targetYm = [...touchedMonths].sort().pop() || hrCurMonth();
-            rtdb.ref().update(updates).then(() => {
+            toast(`جاري حفظ ${savedCount} سجل بصمة في السحابة (دفعات آمنة)...`, 'info');
+            hrSafeBatchUpdate(updates, 80).then(res => {
+                if (res.okCount === 0 && res.failCount > 0) {
+                    const code = res.lastError?.code || res.lastError?.message || '';
+                    toast(`❌ فشل الحفظ في قاعدة البيانات السحابية! السبب: ${code} — تأكد من نشر قواعد Firebase (database.rules.json) وصلاحياتك`, 'error');
+                    return;
+                }
                 hrSetMonth(targetYm);
                 if (plan.dates.length) hrAttDate = plan.dates[plan.dates.length - 1];
+                hrPersistUiState();
+                hrCacheSave();
                 touchedEmpIds.forEach(eid => hrSyncEmployeeSelf(eid, targetYm));
                 hrRepaint();
-                log('استيراد حضور من البصمة HR', `ملف: ${hrBioImportPreview?.fileName || ''} · سجلات: ${savedCount} · موظفين جدد: ${createdByBio.size}`);
-                toast(`تم استيراد ${savedCount} سجل بصمة بنجاح ✓${createdByBio.size ? ` (+ إنشاء ${createdByBio.size} موظف جديد)` : ''}`, 'success');
-            }).catch(err => toast('تعذر حفظ سجلات البصمة: ' + (err?.message || ''), 'error'));
+                log('استيراد حضور من البصمة HR', `ملف: ${hrBioImportPreview?.fileName || ''} · سجلات محفوظة: ${res.okCount} · فشل: ${res.failCount} · موظفين جدد: ${createdByBio.size}`);
+                if (res.failCount > 0) {
+                    toast(`تم حفظ ${res.okCount} سجل في السحابة وتعذر حفظ ${res.failCount} سجل (${res.lastError?.code || ''})`, 'info');
+                } else {
+                    toast(`تم استيراد وحفظ ${savedCount} سجل بصمة في قاعدة البيانات السحابية بنجاح ✓${createdByBio.size ? ` (+ إنشاء ${createdByBio.size} موظف جديد)` : ''}`, 'success');
+                }
+            }).catch(err => toast('❌ تعذر حفظ سجلات البصمة في السحابة: ' + (err?.message || err?.code || ''), 'error'));
             return true;
         }
 
@@ -19544,10 +19704,14 @@
                 cnt++;
             });
             if (!cnt) return toast('لا توجد سجلات حضور لهذا الموظف في هذا الشهر', 'info');
-            rtdb.ref().update(updates).then(() => {
+            hrSafeBatchUpdate(updates, 80).then(res => {
+                if (res.okCount === 0 && res.failCount > 0) {
+                    return toast('❌ تعذر حفظ الاعتماد في السحابة: ' + (res.lastError?.code || res.lastError?.message || ''), 'error');
+                }
                 hrSyncEmployeeSelf(empId, ym);
+                hrCacheSave();
                 hrRepaint();
-                toast(approveVal ? `تم اعتماد بصمة وخصومات الموظف للشهر (${cnt} يوم) وتسميعها في المرتب ✓` : `تم تعليق اعتماد خصومات الشهر (${cnt} يوم) لحين المراجعة`, approveVal ? 'success' : 'info');
+                toast(approveVal ? `تم اعتماد وحفظ بصمة وخصومات الموظف للشهر (${cnt} يوم) وتسميعها في المرتب ✓` : `تم تعليق اعتماد خصومات الشهر (${cnt} يوم) لحين المراجعة`, approveVal ? 'success' : 'info');
             }).catch(err => toast('تعذر التحديث: ' + (err?.message || ''), 'error'));
         }
 
@@ -24852,6 +25016,8 @@
         }
 
         function viewHr() {
+            hrRestoreUiState();
+            hrCacheLoad();
             hrStart();
             const title = hrDisplayTitle();
             if (!hrCanAccess()) {
@@ -36620,5 +36786,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a632021aa8751898',t:'MTc5NjEyNzIzMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a632021aa8751898',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6323ebdee2fe289',t:'MTc5NjEyOTcxNA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6323ebdee2fe289',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
