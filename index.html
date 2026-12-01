@@ -19268,8 +19268,9 @@
                         <p class="font-black"><i class="fa-solid fa-fingerprint text-indigo-600 me-1"></i>قراءة ذكية لملف جهاز البصمة (.txt / .dat / .csv / .xlsx)</p>
                         <p class="text-[11px] text-indigo-900">• يدعم الترميز العربي Windows-1256 وUTF-8 تلقائياً · يغلق البصمة المفردة تلقائياً على موعد دوام الموظف (مع صلاحية التعديل الفوري) · يحسب التأخير من موعد الشيفت الخاص بكل موظف (سماح ${numOr0(hrConfig.graceMinutes)} د) · ويمكنك مراجعة أيام كل موظف من ملفه قبل اعتماد الخصم في المرتب!</p>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         ${field('1) اختر ملف البصمة المسحوب من الجهاز *', `<input type="file" accept=".txt,.dat,.csv,.xlsx,.xls" onchange="hrHandleBioImportFile(this)" class="${INPUT_CLS} text-xs cursor-pointer">`)}
+                        ${field('2) تنزيل البصمة في شهر مختلف (اختياري)', `<input id="hrBioOverrideMonth" type="month" value="" onchange="hrRenderBioImportPreview()" dir="ltr" class="${INPUT_CLS} text-xs font-mono" title="اتركه فارغاً لاستخدام شهر الملف كما هو، أو اختر شهراً آخر لتحويل تواريخ الملف إليه تلقائياً">`)}
                         ${field('القسم الافتراضي (في حالة إنشاء غير المسجلين)', `<select id="hrBioDefCat" class="${INPUT_CLS} text-xs">${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${k === 'warehouse' ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`)}
                     </div>
                     <div class="space-y-2 text-xs font-bold text-slate-700 bg-slate-50 rounded-xl border border-slate-200 p-3">
@@ -19316,23 +19317,34 @@
             reader.readAsArrayBuffer(file);
         }
 
+        function hrMapBioDateToMonth(isoDate, overrideYm) {
+            if (!overrideYm || !/^\d{4}-\d{2}$/.test(overrideYm)) return isoDate;
+            const [yy, mm] = overrideYm.split('-').map(Number);
+            const maxDay = new Date(yy, mm, 0).getDate();
+            const origDay = Math.min(maxDay, Math.max(1, parseInt(String(isoDate || '').slice(8, 10), 10) || 1));
+            return `${overrideYm}-${String(origDay).padStart(2, '0')}`;
+        }
+
         function hrBuildBioPlan() {
             const p = hrBioImportPreview;
             if (!p || !p.dailyRecords.length) return null;
             const markAbsent = !!el('hrBioMarkAbsent')?.checked;
             const autoCreate = !!el('hrBioAutoCreate')?.checked;
             const autoCloseSingle = el('hrBioAutoCloseSingle') ? !!el('hrBioAutoCloseSingle').checked : true;
+            const overrideYm = String(el('hrBioOverrideMonth')?.value || '').trim();
+            const mappedDates = [...new Set(p.dates.map(d => hrMapBioDateToMonth(d, overrideYm)))].sort();
             const matchedRows = [];
             const unmatchedUsers = new Map();
             const presentEmpDate = new Set();
 
             p.dailyRecords.forEach(dr => {
+                const effDate = hrMapBioDateToMonth(dr.date, overrideYm);
                 const emp = hrMatchBiometricEmp(dr.bioId, dr.name);
                 if (!emp) {
                     unmatchedUsers.set(dr.bioId, dr.name);
                     if (!autoCreate) return;
                 }
-                const rowKey = `${dr.bioId}|${dr.date}`;
+                const rowKey = `${dr.bioId}|${effDate}`;
                 const offStart = emp ? hrEmpShiftStart(emp) : '09:00';
                 const offEnd = emp ? hrEmpShiftEnd(emp) : '17:00';
                 let checkIn = dr.checkIn || '';
@@ -19372,14 +19384,14 @@
                 const isEarly = !isLate && mt.earlyLeaveMins > grace;
                 const stAuto = isLate ? 'late' : (isEarly ? 'early_leave' : 'present');
                 const ded = (emp && isLate) ? hrCalcLateDeduction(emp, mt.lateMins) : 0;
-                if (emp) presentEmpDate.add(`${emp.id}|${dr.date}`);
+                if (emp) presentEmpDate.add(`${emp.id}|${effDate}`);
                 const closeTag = autoClosedOut ? ' (إغلاق انصراف تلقائي 🔒)' : (autoClosedIn ? ' (إغلاق حضور تلقائي 🔒)' : (!checkOut ? ' (بصمة واحدة)' : ''));
                 matchedRows.push({
                     rowKey,
                     emp,
                     bioId: dr.bioId,
                     name: emp ? emp.name : dr.name,
-                    date: dr.date,
+                    date: effDate,
                     checkIn,
                     checkOut,
                     autoClosedIn,
@@ -19397,9 +19409,9 @@
             });
 
             const absentRows = [];
-            if (markAbsent && p.dates.length) {
+            if (markAbsent && mappedDates.length) {
                 const activeEmps = hrEmployees.filter(e => hrIsEmpOnDuty(e));
-                p.dates.forEach(date => {
+                mappedDates.forEach(date => {
                     const wd = hrIsoWeekdayAr(date);
                     activeEmps.forEach(emp => {
                         if (presentEmpDate.has(`${emp.id}|${date}`)) return;
@@ -19417,7 +19429,7 @@
                     });
                 });
             }
-            return { matchedRows, absentRows, unmatchedUsers, dates: p.dates, rawPunchesCount: p.rawPunchesCount, uniqueUsers: p.rawUsers.size };
+            return { matchedRows, absentRows, unmatchedUsers, dates: mappedDates, rawPunchesCount: p.rawPunchesCount, uniqueUsers: p.rawUsers.size };
         }
 
         function hrRenderBioImportPreview() {
@@ -19715,6 +19727,131 @@
         }
 
         let hrEmpAttShowAllDays = true; // Show ALL calendar days of the month (1..30/31) in employee profile!
+        function hrDeleteSingleAtt(empId, dateStr) {
+            if (!hrCanAttendance() && !hrCanDelete()) return toast('ليس لديك صلاحية حذف سجل الحضور', 'error');
+            const ym = String(dateStr || '').slice(0, 7);
+            const recId = `${empId}_${dateStr}`;
+            if (!ym || !hrAttByMonth[ym]?.[recId]) return;
+            if (!confirm(`هل تريد حذف سجل حضور/بصمة يوم ${dateStr}؟`)) return;
+            rtdb.ref(`hrAttendance/${ym}/${recId}`).remove().then(() => {
+                if (hrAttByMonth[ym]) delete hrAttByMonth[ym][recId];
+                hrSyncEmployeeSelf(empId, ym);
+                hrCacheSave();
+                hrRepaint();
+                toast(`تم حذف سجل يوم ${dateStr} ✓`, 'success');
+            }).catch(err => toast('تعذر الحذف: ' + (err?.message || ''), 'error'));
+        }
+
+        function hrClearMonthAttCollect(ym, scope, empId, fromD, toD) {
+            const map = hrAttByMonth[ym] || {};
+            const ids = [];
+            Object.entries(map).forEach(([recId, r]) => {
+                if (!r) return;
+                if (scope === 'biometric_only' && r.source !== 'biometric') return;
+                if (scope === 'emp' && r.empId !== empId) return;
+                if (scope === 'date_range') {
+                    const dt = String(r.date || '');
+                    if (fromD && dt < fromD) return;
+                    if (toD && dt > toD) return;
+                }
+                ids.push({ recId, empId: r.empId });
+            });
+            return ids;
+        }
+
+        function hrClearMonthAttPreview() {
+            const box = el('hrClearAttPreview');
+            if (!box) return;
+            const ym = String(el('hrClearAttMonth')?.value || hrCurMonth()).trim();
+            const scope = String(el('hrClearAttScope')?.value || 'all');
+            const empId = String(el('hrClearAttEmp')?.value || '');
+            const fromD = String(el('hrClearAttFrom')?.value || '');
+            const toD = String(el('hrClearAttTo')?.value || '');
+            if (el('hrClearAttEmpWrap')) el('hrClearAttEmpWrap').classList.toggle('hidden', scope !== 'emp');
+            if (el('hrClearAttRangeWrap')) el('hrClearAttRangeWrap').classList.toggle('hidden', scope !== 'date_range');
+            if (!hrAttByMonth[ym]) {
+                box.innerHTML = `<div class="text-xs text-slate-500">جاري فحص سجلات شهر ${esc(ym)} من السحابة...</div>`;
+                rtdb.ref('hrAttendance/' + ym).once('value').then(s => {
+                    hrAttByMonth[ym] = s.val() || {};
+                    hrClearMonthAttPreview();
+                }).catch(() => {});
+                return;
+            }
+            const items = hrClearMonthAttCollect(ym, scope, empId, fromD, toD);
+            box.innerHTML = items.length
+                ? `<div class="rounded-xl bg-rose-50 border border-rose-300 p-3 text-xs text-rose-900 font-bold">⚠️ سيتم حذف <span class="text-base font-black text-rose-700">${items.length}</span> سجل حضور/بصمة من شهر <span class="font-mono">${esc(ym)}</span> نهائياً (وبعدها يمكنك رفع ملف البصمة من جديد أو في الشهر الصحيح).</div>`
+                : `<div class="rounded-xl bg-slate-100 border border-slate-200 p-3 text-xs text-slate-600 font-bold">لا توجد سجلات مطابقة للحذف في شهر <span class="font-mono">${esc(ym)}</span>.</div>`;
+        }
+
+        function openHrClearMonthAttModal(defaultYm = hrCurMonth(), defaultEmpId = '') {
+            if (!hrCanAttendance() && !hrCanDelete()) return toast('ليس لديك صلاحية مسح سجلات البصمة', 'error');
+            const ym = String(defaultYm || hrCurMonth());
+            const defScope = defaultEmpId ? 'emp' : 'all';
+            openModal({
+                title: '🗑️ مسح / تصفير سجلات البصمة والحضور',
+                size: 'md',
+                danger: true,
+                submitText: 'تأكيد الحذف النهائي 🗑️',
+                body: `<div class="space-y-3 bg-white text-slate-900">
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-950">
+                        استخدم هذه الأداة لحذف سجلات البصمة/الحضور التي تم رفعها أو تعديلها بالخطأ في شهر معين، ثم يمكنك إعادة رفع الملف في الشهر الصحيح بسهولة.
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        ${field('الشهر المطلوب مسح سجلاته *', `<input id="hrClearAttMonth" name="ym" type="month" required value="${esc(ym)}" onchange="hrClearMonthAttPreview()" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
+                        ${field('نطاق الحذف *', `<select id="hrClearAttScope" name="scope" onchange="hrClearMonthAttPreview()" class="${INPUT_CLS} font-bold text-xs">
+                            <option value="all" ${defScope === 'all' ? 'selected' : ''}>مسح جميع سجلات الحضور والبصمة للشهر بالكامل</option>
+                            <option value="biometric_only">مسح السجلات المستوردة من البصمة فقط (إبقاء اليدوي)</option>
+                            <option value="emp" ${defScope === 'emp' ? 'selected' : ''}>مسح سجلات موظف محدد فقط في هذا الشهر</option>
+                            <option value="date_range">مسح نطاق أيام محدد (من ← إلى)</option>
+                        </select>`)}
+                    </div>
+                    <div id="hrClearAttEmpWrap" class="${defScope === 'emp' ? '' : 'hidden'}">
+                        ${field('اختر الموظف', `<select id="hrClearAttEmp" name="empId" onchange="hrClearMonthAttPreview()" class="${INPUT_CLS} text-xs">${hrScopedEmployees().map(e => `<option value="${esc(e.id)}" ${e.id === defaultEmpId ? 'selected' : ''}>${esc(e.name)} (${esc(e.empCode)})</option>`).join('')}</select>`)}
+                    </div>
+                    <div id="hrClearAttRangeWrap" class="hidden grid grid-cols-2 gap-2.5">
+                        ${field('من تاريخ', `<input id="hrClearAttFrom" name="fromD" type="date" value="${esc(ym)}-01" onchange="hrClearMonthAttPreview()" dir="ltr" class="${INPUT_CLS} font-mono text-xs">`)}
+                        ${field('إلى تاريخ', `<input id="hrClearAttTo" name="toD" type="date" value="${esc(ym)}-31" onchange="hrClearMonthAttPreview()" dir="ltr" class="${INPUT_CLS} font-mono text-xs">`)}
+                    </div>
+                    <div id="hrClearAttPreview"></div>
+                </div>`,
+                onOpen: () => hrClearMonthAttPreview(),
+                onSubmit: fd => {
+                    const targetYm = String(fd.get('ym') || ym).trim();
+                    const scope = String(fd.get('scope') || 'all');
+                    const empId = String(fd.get('empId') || '');
+                    const fromD = String(fd.get('fromD') || '');
+                    const toD = String(fd.get('toD') || '');
+                    const items = hrClearMonthAttCollect(targetYm, scope, empId, fromD, toD);
+                    if (!items.length) { toast('لا توجد سجلات لحذفها في هذا الاختيار', 'info'); return false; }
+                    if (hrPayrolls[targetYm]?.status === 'locked') {
+                        toast('⚠️ لا يمكن مسح حضور شهر مقفول في الرواتب — افتح إقفال الشهر أولاً', 'error');
+                        return false;
+                    }
+                    const updates = {};
+                    const touchedEmps = new Set();
+                    items.forEach(it => {
+                        updates[`hrAttendance/${targetYm}/${it.recId}`] = null;
+                        if (it.empId) touchedEmps.add(it.empId);
+                    });
+                    toast(`جاري حذف ${items.length} سجل من شهر ${targetYm}...`, 'info');
+                    hrSafeBatchUpdate(updates, 80).then(res => {
+                        if (res.okCount === 0 && res.failCount > 0) {
+                            return toast('❌ تعذر الحذف من السحابة: ' + (res.lastError?.code || res.lastError?.message || ''), 'error');
+                        }
+                        if (hrAttByMonth[targetYm]) {
+                            items.forEach(it => { delete hrAttByMonth[targetYm][it.recId]; });
+                        }
+                        touchedEmps.forEach(eid => hrSyncEmployeeSelf(eid, targetYm));
+                        hrCacheSave();
+                        hrRepaint();
+                        log('مسح سجلات حضور/بصمة HR', `الشهر: ${targetYm} · النطاق: ${scope} · المحذوف: ${items.length}`);
+                        toast(`تم حذف ${items.length} سجل من شهر ${targetYm} بنجاح ✓`, 'success');
+                    }).catch(err => toast('تعذر الحذف: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
         function hrApproveEmpMonthAtt(empId, ym, approveVal = true) {
             if (!hrCanAttendance() && !hrCanPayroll()) return toast('ليس لديك صلاحية اعتماد البصمة والخصومات', 'error');
             const map = hrAttByMonth[ym] || {};
@@ -19938,6 +20075,7 @@
                             ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',true)" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black cursor-pointer shadow-sm"><i class="fa-solid fa-check-double me-1"></i>اعتماد بصمة الشهر للمرتب ✓</button>` : ''}
                             ${(hrCanAttendance() || hrCanPayroll()) && empAtts.length ? `<button type="button" onclick="hrApproveEmpMonthAtt('${eid}','${esc(m)}',false)" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-black cursor-pointer" title="تعليق خصومات البصمة لحين المراجعة">تعليق الخصومات</button>` : ''}
                             ${hrCanAttendance() ? `<button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-fingerprint me-1"></i>استيراد بصمة</button>` : ''}
+                            ${(hrCanAttendance() || hrCanDelete()) && empAtts.length ? `<button type="button" onclick="openHrClearMonthAttModal('${esc(m)}','${eid}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-black cursor-pointer" title="مسح سجلات هذا الموظف في هذا الشهر"><i class="fa-solid fa-trash-can me-1"></i>مسح الشهر</button>` : ''}
                         </div>
                     </div>
                     <div class="overflow-x-auto border border-slate-200 rounded-xl">
@@ -19977,7 +20115,7 @@
                                     <td class="p-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${ast.cls}">${esc(ast.short || ast.label)}</span></td>
                                     <td class="p-2 font-mono text-rose-700 whitespace-nowrap">${numOr0(a.lateMins) > 0 ? `تأخير ${numOr0(a.lateMins)}د ` : ''}${numOr0(a.earlyLeaveMins) > 0 ? `مبكر ${numOr0(a.earlyLeaveMins)}د ` : ''}${numOr0(a.deduction) > 0 ? '<b>-' + fmtMoney(a.deduction) + '</b>' : '—'}</td>
                                     <td class="p-2 text-center whitespace-nowrap">${numOr0(a.deduction) > 0 && (hrCanAttendance() || hrCanPayroll()) ? `<button type="button" onclick="hrToggleAttDedApproval('${eid}','${esc(ds)}')" class="px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer border ${isDedApp ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}">${isDedApp ? '✓ معتمد' : '⏳ موافقة؟'}</button>` : '<span class="text-[10px] text-emerald-700 font-bold">✓</span>'}</td>
-                                    <td class="p-2 text-center whitespace-nowrap">${hrCanAttendance() ? `<button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(ds)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[11px] font-black cursor-pointer">تعديل</button>` : '—'}</td>
+                                    <td class="p-2 text-center whitespace-nowrap">${hrCanAttendance() ? `<div class="inline-flex items-center gap-1"><button type="button" onclick="openHrAttendanceDetailModal('${eid}','${esc(ds)}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-brand-50 text-brand-700 text-[11px] font-black cursor-pointer">تعديل</button><button type="button" onclick="hrDeleteSingleAtt('${eid}','${esc(ds)}')" title="حذف سجل هذا اليوم" class="px-1.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-black cursor-pointer">✕</button></div>` : '—'}</td>
                                 </tr>`;
                             }).join('')}</tbody>
                         </table>
@@ -21287,6 +21425,7 @@
                         ${hrCanAttendance() ? `<div class="flex flex-wrap gap-1.5">
                             <button type="button" onclick="openHrDeptLateRulesModal()" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-scale-balanced me-1"></i>قواعد التأخير والغياب للأقسام</button>
                             <button type="button" onclick="openHrBiometricImportModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-fingerprint me-1"></i>استيراد من البصمة</button>
+                            <button type="button" onclick="openHrClearMonthAttModal('${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-trash-can me-1"></i>مسح سجلات الشهر</button>
                             <button type="button" onclick="openHrPublicHolidayModal()" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-calendar-day me-1"></i>عطلة رسمية</button>
                             <button type="button" onclick="hrBulkMarkAllPresent('${esc(d)}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-check-double me-1"></i>تحضير الجميع</button>
                         </div>` : ''}
@@ -36977,5 +37116,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a632475cee02e27d',t:'MTc5NjEzMDA2Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a632475cee02e27d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
