@@ -6601,6 +6601,7 @@
         };
         const CUST_FILTER_DEFAULT = { q: '', rep: '', category: '', delivery: 'all', from: '', to: '', cmtPending: false };
         let custFilter = { ...CUST_FILTER_DEFAULT };
+        let custMobileFiltersOpen = false;
 
         const custNoLabel = c => String(c.no || 0).padStart(4, '0');
         const custRemaining = c => r2(numOr0(c.amount) - numOr0(c.paid));
@@ -9225,18 +9226,25 @@
             const reps = [...appData.custReps].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(r => opt(f.rep, r.id, r.name)).join('');
             const cats = CUST_CATEGORIES.map(c => opt(f.category, c, c)).join('');
             const dels = CUST_DELIVERY.map(d => opt(f.delivery, d, d)).join('');
-            return `<div class="bg-white rounded-2xl border-2 border-slate-300 shadow-lg p-4 space-y-3">
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div class="sm:col-span-2">${field('بحث', `<input type="search" value="${esc(f.q)}" oninput="custFilter.q = this.value; custVisibleLimit = 80; uiDebounce('custQ', updateCustBody, 140)" placeholder="اسم العميل، رقم الطلب، المندوب، الحجز" class="${INPUT_CLS}">`)}</div>
-                    ${(!isSystemAdmin() && visibleRepId()) ? '' : field('المندوب', `<select onchange="custFilter.rep = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="">كل المندوبين</option>${reps}</select>`)}
-                    ${field('الصنف', `<select onchange="custFilter.category = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="">كل الأصناف</option>${cats}</select>`)}
-                    ${field('حالة التسليم', `<select onchange="custFilter.delivery = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="all" ${f.delivery === 'all' ? 'selected' : ''}>الكل</option>${dels}</select>`)}
-                    ${field('التاريخ (من - إلى)', `<div class="grid grid-cols-2 gap-2 min-w-0"><input type="date" value="${esc(f.from)}" onchange="custFilter.from = this.value; updateCustBody()" class="${INPUT_CLS}"><input type="date" value="${esc(f.to)}" onchange="custFilter.to = this.value; updateCustBody()" class="${INPUT_CLS}"></div>`)}
-                </div>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    ${canCustComments() ? btn('toggleCustCmtFilter()', `تعليقات بانتظار إجراء (${custCmtPendingCount(filteredCustOrders())})`, 'fa-comments', custFilter.cmtPending ? BTN_PRIMARY : BTN_SECONDARY) : ''}
-                    ${btn('clearCustFilter()', 'مسح الفلاتر', 'fa-filter-circle-xmark', BTN_SECONDARY)}
-                    ${canCust('view') ? btn('printCustList()', 'طباعة القائمة', 'fa-print', BTN_SECONDARY) : ''}
+            const activeFilterCount = [!!String(f.q || '').trim(), !!f.rep, !!f.category, f.delivery !== 'all', !!f.from, !!f.to, !!f.cmtPending].filter(Boolean).length;
+            return `<div class="bg-white rounded-2xl border-2 border-slate-300 shadow-lg p-2.5 sm:p-4 space-y-2 sm:space-y-3">
+                <button type="button" onclick="custMobileFiltersOpen=!custMobileFiltersOpen;render()" aria-expanded="${custMobileFiltersOpen ? 'true' : 'false'}" aria-controls="custFiltersPanel" class="md:hidden w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer">
+                    <span class="inline-flex items-center gap-2"><i class="fa-solid fa-filter text-brand-600"></i>بحث وفلاتر طلبيات العملاء</span>
+                    <span class="flex items-center gap-2">${activeFilterCount ? `<span class="px-2 py-0.5 rounded-full bg-brand-100 text-brand-800">${activeFilterCount} نشطة</span>` : ''}<i class="fa-solid ${custMobileFiltersOpen ? 'fa-chevron-up' : 'fa-chevron-down'} transition-transform"></i></span>
+                </button>
+                <div id="custFiltersPanel" class="${custMobileFiltersOpen ? '' : 'hidden'} md:block space-y-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+                        <div class="sm:col-span-2">${field('بحث', `<input type="search" value="${esc(f.q)}" oninput="custFilter.q = this.value; custVisibleLimit = 80; uiDebounce('custQ', updateCustBody, 140)" placeholder="اسم العميل، رقم الطلب، المندوب، الحجز" class="${INPUT_CLS}">`)}</div>
+                        ${(!isSystemAdmin() && visibleRepId()) ? '' : field('المندوب', `<select onchange="custFilter.rep = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="">كل المندوبين</option>${reps}</select>`)}
+                        ${field('الصنف', `<select onchange="custFilter.category = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="">كل الأصناف</option>${cats}</select>`)}
+                        ${field('حالة التسليم', `<select onchange="custFilter.delivery = this.value; updateCustBody()" class="${INPUT_CLS}"><option value="all" ${f.delivery === 'all' ? 'selected' : ''}>الكل</option>${dels}</select>`)}
+                        ${field('التاريخ (من - إلى)', `<div class="grid grid-cols-2 gap-2 min-w-0"><input type="date" value="${esc(f.from)}" onchange="custFilter.from = this.value; updateCustBody()" class="${INPUT_CLS}"><input type="date" value="${esc(f.to)}" onchange="custFilter.to = this.value; updateCustBody()" class="${INPUT_CLS}"></div>`)}
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 sm:gap-2 justify-end">
+                        ${canCustComments() ? btn('toggleCustCmtFilter()', `تعليقات بانتظار إجراء (${custCmtPendingCount(filteredCustOrders())})`, 'fa-comments', custFilter.cmtPending ? BTN_PRIMARY : BTN_SECONDARY) : ''}
+                        ${btn('clearCustFilter()', 'مسح الفلاتر', 'fa-filter-circle-xmark', BTN_SECONDARY)}
+                        ${canCust('view') ? btn('printCustList()', 'طباعة القائمة', 'fa-print', BTN_SECONDARY) : ''}
+                    </div>
                 </div>
             </div>`;
         }
@@ -9462,23 +9470,23 @@
             if (!st.expired && !st.today && !st.soon) return '';
             const urgent = st.expired + st.today;
             const isCrit = urgent > 0;
-            return `<div class="rounded-2xl border-2 ${isCrit ? 'border-rose-300 bg-gradient-to-l from-rose-50 via-red-50 to-orange-50' : 'border-amber-300 bg-amber-50/90'} p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-10 h-10 rounded-xl ${isCrit ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white'} flex items-center justify-center shrink-0 shadow-sm"><i class="fa-solid ${isCrit ? 'fa-bell-exclamation fa-bell' : 'fa-hourglass-half'} text-lg"></i></span>
-                    <div class="text-sm min-w-0">
-                        <p class="font-extrabold ${isCrit ? 'text-rose-900' : 'text-amber-900'}">
+            return `<div class="rounded-2xl border-2 ${isCrit ? 'border-rose-300 bg-gradient-to-l from-rose-50 via-red-50 to-orange-50' : 'border-amber-300 bg-amber-50/90'} p-2.5 sm:p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                    <span class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl ${isCrit ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white'} flex items-center justify-center shrink-0 shadow-sm"><i class="fa-solid ${isCrit ? 'fa-bell-exclamation fa-bell' : 'fa-hourglass-half'} text-base sm:text-lg"></i></span>
+                    <div class="text-xs sm:text-sm min-w-0">
+                        <p class="font-extrabold text-xs sm:text-sm ${isCrit ? 'text-rose-900' : 'text-amber-900'}">
                             ${isCrit ? '🚨 تنبيه انتهاء مواعيد طلبيات العملاء!' : '⏳ طلبيات قاربت على الانتهاء'}
                         </p>
-                        <p class="text-xs ${isCrit ? 'text-rose-800' : 'text-amber-800'} mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <p class="text-[10px] sm:text-xs ${isCrit ? 'text-rose-800' : 'text-amber-800'} mt-0.5 flex flex-wrap gap-x-2 sm:gap-x-3 gap-y-0.5">
                             ${st.expired ? `<span>🔴 <b>${fmtNumber(st.expired, 0)}</b> طلبية منتهية (${fmtMoney(st.expiredAmt)})</span>` : ''}
                             ${st.today ? `<span>🟠 <b>${fmtNumber(st.today, 0)}</b> تنتهي اليوم</span>` : ''}
                             ${st.soon ? `<span>🟡 <b>${fmtNumber(st.soon, 0)}</b> خلال 3 أيام</span>` : ''}
                         </p>
                     </div>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 shrink-0">
-                    ${custTab !== 'deadlines' ? `<button type="button" onclick="navigate('customers/deadlines')" class="px-3.5 py-2 rounded-xl ${isCrit ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer"><i class="fa-solid fa-hourglass-half"></i> عرض تقرير المواعيد</button>` : ''}
-                    ${canCust('manage') && isCrit ? `<button type="button" onclick="custNotifyAllExpiredReps()" class="px-3 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"><i class="fa-solid fa-paper-plane"></i> تنبيه المندوبين الآن</button>` : ''}
+                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+                    ${custTab !== 'deadlines' ? `<button type="button" onclick="navigate('customers/deadlines')" class="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg sm:rounded-xl ${isCrit ? 'bg-rose-600 hover:bg-rose-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-[10px] sm:text-xs font-extrabold flex items-center gap-1 sm:gap-1.5 shadow-sm cursor-pointer"><i class="fa-solid fa-hourglass-half"></i><span>عرض تقرير المواعيد</span></button>` : ''}
+                    ${canCust('manage') && isCrit ? `<button type="button" onclick="custNotifyAllExpiredReps()" class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-[10px] sm:text-xs font-extrabold flex items-center gap-1 sm:gap-1.5 cursor-pointer"><i class="fa-solid fa-paper-plane"></i><span>تنبيه المندوبين الآن</span></button>` : ''}
                 </div>
             </div>`;
         }
@@ -37249,5 +37257,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63b6c186e2be1ae',t:'MTc5NjIyNTk0NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63b6c186e2be1ae',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63b82dfc9a8e1d9',t:'MTc5NjIyNjg3Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63b82dfc9a8e1d9',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
