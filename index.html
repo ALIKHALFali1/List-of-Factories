@@ -2826,12 +2826,18 @@
             if (window.App && App.Scene) App.Scene.stop();
             el('authScreen').classList.add('hidden');
             el('appShell').classList.remove('hidden');
-            // opening the app starts on the home screen, except a display screen opened on its own link.
-            // A sales-rep account goes straight to طلبيات العملاء so he sees his own invoices first.
+            // Keep the current route on a browser refresh. On a fresh app entry, use the home screen for every role.
             const keepScreen = location.hash === '#/shipping/screen' && canAccessRoute('shipping');
-            const _u = currentUser();
-            const repLanding = !!(_u && currentRepId() && isRepRoleDef(appData.roles[_u.roleId]) && canAccessRoute('customers'));
-            const startHash = repLanding ? '#/customers' : '#/home';
+            let preserveCurrentRouteOnEntry = false;
+            try {
+                const navEntry = window.performance?.getEntriesByType?.('navigation')?.[0];
+                preserveCurrentRouteOnEntry = navEntry
+                    ? ['reload', 'back_forward'].includes(navEntry.type)
+                    : [1, 2].includes(window.performance?.navigation?.type);
+            } catch (e) {}
+            const currentRoute = parseRoute();
+            const preserveRoute = !!(preserveCurrentRouteOnEntry && location.hash && ROUTES[currentRoute.name] && canAccessRoute(currentRoute.name));
+            const startHash = preserveRoute ? location.hash : '#/home';
             lastAnimatedRoute = '';
             if (!keepScreen && location.hash !== startHash) { suppressEnterHashRender = true; location.hash = startHash; }
             render();
@@ -15415,6 +15421,7 @@
         let hrDisbFilter = { q: '', type: 'all', status: 'all' };
         let hrQuickSearchQ = '';
         let hrDashShowKpis = false; // Show Modules Launcher FIRST; compact KPIs expandable on demand
+        let hrCycleBarOpen = false; // Cycle/date controls are collapsed by default
         let hrDateRange = { from: '', to: '' }; // Global From-To date filter across HR sections
 
         // ---- Persistent HR UI State & Instant Cache (prevents losing current page/month/profile/data on page Refresh!) ----
@@ -15428,6 +15435,7 @@
                     selectedEmpId: typeof hrSelectedEmpId !== 'undefined' ? hrSelectedEmpId : '',
                     empProfileSub: typeof hrEmpProfileSub !== 'undefined' ? hrEmpProfileSub : 'actions',
                     dateRange: hrDateRange || { from: '', to: '' },
+                    cycleBarOpen: !!hrCycleBarOpen,
                     closingStep: typeof hrClosingStep !== 'undefined' ? hrClosingStep : 1,
                     incentiveCat: typeof hrIncentiveCat !== 'undefined' ? hrIncentiveCat : 'sales',
                     empAttShowAllDays: typeof hrEmpAttShowAllDays !== 'undefined' ? !!hrEmpAttShowAllDays : true,
@@ -15451,6 +15459,7 @@
                 if (s.dateRange && typeof s.dateRange === 'object' && !hrDateRange.from && !hrDateRange.to) {
                     hrDateRange = { from: String(s.dateRange.from || ''), to: String(s.dateRange.to || '') };
                 }
+                if (typeof s.cycleBarOpen === 'boolean') hrCycleBarOpen = s.cycleBarOpen;
                 if (typeof hrClosingStep !== 'undefined' && Number(s.closingStep) >= 1 && Number(s.closingStep) <= 4) hrClosingStep = Number(s.closingStep);
                 if (typeof hrIncentiveCat !== 'undefined' && typeof s.incentiveCat === 'string' && s.incentiveCat) hrIncentiveCat = s.incentiveCat;
                 if (typeof hrEmpAttShowAllDays !== 'undefined' && typeof s.empAttShowAllDays === 'boolean') hrEmpAttShowAllDays = s.empAttShowAllDays;
@@ -24929,7 +24938,7 @@
             if (isMgr && !allowedMgrTabs.has(hrTab)) hrTab = 'hub';
 
             // Monthly Payroll Cycle Bar (Clean, uncluttered — with primary "تقفيل المرتبات" action!)
-            const monthBar = `<div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-3 shadow-sm space-y-2">
+            const monthBarDetails = `<div class="bg-white rounded-2xl border-2 ${prLocked ? 'border-emerald-300' : 'border-brand-200'} p-3 shadow-sm space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2.5">
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="text-xs font-black text-slate-800"><i class="fa-solid fa-calendar-days text-brand-600 me-1"></i>دورة شهر:</span>
@@ -24975,10 +24984,20 @@
                     </div>
                     <div class="flex items-center gap-1.5">
                         ${hrHasDateRange() ? `<span class="px-2 py-0.5 rounded-full bg-brand-100 text-brand-900 font-black">فلتر الفترة نشط (${esc(hrDateRange.from || '...')} ← ${esc(hrDateRange.to || '...')})</span>` : ''}
-                        <button type="button" onclick="openHrPeriodActivityModal()" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-black cursor-pointer"><i class="fa-solid fa-magnifying-glass-chart me-1"></i>ماذا حدث في هذه الفترة؟</button>
                     </div>
                 </div>` : ''}
                 ${isMgr ? `<div id="hrQuickJumpHost">${hrQuickJumpDropdownHtml(m)}</div>` : ''}
+            </div>`;
+            const monthBar = `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <button type="button" onclick="hrCycleBarOpen=!hrCycleBarOpen;hrRepaint()" aria-expanded="${hrCycleBarOpen ? 'true' : 'false'}" aria-controls="hrCycleControls" class="w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-start hover:bg-slate-50 cursor-pointer">
+                    <span class="inline-flex items-center gap-2 font-black text-sm text-slate-800"><i class="fa-solid fa-calendar-days text-brand-600"></i>أدوات دورة الشهر والفترة</span>
+                    <span class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-black">${esc(hrMonthLabel(m))}${isMgr ? ` · ${prLocked ? 'مقفولة' : 'مفتوحة للعمل'}` : ''}</span>
+                        ${isMgr && hrHasDateRange() ? `<span class="px-2 py-1 rounded-full bg-brand-100 text-brand-900 font-black">فترة مفلترة</span>` : ''}
+                        <span class="px-2.5 py-1 rounded-lg bg-brand-50 border border-brand-200 text-brand-800 font-black"><i class="fa-solid ${hrCycleBarOpen ? 'fa-chevron-up' : 'fa-chevron-down'} me-1"></i>${hrCycleBarOpen ? 'إخفاء الأدوات' : 'عرض الأدوات'}</span>
+                    </span>
+                </button>
+                <div id="hrCycleControls" class="${hrCycleBarOpen ? 'block' : 'hidden'} p-2 sm:p-3">${monthBarDetails}</div>
             </div>`;
 
             // Top Executive KPIs (Shown on Hub Dashboard only for clean dedicated sub-pages!)
@@ -37228,5 +37247,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63b179a98ecc84f',t:'MTc5NjIyMjQ4Mw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63b179a98ecc84f',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63b53d16dbf3169',t:'MTc5NjIyNDk0OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63b53d16dbf3169',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
