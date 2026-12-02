@@ -15716,6 +15716,31 @@
             }
         }
 
+        function hrEmployeeSearchText(emp) {
+            if (!emp) return '';
+            return [emp.name, emp.empCode, emp.biometricId, emp.phone, emp.jobTitle, emp.department, emp.division]
+                .map(value => String(value || '')).join(' ').toLowerCase();
+        }
+
+        // Filter already-rendered employee cards/rows in place; don't rebuild the entire HR page per keystroke.
+        function hrApplyEmployeeDirectorySearch(value) {
+            hrEmpFilter.q = String(value || '');
+            const host = el('hrEmpDirectoryResults');
+            if (!host) return;
+            const query = hrEmpFilter.q.trim().toLowerCase();
+            const empById = new Map(hrScopedEmployees().map(emp => [String(emp.id), emp]));
+            const matches = new Set();
+            host.querySelectorAll('[data-hr-emp-search-result]').forEach(node => {
+                const empId = String(node.getAttribute('data-hr-emp-id') || '');
+                const emp = empById.get(empId);
+                const isMatch = !!emp && (!query || hrEmployeeSearchText(emp).includes(query));
+                node.classList.toggle('hidden', !isMatch);
+                if (isMatch) matches.add(empId);
+            });
+            const noMatch = el('hrEmpSearchNoMatch');
+            if (noMatch) noMatch.classList.toggle('hidden', !query || matches.size > 0);
+        }
+
         function hrOnQuickSearchInput(val) {
             hrQuickSearchQ = String(val || '');
             const host = el('hrQuickJumpHost');
@@ -25016,17 +25041,18 @@
             else if (hrTab === 'employees') {
                 const q = String(hrEmpFilter.q || '').trim().toLowerCase();
                 const scopedEmps = hrScopedEmployees();
+                // Keep the category/status scope here; text matching is applied to existing DOM rows below.
                 const list = scopedEmps.filter(e => {
                     if (hrEmpFilter.cat !== 'all' && e.category !== hrEmpFilter.cat) return false;
                     if (hrEmpFilter.status !== 'all' && hrEmpStatusKey(e.status) !== hrEmpFilter.status) return false;
-                    if (q && !`${e.name} ${e.empCode} ${e.biometricId || ''} ${e.phone} ${e.jobTitle} ${e.department} ${e.division || ''}`.toLowerCase().includes(q)) return false;
                     return true;
                 });
+                const hasEmpSearchMatches = !q || list.some(e => hrEmployeeSearchText(e).includes(q));
                 const catCounts = {};
                 scopedEmps.forEach(e => { if (hrEmpFilter.status === 'all' || hrEmpStatusKey(e.status) === hrEmpFilter.status) catCounts[e.category] = (catCounts[e.category] || 0) + 1; });
                 const totalByStatus = scopedEmps.filter(e => hrEmpFilter.status === 'all' || hrEmpStatusKey(e.status) === hrEmpFilter.status).length;
                 const sysRepsCount = Array.isArray(appData?.custReps) ? appData.custReps.length : 0;
-                panel = `<div class="space-y-3">
+                panel = `<div id="hrEmpDirectoryResults" class="space-y-3">
                     <!-- Compact Filter Bar: Department Dropdown + Search + Status -->
                     <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
                         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -25034,10 +25060,11 @@
                                 <option value="all" ${hrEmpFilter.cat === 'all' ? 'selected' : ''}>كل الأقسام (${totalByStatus})</option>
                                 ${Object.entries(HR_CATEGORIES).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.cat === k ? 'selected' : ''}>${esc(o.short)} (${catCounts[k] || 0})</option>`).join('')}
                             </select>
-                            <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrEmpFilter.q=this.value;uiDebounce('hrEmpQ',hrRepaint,120)" placeholder="بحث بالاسم، الكود، كود البصمة، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-6 text-xs">
+                            <input type="search" value="${esc(hrEmpFilter.q)}" oninput="hrApplyEmployeeDirectorySearch(this.value)" placeholder="بحث بالاسم، الكود، كود البصمة، الوظيفة، التليفون..." class="${INPUT_CLS} sm:col-span-6 text-xs">
                             <select onchange="hrEmpFilter.status=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold"><option value="all">كل الحالات</option>${Object.entries(HR_EMP_STATUS).map(([k, o]) => `<option value="${k}" ${hrEmpFilter.status === k ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
                         </div>
                     </div>
+                    ${list.length ? `<div id="hrEmpSearchNoMatch" role="status" aria-live="polite" class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm font-bold text-slate-500 ${q && !hasEmpSearchMatches ? '' : 'hidden'}"><i class="fa-solid fa-magnifying-glass me-1 text-slate-400"></i>لا يوجد موظفون يطابقون البحث.</div>` : ''}
                     ${!list.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
                         <i class="fa-solid fa-users text-4xl text-slate-300"></i>
                         <p class="font-bold text-slate-600">${hrEmployees.length ? 'لا يوجد موظفون في هذا القسم أو مطابقون للبحث' : 'لم يتم إضافة أي موظف أو مندوب أو سائق أو عامل مخزن بعد'}</p>
@@ -25053,7 +25080,8 @@
                         const calc = hrComputeEmpMonth(e, m);
                         const eid = esc(e.id);
                         const showFin = hrCanViewFinance(e);
-                        return `<article class="bg-white rounded-2xl border-2 border-slate-200 p-3.5 shadow-sm space-y-2.5">
+                        const searchMatch = !q || hrEmployeeSearchText(e).includes(q);
+                        return `<article data-hr-emp-search-result="1" data-hr-emp-id="${eid}" class="bg-white rounded-2xl border-2 border-slate-200 p-3.5 shadow-sm space-y-2.5 ${searchMatch ? '' : 'hidden'}">
                             <div class="flex items-start justify-between gap-2">
                                 <div class="min-w-0">
                                     <div class="flex items-center flex-wrap gap-1.5">
@@ -25101,7 +25129,8 @@
                                 const calc = hrComputeEmpMonth(e, m);
                                 const eid = esc(e.id);
                                 const showFin = hrCanViewFinance(e);
-                                return `<tr class="hover:bg-brand-50/40 even:bg-slate-50/50 transition-colors">
+                                const searchMatch = !q || hrEmployeeSearchText(e).includes(q);
+                                return `<tr data-hr-emp-search-result="1" data-hr-emp-id="${eid}" class="hover:bg-brand-50/40 even:bg-slate-50/50 transition-colors ${searchMatch ? '' : 'hidden'}">
                                     <td class="p-2.5 whitespace-nowrap">
                                         <div class="flex items-center gap-2">
                                             ${hrAvatarHtml(e, 'w-8 h-8 text-[11px] shrink-0')}
@@ -37197,5 +37226,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63ae1931f2af519',t:'MTc5NjIyMDI3MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63ae1931f2af519',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63af9e71cbfb698',t:'MTc5NjIyMTI2Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63af9e71cbfb698',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
