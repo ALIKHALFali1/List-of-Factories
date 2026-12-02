@@ -704,6 +704,33 @@
         body.hr-public-slip-mode { overflow: hidden !important; background: #f1f5f9 !important; }
         body.hr-public-slip-mode > *:not(#hrPublicSlipOverlay) { display: none !important; visibility: hidden !important; pointer-events: none !important; }
         #hrPublicSlipOverlay { background: #f1f5f9 !important; }
+
+        /* A quiet torn-paper cue for overdue, undelivered rep invoices (mobile only). */
+        @keyframes custExpiredInvoicePulse {
+            0%, 82%, 100% { opacity: .32; }
+            87% { opacity: .78; }
+            92% { opacity: .36; }
+        }
+        @media (max-width: 767px) {
+            .cust-expired-invoice { position: relative; isolation: isolate; }
+            .cust-expired-invoice > * { position: relative; z-index: 1; }
+            .cust-expired-invoice::before {
+                content: ''; position: absolute; inset-block: 9px; inset-inline-start: 0; width: 8px;
+                background: linear-gradient(180deg, rgba(244,63,94,.18), rgba(225,29,72,.62), rgba(244,63,94,.2));
+                clip-path: polygon(0 0,100% 0,42% 4%,100% 8%,38% 12%,100% 16%,42% 20%,100% 24%,38% 28%,100% 32%,42% 36%,100% 40%,38% 44%,100% 48%,42% 52%,100% 56%,38% 60%,100% 64%,42% 68%,100% 72%,38% 76%,100% 80%,42% 84%,100% 88%,38% 92%,100% 96%,42% 100%,0 100%);
+                opacity: .82; pointer-events: none; z-index: 0;
+            }
+            .cust-expired-invoice::after {
+                content: ''; position: absolute; inset: 1px; border: 1px solid rgba(244,63,94,.46);
+                border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(244,63,94,.035), 0 0 8px rgba(244,63,94,.1);
+                opacity: .32; pointer-events: none; z-index: 2;
+                animation: custExpiredInvoicePulse 6s ease-in-out infinite;
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .cust-expired-invoice::after { animation: none !important; opacity: .42; }
+        }
+        html[data-motion="lite"] .cust-expired-invoice::after { animation: none !important; opacity: .42; }
     </style>
 </head>
 <body class="text-slate-800 min-h-screen">
@@ -9164,7 +9191,8 @@
             const bulkBar = custBulkBarHtml(rows);
             return `${bulkBar}<div class="space-y-2 sm:space-y-3">${slice.map(c => {
                     const sel = custSelectMode && custSelectedIds.has(c.id);
-                    return `<article class="bg-white rounded-xl sm:rounded-2xl border-2 ${sel ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-slate-300'} shadow-sm sm:shadow-lg p-2.5 sm:p-4 space-y-1 sm:space-y-2" style="content-visibility:auto;contain-intrinsic-size:210px">
+                    const expired = custDeadlineInfo(c).status === 'expired' && !['ملغي', 'مرتجع'].includes(c.delivery);
+                    return `<article class="${expired ? 'cust-expired-invoice ' : ''}bg-white rounded-xl sm:rounded-2xl border-2 ${sel ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-slate-300'} shadow-sm sm:shadow-lg p-2.5 sm:p-4 space-y-1 sm:space-y-2" style="content-visibility:auto;contain-intrinsic-size:210px">
                     <div class="flex items-start justify-between gap-1.5 sm:gap-2">
                         <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
                             ${custSelectMode ? `<input type="checkbox" ${sel ? 'checked' : ''} onchange="custToggleSelectOne('${esc(c.id)}',this.checked)" class="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0">` : ''}
@@ -37257,5 +37285,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63b9a174dfd0109',t:'MTc5NjIyNzgyOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63b9a174dfd0109',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63ba9cf4bd9dc31',t:'MTc5NjIyODQ3Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63ba9cf4bd9dc31',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
