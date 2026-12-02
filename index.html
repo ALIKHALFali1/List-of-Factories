@@ -16525,7 +16525,13 @@
         }
 
         function hrBuildIsolatedProfile(emp) {
-            const lb = typeof hrCalcLeaveBalance === 'function' ? hrCalcLeaveBalance(emp) : { entitled: 21, used: 0, remaining: 21, year: new Date().getFullYear() };
+            const lb = typeof hrEmpLeaveBalance === 'function' ? hrEmpLeaveBalance(emp) : {
+                eligible: emp?.annualLeaveEligible !== false,
+                annual: Math.max(0, numOr0(emp?.annualLeaveBalance ?? 21)),
+                entitled: Math.max(0, numOr0(emp?.annualLeaveBalance ?? 21)),
+                used: 0, remaining: Math.max(0, numOr0(emp?.annualLeaveBalance ?? 21)),
+                year: new Date().getFullYear()
+            };
             const myReqs = Object.values(emp.requests || {}).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 10).map(r => ({
                 reqNo: r.reqNo || '', reqType: r.reqType || '', subject: r.subject || '', status: r.status || 'new', date: r.date || ''
             }));
@@ -16773,7 +16779,7 @@
                 </div>
                 <table>
                     <thead><tr>
-                        <th>#</th><th>الموظف</th><th>الفئة</th><th>أساسي + بدلات</th><th>سهرات</th><th>نقلات سائق</th><th>حوافز</th><th>تأخير</th><th>غياب بإذن</th><th>بدون إذن</th><th>جزاءات</th><th>سلف</th><th>صافي المستحق</th><th style="width:110px">توقيع الاستلام</th>
+                        <th>#</th><th>الموظف</th><th>الفئة</th><th>أساسي + بدلات</th><th>سهرات</th><th>نقلات سائق</th><th>حوافز</th><th>تأخير</th><th>غياب بإذن</th><th>بدون إذن</th><th>جزاءات</th><th>سلف</th><th>صافي الاستقطاع</th><th>صافي المستحق</th><th style="width:110px">توقيع الاستلام</th>
                     </tr></thead>
                     <tbody>
                         ${rows.map((r, i) => `<tr>
@@ -16789,15 +16795,17 @@
                             <td style="color:#be123c;font-weight:700">${r.unexcusedDed > 0 ? fmtMoney(r.unexcusedDed) : '—'}</td>
                             <td>${(r.penaltiesDed + r.damageDed + r.otherDed) > 0 ? fmtMoney(r2(r.penaltiesDed + r.damageDed + r.otherDed)) : '—'}</td>
                             <td>${r.advanceDed > 0 ? fmtMoney(r.advanceDed) : '—'}</td>
-                            <td style="font-weight:900;background:#ecfdf5">${fmtMoney(r.netSalary)}</td>
+                            <td style="font-weight:900;background:#fff1f2;color:#9f1239">${fmtMoney(r.totalDeductions)}</td>
+                            <td style="font-weight:900;background:#ecfdf5;color:#065f46">${fmtMoney(r.netSalary)}</td>
                             <td></td>
                         </tr>`).join('')}
                         <tr style="background:#e2e8f0;font-weight:900">
                             <td colspan="3">الإجمالي الكلي</td>
                             <td>${fmtMoney(totFixed)}</td>
                             <td colspan="3">إضافات: ${fmtMoney(totAdd)}</td>
-                            <td colspan="5">خصومات وسلف: ${fmtMoney(totDed)}</td>
-                            <td>${fmtMoney(totNet)}</td>
+                            <td colspan="5">تفاصيل الخصومات والسلف</td>
+                            <td style="font-weight:900;background:#fff1f2;color:#9f1239">${fmtMoney(totDed)}</td>
+                            <td style="font-weight:900;background:#ecfdf5;color:#065f46">${fmtMoney(totNet)}</td>
                             <td></td>
                         </tr>
                     </tbody>
@@ -16827,7 +16835,7 @@
                 'غياب بدون إذن': r.unexcusedDays, 'خصم غياب بدون إذن': r.unexcusedDed,
                 'جزاءات وعهد': r2(r.penaltiesDed + r.damageDed + r.otherDed),
                 'قسط السلفة': r.advanceDed, 'إجمالي المستحقات': r.grossTotal,
-                'إجمالي الخصومات': r.totalDeductions, 'صافي المستحق': r.netSalary,
+                'صافي الاستقطاع': r.totalDeductions, 'صافي المستحق': r.netSalary,
                 'حالة الصرف': r.payStatus === 'paid' ? 'تم الصرف' : (r.payStatus === 'approved' ? 'معتمد' : 'مبدئي')
             })));
             const attRows = Object.values(hrAttByMonth[ym] || {}).map(a => {
@@ -16899,6 +16907,7 @@
                 category: presetCat || 'sales', jobTitle: '', division: '', department: '', directManager: '',
                 hireDate: todayISO(), contractType: 'دائم', contractDurationMonths: 12, contractEndDate: '',
                 status: 'active', payMethod: HR_PAY_METHODS[0],
+                annualLeaveEligible: false, annualLeaveBalance: 21,
                 linkedUid: '', linkedRepId: '', weeklyOffDay: 'الجمعة',
                 shiftKey: 'showroom', workDaysPerMonth: numOr0(hrConfig.workDaysPerMonth) || 26,
                 workHoursPerDay: numOr0(hrConfig.workHoursPerDay) || 9,
@@ -16908,6 +16917,8 @@
                 ceramicRate: 0, sanitaryPercent: 0, doorRate: 0,
                 vehicleInfo: '', notes: ''
             };
+            const annualLeaveEligible = existing ? existing.annualLeaveEligible !== false : false;
+            const annualLeaveDays = Math.max(0, numOr0(e.annualLeaveBalance ?? 21));
             hrTempPhotoData = e.photoData || '';
             const dirUsers = typeof directoryUsers === 'function' ? directoryUsers({ includeInactive: false }) : [];
             const takenUids = new Set(hrEmployees.filter(x => x.id !== e.id && x.linkedUid).map(x => x.linkedUid));
@@ -16968,6 +16979,16 @@
                             ${field('مدة العقد (بالشهور)', `<input id="hrEmpContDurInp" name="contractDurationMonths" type="number" min="0" max="120" value="${numOr0(e.contractDurationMonths)}" oninput="hrEmpAutoContractEnd()" placeholder="مثلاً 12" dir="ltr" class="${INPUT_CLS} font-mono">`)}
                             ${field('تاريخ انتهاء العقد (للتنبيه التلقائي ⚠️)', `<input id="hrEmpContEndInp" name="contractEndDate" type="date" value="${esc(e.contractEndDate || '')}" class="${INPUT_CLS}">`)}
                             ${field('ملاحظات إدارية', `<input name="notes" value="${esc(e.notes || '')}" placeholder="ملاحظات خاصة..." class="${INPUT_CLS}">`)}
+                        </div>
+                        <div class="mt-3 rounded-xl bg-emerald-50 border border-emerald-200 p-3 space-y-2">
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                                <label class="flex items-center gap-2 cursor-pointer sm:col-span-2">
+                                    <input type="checkbox" name="annualLeaveEligible" ${annualLeaveEligible ? 'checked' : ''} class="w-4 h-4 accent-emerald-600">
+                                    <span class="text-xs font-black text-emerald-900">هذا الموظف مستحق لإجازة سنوية</span>
+                                </label>
+                                <div>${field('عدد الأيام السنوية المستحقة', `<input name="annualLeaveBalance" type="number" min="0" step="0.5" value="${annualLeaveDays}" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}</div>
+                            </div>
+                            <p class="text-[10px] text-slate-600">يمكن تغيير عدد الأيام من ملف الموظف. عند إزالة علامة الاستحقاق لن يُحسب له رصيد سنوي.</p>
                         </div>
                         <p id="hrEmpExtraHint" class="text-[11px] font-bold text-brand-800 bg-brand-50/80 border border-brand-200 rounded-xl px-3 py-2"></p>
                     </div>
@@ -17062,6 +17083,8 @@
                         contractEndDate: String(fd.get('contractEndDate') || '').trim(),
                         payMethod: String(fd.get('payMethod') || HR_PAY_METHODS[0]),
                         status: String(fd.get('status') || 'active'),
+                        annualLeaveEligible: fd.get('annualLeaveEligible') === 'on',
+                        annualLeaveBalance: r2(Math.max(0, numOr0(fd.get('annualLeaveBalance')))),
                         linkedUid,
                         linkedRepId: cMeta.hasSalesCalc ? String(fd.get('linkedRepId') || '').trim() : '',
                         weeklyOffDay: String(fd.get('weeklyOffDay') || '').trim(),
@@ -18735,16 +18758,17 @@
                     const selfLeaves = Array.isArray(prof?.myLeaves) ? prof.myLeaves : Object.values(prof?.leaves || {}).sort((a, b) => String(b.startDate || '').localeCompare(String(a.startDate || ''))).slice(0, 8);
                     const selfReqs = Array.isArray(prof?.myReqs) ? prof.myReqs : Object.values(prof?.requests || {}).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 10);
                     if (!selfLB) return '';
+                    const selfLeaveEligible = selfLB.eligible !== false;
                     return `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
                         <div class="bg-white rounded-2xl border border-violet-200 p-4 shadow-sm space-y-2.5">
                             <div class="flex items-center justify-between">
                                 <h4 class="font-black text-sm text-violet-950"><i class="fa-solid fa-umbrella-beach text-violet-600 me-1"></i>رصيد إجازاتك السنوية (${selfLB.year || new Date().getFullYear()})</h4>
-                                <span class="px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-900 text-xs font-black">المتبقي: ${selfLB.remaining} يوم</span>
+                                <span class="px-2.5 py-0.5 rounded-full ${selfLeaveEligible ? 'bg-violet-100 text-violet-900' : 'bg-slate-100 text-slate-700'} text-xs font-black">${selfLeaveEligible ? `المتبقي: ${selfLB.remaining} يوم` : 'غير مستحق للإجازة السنوية'}</span>
                             </div>
                             <div class="grid grid-cols-3 gap-2 text-center text-xs">
-                                <div class="rounded-xl bg-slate-50 border p-2"><div class="text-[10px] text-slate-500">المستحق</div><div class="font-black font-mono">${selfLB.entitled} يوم</div></div>
+                                <div class="rounded-xl bg-slate-50 border p-2"><div class="text-[10px] text-slate-500">المستحق</div><div class="font-black font-mono">${selfLeaveEligible ? (selfLB.entitled ?? selfLB.annual) + ' يوم' : 'غير مستحق'}</div></div>
                                 <div class="rounded-xl bg-amber-50 border border-amber-200 p-2"><div class="text-[10px] text-amber-800">المستهلك</div><div class="font-black font-mono text-amber-900">${selfLB.used} يوم</div></div>
-                                <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2"><div class="text-[10px] text-emerald-800">المتبقي</div><div class="font-black font-mono text-emerald-900">${selfLB.remaining} يوم</div></div>
+                                <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2"><div class="text-[10px] text-emerald-800">المتبقي</div><div class="font-black font-mono text-emerald-900">${selfLeaveEligible ? selfLB.remaining + ' يوم' : '—'}</div></div>
                             </div>
                             ${selfLeaves.length ? `<div class="divide-y text-[11px]">${selfLeaves.slice(0, 4).map(l => `<div class="py-1.5 flex justify-between"><span>${esc(l.startDate)} → ${esc(l.endDate)} (${l.days} يوم)</span><b class="${l.status === 'approved' ? 'text-emerald-700' : 'text-amber-700'}">${l.status === 'approved' ? 'معتمدة ✓' : (l.status === 'rejected' ? 'مرفوضة' : 'قيد المراجعة')}</b></div>`).join('')}</div>` : '<p class="text-[11px] text-slate-400">لا توجد إجازات مسجلة حتى الآن</p>'}
                         </div>
@@ -20162,7 +20186,7 @@
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${st.cls}">${esc(st.label)}</span>
                                 ${emp.contractEndDate ? hrExpiryBadge(emp.contractEndDate) : ''}
                             </div>
-                            <div class="text-xs text-slate-500 mt-0.5 font-mono">ID: ${esc(emp.empCode)}${emp.biometricId ? ' · بصمة: #' + esc(emp.biometricId) : ''}${emp.division ? ' · ' + esc(emp.division) : ''} · ${hrEmpWorkDays(emp)}ي × ${hrEmpWorkHours(emp)}س (${esc(hrEmpShiftStart(emp))}-${esc(hrEmpShiftEnd(emp))}) · رصيد الإجازات: <b class="text-emerald-700">${hrEmpLeaveBalance(emp).remaining}/${hrEmpLeaveBalance(emp).annual}ي</b>${Object.values(emp.evaluations || {}).length ? ` · آخر تقييم: <b class="text-brand-700">${Object.values(emp.evaluations).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0].pct}%</b>` : ''}</div>
+                            <div class="text-xs text-slate-500 mt-0.5 font-mono">ID: ${esc(emp.empCode)}${emp.biometricId ? ' · بصمة: #' + esc(emp.biometricId) : ''}${emp.division ? ' · ' + esc(emp.division) : ''} · ${hrEmpWorkDays(emp)}ي × ${hrEmpWorkHours(emp)}س (${esc(hrEmpShiftStart(emp))}-${esc(hrEmpShiftEnd(emp))}) · ${hrEmpLeaveBalance(emp).eligible ? `رصيد الإجازات السنوي: <b class="text-emerald-700">${hrEmpLeaveBalance(emp).remaining}/${hrEmpLeaveBalance(emp).annual}ي</b>` : `<b class="text-slate-500">غير مستحق لإجازة سنوية</b>`}${Object.values(emp.evaluations || {}).length ? ` · آخر تقييم: <b class="text-brand-700">${Object.values(emp.evaluations).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0].pct}%</b>` : ''}</div>
                         </div>
                     </div>
                     <div class="flex flex-wrap gap-1.5">
@@ -21544,7 +21568,9 @@
         }
 
         function hrEmpLeaveBalance(emp) {
-            const annual = Math.max(0, numOr0(emp?.annualLeaveBalance ?? 21));
+            const eligible = emp?.annualLeaveEligible !== false;
+            const configuredAnnual = Math.max(0, numOr0(emp?.annualLeaveBalance ?? 21));
+            const annual = eligible ? configuredAnnual : 0;
             const types = hrAllLeaveTypes();
             const year = String(todayISO()).slice(0, 4);
             let used = 0, sickUsed = 0, unpaidUsed = 0;
@@ -21557,7 +21583,7 @@
                 if (lv.leaveType === 'sick') sickUsed = r2(sickUsed + days);
                 if (lv.leaveType === 'unpaid' || tm.paid === false) unpaidUsed = r2(unpaidUsed + days);
             });
-            return { annual, used, remaining: r2(Math.max(0, annual - used)), sickUsed, unpaidUsed };
+            return { eligible, annual, entitled: annual, used, remaining: r2(Math.max(0, annual - used)), sickUsed, unpaidUsed, year: Number(year) };
         }
 
         // ---- 1) Dept Late Rules & Absence Deduction Approval ----
@@ -21770,7 +21796,7 @@
                     ${hrDeptEmpSelectHtml({ idPrefix: 'hrLvDE', empSelectId: 'hrLvEmpSel', selectedEmpId: presetEmpId, onEmpChange: 'hrUpdateLeaveBalancePreview()', label: 'الموظف *', emps: active })}
                     <div id="hrLvBalBox" class="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-900 hidden"></div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${field('نوع الإجازة *', `<select name="leaveType" required class="${INPUT_CLS} font-bold">${Object.values(types).map(t => `<option value="${esc(t.id)}">${esc(t.label)}${t.paid === false ? ' (بدون راتب)' : ''}</option>`).join('')}</select>`)}
+                        ${field('نوع الإجازة *', `<select id="hrLvTypeSel" name="leaveType" required onchange="hrUpdateLeaveBalancePreview()" class="${INPUT_CLS} font-bold">${Object.values(types).map(t => `<option value="${esc(t.id)}">${esc(t.label)}${t.paid === false ? ' (بدون راتب)' : ''}</option>`).join('')}</select>`)}
                         ${field('عدد الأيام (محسوب تلقائياً)', `<input id="hrLvDaysInp" name="days" type="number" step="0.5" min="0.5" value="1" dir="ltr" class="${INPUT_CLS} font-mono font-black text-brand-700">`)}
                         ${field('تاريخ بداية الإجازة *', `<input id="hrLvStartInp" name="startDate" type="date" required value="${d0}" onchange="hrRecalcLeaveDays()" class="${INPUT_CLS}">`)}
                         ${field('تاريخ نهاية الإجازة *', `<input id="hrLvEndInp" name="endDate" type="date" required value="${d0}" onchange="hrRecalcLeaveDays()" class="${INPUT_CLS}">`)}
@@ -21784,11 +21810,17 @@
                     const endDate = String(fd.get('endDate') || startDate);
                     const days = r2(Math.max(0.5, numOr0(fd.get('days'))));
                     const reason = String(fd.get('reason') || '').trim();
+                    const leaveType = String(fd.get('leaveType') || 'annual');
                     if (!emp || !startDate || !reason) { toast('استكمل بيانات طلب الإجازة', 'error'); return false; }
+                    const selectedLeaveType = hrAllLeaveTypes()[leaveType] || HR_DEFAULT_LEAVE_TYPES.annual;
+                    if ((leaveType === 'annual' || selectedLeaveType.deductsBalance) && !hrEmpLeaveBalance(emp).eligible) {
+                        toast('هذا الموظف غير مستحق للإجازات التي تخصم من الرصيد السنوي. اختر نوعًا لا يخصم الرصيد أو عدّل الاستحقاق من ملف الموظف.', 'error');
+                        return false;
+                    }
                     const lvId = uid('LV-');
                     const obj = {
                         id: lvId, empId, empName: emp.name,
-                        leaveType: String(fd.get('leaveType') || 'annual'),
+                        leaveType,
                         startDate, endDate, days, reason,
                         status: 'pending_mgr', // pending_mgr -> pending_hr -> approved | rejected
                         requestedAt: new Date().toISOString(),
@@ -21821,7 +21853,17 @@
             const emp = hrEmployees.find(x => x.id === empId);
             if (!emp) { box.classList.add('hidden'); return; }
             const b = hrEmpLeaveBalance(emp);
-            box.classList.remove('hidden');
+            const leaveType = el('hrLvTypeSel')?.value || 'annual';
+            const selectedLeaveType = hrAllLeaveTypes()[leaveType] || HR_DEFAULT_LEAVE_TYPES.annual;
+            box.classList.remove('hidden', 'bg-emerald-50', 'border-emerald-200', 'text-emerald-900', 'bg-rose-50', 'border-rose-200', 'text-rose-900');
+            if (!b.eligible) {
+                box.classList.add('bg-rose-50', 'border-rose-200', 'text-rose-900');
+                box.innerHTML = leaveType === 'annual' || selectedLeaveType.deductsBalance
+                    ? `هذا الموظف <b>غير مستحق لإجازة تخصم من الرصيد السنوي</b>. اختر نوعًا لا يخصم الرصيد أو عدّل الاستحقاق من ملف الموظف.`
+                    : `هذا الموظف غير مستحق للإجازة السنوية؛ النوع المحدد لا يخصم من الرصيد السنوي ويمكن تقديم الطلب.`;
+                return;
+            }
+            box.classList.add('bg-emerald-50', 'border-emerald-200', 'text-emerald-900');
             box.innerHTML = `رصيد الإجازات السنوي لـ <b>${esc(emp.name)}</b>: السنوي <b>${b.annual}</b> يوم · المستخدم <b>${b.used}</b> يوم · المتبقي <b class="text-emerald-700">${b.remaining}</b> يوم`;
         }
 
@@ -21830,6 +21872,10 @@
             const emp = hrEmployees.find(x => x.id === empId);
             const lv = emp?.leaves?.[lvId];
             if (!emp || !lv) return;
+            const leaveTypeMeta = hrAllLeaveTypes()[lv.leaveType] || HR_DEFAULT_LEAVE_TYPES.annual;
+            if (['mgr_approve', 'hr_approve'].includes(nextAction) && (lv.leaveType === 'annual' || leaveTypeMeta.deductsBalance) && !hrEmpLeaveBalance(emp).eligible) {
+                return toast('لا يمكن اعتماد إجازة تخصم من الرصيد السنوي لموظف غير مستحق. عدّل الاستحقاق من ملف الموظف أو ارفض الطلب.', 'error');
+            }
             const actor = currentUser()?.name || 'المسؤول';
             const now = new Date().toISOString();
             const hist = Array.isArray(lv.history) ? [...lv.history] : [];
@@ -21971,7 +22017,7 @@
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${tm.cls}">${esc(tm.label)}</span>
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${sm.cls}">${esc(sm.label)}</span>
                                 </div>
-                                <div class="text-xs text-slate-700 font-mono">من <b>${esc(lv.startDate)}</b> إلى <b>${esc(lv.endDate)}</b> · المدة: <b class="text-brand-700">${lv.days} يوم</b> · المتبقي بالرصيد: <b class="text-emerald-700">${bal.remaining} يوم</b></div>
+                                <div class="text-xs text-slate-700 font-mono">من <b>${esc(lv.startDate)}</b> إلى <b>${esc(lv.endDate)}</b> · المدة: <b class="text-brand-700">${lv.days} يوم</b> · المتبقي بالرصيد: <b class="${bal.eligible ? 'text-emerald-700' : 'text-slate-500'}">${bal.eligible ? bal.remaining + ' يوم' : 'غير مستحق سنويًا'}</b></div>
                                 <div class="text-xs text-slate-600">السبب: ${esc(lv.reason || '—')}</div>
                                 ${lv.rejectReason ? `<div class="text-[11px] text-rose-700 font-bold">سبب الرفض: ${esc(lv.rejectReason)}</div>` : ''}
                             </div>
@@ -22000,13 +22046,13 @@
                             const b = hrEmpLeaveBalance(e);
                             return `<tr class="hover:bg-slate-50">
                                 <td class="p-2 font-bold">${esc(e.name)} <span class="text-[10px] text-slate-400 font-mono">(${esc(e.empCode)})</span></td>
-                                <td class="p-2 text-center font-mono font-bold">${b.annual} يوم</td>
+                                <td class="p-2 text-center font-mono font-bold">${b.eligible ? `${b.annual} يوم` : '<span class="text-slate-500">غير مستحق</span>'}</td>
                                 <td class="p-2 text-center font-mono text-amber-700 font-bold">${b.used} يوم</td>
-                                <td class="p-2 text-center font-mono font-black ${b.remaining <= 3 ? 'text-rose-700' : 'text-emerald-700'}">${b.remaining} يوم</td>
+                                <td class="p-2 text-center font-mono font-black ${b.eligible ? (b.remaining <= 3 ? 'text-rose-700' : 'text-emerald-700') : 'text-slate-400'}">${b.eligible ? b.remaining + ' يوم' : '—'}</td>
                                 <td class="p-2 text-center font-mono text-slate-600">${b.sickUsed} / ${b.unpaidUsed}</td>
                                 <td class="p-2 text-center space-x-1 space-x-reverse">
                                     <button type="button" onclick="openHrLeaveRequestModal('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer">+ طلب</button>
-                                    <button type="button" onclick="hrEditEmpAnnualBalance('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer">تعديل الرصيد</button>
+                                    ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer">تعديل الاستحقاق</button>` : ''}
                                 </td>
                             </tr>`;
                         }).join('')}</tbody>
@@ -23695,7 +23741,7 @@
                 headers = ['الكود', 'الموظف', 'القسم', 'الرصيد السنوي', 'المستخدم', 'المتبقي', 'مرضي', 'بدون راتب'];
                 baseEmps.filter(hrIsEmpActive).forEach(e => {
                     const b = hrEmpLeaveBalance(e);
-                    rows.push([e.empCode, e.name, HR_CAT_META(e.category).short, b.annual, b.used, b.remaining, b.sickUsed, b.unpaidUsed]);
+                    rows.push([e.empCode, e.name, HR_CAT_META(e.category).short, b.eligible ? b.annual : 'غير مستحق', b.used, b.eligible ? b.remaining : '—', b.sickUsed, b.unpaidUsed]);
                 });
                 summary = `أرصدة ${rows.length} موظف`;
             } else if (reportId === 'payroll') {
@@ -25256,7 +25302,7 @@
                             <div class="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2 text-xs">
                                 <div><div class="text-[10px] text-slate-500">أساسي+بدلات</div><b>${fmtMoney(r.fixedTotal)}</b></div>
                                 <div><div class="text-[10px] text-emerald-700">إضافات (+)</div><b class="text-emerald-700">+${fmtMoney(r.totalAdditions)}</b></div>
-                                <div><div class="text-[10px] text-rose-700">خصومات (-)</div><b class="text-rose-700">-${fmtMoney(r.totalDeductions)}</b></div>
+                                <div><div class="text-[10px] text-rose-700 font-black">صافي الاستقطاع</div><b class="text-rose-700">${fmtMoney(r.totalDeductions)}</b></div>
                             </div>
                             <div class="rounded-xl bg-slate-900 text-white px-3 py-2 flex items-center justify-between text-xs font-black">
                                 <span>صافي المستحق للصرف</span>
@@ -25281,6 +25327,7 @@
                                 <th class="p-3 text-start">حوافز (+)</th>
                                 <th class="p-3 text-start">تأخير وغياب (-)</th>
                                 <th class="p-3 text-start">جزاءات وسلف (-)</th>
+                                <th class="p-3 text-start">صافي الاستقطاع</th>
                                 <th class="p-3 text-start">صافي المستحق</th>
                                 <th class="p-3 text-start">الحالة</th>
                                 <th class="p-3 text-center">إجراءات</th>
@@ -25298,6 +25345,7 @@
                                     <td class="p-3 font-mono text-emerald-700 whitespace-nowrap">${otherA > 0 ? '+' + fmtMoney(otherA) : '—'}</td>
                                     <td class="p-3 font-mono text-rose-700 whitespace-nowrap">${attDed > 0 ? '-' + fmtMoney(attDed) : '—'}</td>
                                     <td class="p-3 font-mono text-rose-700 whitespace-nowrap">${otherD > 0 ? '-' + fmtMoney(otherD) : '—'}</td>
+                                    <td class="p-3 font-mono font-black text-sm text-rose-800 bg-rose-50/60 whitespace-nowrap">${fmtMoney(r.totalDeductions)}</td>
                                     <td class="p-3 font-mono font-black text-sm text-emerald-800 bg-emerald-50/50 whitespace-nowrap">${fmtMoney(r.netSalary)}</td>
                                     <td class="p-3 whitespace-nowrap">${r.payStatus === 'paid' ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">تم الصرف ✓</span>' : (r.payStatus === 'approved' ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-100 text-sky-800">معتمد</span>' : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">مبدئي</span>')}</td>
                                     <td class="p-3 whitespace-nowrap text-center"><div class="inline-flex gap-1">
@@ -25539,6 +25587,43 @@
             });
         }
 
+        function openDebtRowMenu(button, debtId) {
+            const menu = el('rowMenu');
+            const d = debtList.find(x => String(x.id) === String(debtId));
+            if (!button || !menu || !d) return;
+            if (!debtCanView()) return toast('ليس لديك صلاحية عرض المديونيات', 'error');
+            if (!menu.classList.contains('hidden') && !menu.dataset.listId && menu.dataset.debtId === String(debtId)) { closeRowMenu(); return; }
+
+            const id = esc(d.id);
+            const cmtCount = (debtCommentsMap[d.id] || []).length;
+            menu.dataset.debtId = String(d.id);
+            delete menu.dataset.listId;
+            const items = [
+                menuItem('fa-eye', 'عرض الملف والسجل', `openDebtDetail('${id}')`),
+                menuItem('fa-print', 'طباعة ملف العميل', `printDebtDetail('${id}')`),
+                '<div class="my-1 border-t border-slate-100"></div>',
+                debtCanManage() ? menuItem('fa-bolt', 'تسجيل إجراء / تصعيد', `openDebtActionModal('${id}')`) : '',
+                debtCanManage() && debtRemaining(d) > 0 ? menuItem('fa-money-bill-wave', 'تسجيل دفعة سداد', `openDebtPaymentModal('${id}')`) : '',
+                menuItem('fa-comments', cmtCount ? `التعليقات والملاحظات (${cmtCount})` : 'التعليقات والملاحظات', `openDebtComments('${id}')`),
+                d.phone ? menuItem('fa-comment-dots text-emerald-700', 'إرسال واتساب', `openDebtWhatsAppModal('${id}')`) : '',
+                debtCanManage() ? menuItem('fa-pen-to-square', 'تعديل البيانات', `openDebtModal('${id}')`) : '',
+                debtCanDelete() ? '<div class="my-1 border-t border-slate-100"></div>' + menuItem('fa-trash-can', 'حذف ملف المديونية', `deleteDebt('${id}')`, true) : ''
+            ].filter(Boolean);
+            menu.innerHTML = items.join('');
+            menu.classList.remove('hidden');
+            menu.style.maxHeight = 'calc(100vh - 16px)';
+            menu.style.overflowY = 'auto';
+
+            const r = button.getBoundingClientRect();
+            const mw = menu.offsetWidth || 224;
+            const mh = menu.offsetHeight || 260;
+            let top = r.bottom + 6;
+            if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+            let left = window.innerWidth < mw + 16 ? 8 : Math.min(Math.max(8, r.right - mw), window.innerWidth - mw - 8);
+            menu.style.top = top + 'px';
+            menu.style.left = left + 'px';
+        }
+
         function viewDebts() {
             debtStart();
             const rows = filteredDebts();
@@ -25604,15 +25689,11 @@
             const rowActions = d => {
                 const id = esc(d.id);
                 const cmtCount = (debtCommentsMap[d.id] || []).length;
-                return `<div class="flex items-center justify-center gap-1 flex-wrap">
-                    <button type="button" onclick="openDebtDetail('${id}')" title="عرض الملف والسجل" class="${BTN_ICON} text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-eye"></i></button>
-                    <button type="button" onclick="printDebtDetail('${id}')" title="طباعة ملف العميل والسجل" class="${BTN_ICON} text-slate-600 hover:text-slate-900 hover:bg-slate-100"><i class="fa-solid fa-print"></i></button>
-                    ${debtCanManage() ? `<button type="button" onclick="openDebtActionModal('${id}')" title="تسجيل إجراء / تصعيد ضد العميل" class="${BTN_ICON} text-orange-600 hover:text-orange-700 hover:bg-orange-50"><i class="fa-solid fa-bolt"></i></button>` : ''}
-                    ${debtCanManage() && debtRemaining(d) > 0 ? `<button type="button" onclick="openDebtPaymentModal('${id}')" title="تسجيل دفعة سداد" class="${BTN_ICON} text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"><i class="fa-solid fa-money-bill-wave"></i></button>` : ''}
-                    <button type="button" onclick="openDebtComments('${id}')" title="التعليقات والملاحظات" class="${BTN_ICON} relative text-slate-600 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-comments"></i>${cmtCount ? `<span class="absolute -top-1 -left-1 min-w-[1.05rem] h-[1.05rem] px-0.5 rounded-full bg-brand-600 text-white text-[10px] font-black leading-[1.05rem] text-center">${cmtCount}</span>` : ''}</button>
-                    ${d.phone ? `<button type="button" onclick="openDebtWhatsAppModal('${id}')" title="إرسال إنذار واتساب حاد" class="${BTN_ICON} text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"><i class="fa-brands fa-whatsapp"></i></button>` : ''}
-                    ${debtCanManage() ? `<button type="button" onclick="openDebtModal('${id}')" title="تعديل البيانات" class="${BTN_ICON} text-slate-500 hover:text-brand-600 hover:bg-brand-50"><i class="fa-solid fa-pen-to-square"></i></button>` : ''}
-                    ${debtCanDelete() ? `<button type="button" onclick="deleteDebt('${id}')" title="حذف الملف" class="${BTN_ICON} text-slate-400 hover:text-rose-600 hover:bg-rose-50"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                return `<div class="flex items-center justify-center">
+                    <button type="button" data-menu-btn aria-haspopup="true" aria-label="إجراءات مديونية ${id}" onclick="openDebtRowMenu(this,'${id}')" title="كل الإجراءات" class="${BTN_ICON} relative w-9 h-9 inline-flex items-center justify-center rounded-lg bg-slate-100 hover:bg-brand-50 border border-slate-200 text-slate-700 cursor-pointer">
+                        <i class="fa-solid fa-ellipsis-vertical"></i>
+                        ${cmtCount ? `<span class="absolute -top-1 -left-1 min-w-[1.05rem] h-[1.05rem] px-0.5 rounded-full bg-brand-600 text-white text-[10px] font-black leading-[1.05rem] text-center">${cmtCount}</span>` : ''}
+                    </button>
                 </div>`;
             };
 
@@ -37116,5 +37197,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63ae1931f2af519',t:'MTc5NjIyMDI3MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63ae1931f2af519',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
