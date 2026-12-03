@@ -31256,9 +31256,63 @@
         ];
         const SHOWROOM_INTENSITIES = [['soft', 'هادئ'], ['balanced', 'متوسط'], ['energetic', 'احتفالي قوي']];
         const SHOWROOM_SPEEDS = [['slow', 'هادئة'], ['normal', 'متوازنة'], ['fast', 'سريعة']];
+        const SHOWROOM_DEPARTMENTS = [
+            ['ceramic', 'سيراميك وبورسلين'], ['sanitary', 'أدوات صحية'], ['mixers', 'خلاطات'],
+            ['installation', 'مواد تركيب'], ['shipping', 'الشحن والنقل'], ['general', 'عروض عامة'], ['custom', 'قسم مخصص']
+        ];
+        const SHOWROOM_FONT_STACKS = {
+            modern: 'system-ui, Tahoma, Arial, sans-serif',
+            arabic: 'Tahoma, Arial, sans-serif',
+            serif: 'Georgia, "Times New Roman", serif'
+        };
+        const showroomDesignPreset = (id, name, colors, options = {}) => ({
+            id, name,
+            design: {
+                bgStart: colors.bgStart, bgEnd: colors.bgEnd, accentColor: colors.accentColor,
+                titleColor: colors.titleColor, bodyColor: colors.bodyColor, highlightColor: colors.highlightColor,
+                fontFamily: options.fontFamily || 'modern', titleSize: options.titleSize || 64,
+                bodySize: options.bodySize || 23, textAlign: options.textAlign || 'right',
+                visualSide: options.visualSide || 'left', imageFit: options.imageFit || 'contain',
+                highlightWords: '', presetId: id
+            }
+        });
+        const SHOWROOM_DEPARTMENT_PRESETS = {
+            ceramic: [
+                showroomDesignPreset('ceramic-ivory', 'رخام عاجي وذهبي', { bgStart:'#292319', bgEnd:'#10100d', accentColor:'#D9B86C', titleColor:'#FFF8E8', bodyColor:'#E7DEC9', highlightColor:'#F5CF73' }, { imageFit:'cover' }),
+                showroomDesignPreset('ceramic-stone', 'حجر دافئ راقٍ', { bgStart:'#28302B', bgEnd:'#111715', accentColor:'#C8A86B', titleColor:'#FAF7ED', bodyColor:'#D9E0D9', highlightColor:'#E8C77F' }, { titleSize:60 })
+            ],
+            sanitary: [
+                showroomDesignPreset('sanitary-spa', 'سبا رخامي هادئ', { bgStart:'#1E2A2D', bgEnd:'#0B1216', accentColor:'#D7C28B', titleColor:'#F6FBFB', bodyColor:'#DCE6E5', highlightColor:'#E7CC8A' }),
+                showroomDesignPreset('sanitary-ocean', 'أزرق محيطي فاخر', { bgStart:'#16384A', bgEnd:'#0A1720', accentColor:'#9CCED8', titleColor:'#F2FBFC', bodyColor:'#D2E6E9', highlightColor:'#F0D08A' }, { titleSize:62 })
+            ],
+            mixers: [
+                showroomDesignPreset('mixers-bronze', 'برونز وذهبي', { bgStart:'#2B1D16', bgEnd:'#100C0A', accentColor:'#D6AA68', titleColor:'#FFF4E5', bodyColor:'#E5D4C0', highlightColor:'#F4C978' }, { fontFamily:'serif', imageFit:'cover' }),
+                showroomDesignPreset('mixers-obsidian', 'أسود أوبسيديان', { bgStart:'#1B1B1B', bgEnd:'#08090A', accentColor:'#C9A76D', titleColor:'#FFF9EF', bodyColor:'#D7D4CF', highlightColor:'#E7C47A' }, { fontFamily:'modern' })
+            ],
+            installation: [
+                showroomDesignPreset('installation-sand', 'رملي عملي أنيق', { bgStart:'#29251B', bgEnd:'#11120F', accentColor:'#C7A96C', titleColor:'#FBF7EC', bodyColor:'#E1DDCF', highlightColor:'#E9C77C' }, { titleSize:60 }),
+                showroomDesignPreset('installation-olive', 'زيتوني وحجري', { bgStart:'#1C2A22', bgEnd:'#0C1310', accentColor:'#BFA66F', titleColor:'#F5F6EA', bodyColor:'#D9E0D4', highlightColor:'#E3C57A' })
+            ],
+            shipping: [
+                showroomDesignPreset('shipping-night', 'ليلي ذهبي', { bgStart:'#112431', bgEnd:'#080F16', accentColor:'#D4B269', titleColor:'#F5FAFC', bodyColor:'#D5E0E5', highlightColor:'#F2CC75' }),
+                showroomDesignPreset('shipping-sky', 'أزرق سماوي راقٍ', { bgStart:'#12384A', bgEnd:'#0A1821', accentColor:'#94CADA', titleColor:'#F1FBFC', bodyColor:'#D2E6E9', highlightColor:'#E8C57C' })
+            ],
+            general: [
+                showroomDesignPreset('general-gold', 'ذهبي ملكي هادئ', { bgStart:'#262117', bgEnd:'#0C0D10', accentColor:'#D9B76D', titleColor:'#FFF7E6', bodyColor:'#E4DDCC', highlightColor:'#F3D27D' }),
+                showroomDesignPreset('general-champagne', 'شامبين فاخر', { bgStart:'#30251C', bgEnd:'#100C0A', accentColor:'#E0C18A', titleColor:'#FFF8EE', bodyColor:'#E5D9C8', highlightColor:'#F4D99A' }, { fontFamily:'serif' })
+            ],
+            custom: [
+                showroomDesignPreset('custom-luxe', 'تصميم مخصص فاخر', { bgStart:'#262117', bgEnd:'#0C0D10', accentColor:'#D9B76D', titleColor:'#FFF7E6', bodyColor:'#E4DDCC', highlightColor:'#F3D27D' })
+            ]
+        };
         let showroomOffers = [];
         let showroomStarted = false;
         let showroomListUnsub = null;
+        let showroomTemplatesUnsub = null;
+        let showroomDepartmentsUnsub = null;
+        let showroomDesignTemplates = [];
+        let showroomCustomDepartments = [];
+        let showroomFormPresetId = '';
         let showroomOffersLoaded = false;
         let showroomLoadError = '';
         let showroomFilter = 'all';
@@ -31354,23 +31408,314 @@
             const every = [10, 20].includes(Number(offer.entryRepeatSec)) ? Number(offer.entryRepeatSec) : 10;
             showroomEntryTimer = setInterval(showroomReplayEntry, every * 1000);
         }
-        function showroomTextMarkup(text, tag, effect) {
+        function showroomTextMarkup(text, tag, effect, rawDesign = {}) {
             const clean = String(text || '');
             const safeEffect = SHOWROOM_TEXT_EFFECTS.some(x => x[0] === effect) ? effect : 'words';
-            const content = tag === 'h1' && safeEffect === 'words'
-                ? clean.split(/\s+/).filter(Boolean).map((word, i) => `<span class="showroom-word" style="--word-i:${i}">${esc(word)}</span>`).join(' ')
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            const design = showroomNormalizeDesign(rawDesign, departmentKey);
+            const stripMarks = word => String(word || '').toLocaleLowerCase('ar').replace(/[.,،؛:!?؟(){}"'“”]/g, '');
+            const highlights = new Set(design.highlightWords.split(/[,،]/).map(x => stripMarks(x.trim())).filter(Boolean));
+            const shouldWrapWords = tag === 'h1' && (safeEffect === 'words' || highlights.size > 0);
+            const content = shouldWrapWords
+                ? clean.split(/\s+/).filter(Boolean).map((word, i) => {
+                    const highlighted = highlights.has(stripMarks(word));
+                    const staticWord = safeEffect !== 'words' ? ' showroom-word-static' : '';
+                    const marked = highlighted ? ' showroom-word-highlight' : '';
+                    return `<span class="showroom-word${staticWord}${marked}" style="--word-i:${i}">${esc(word)}</span>`;
+                }).join(' ')
                 : esc(clean);
             const klass = tag === 'h1' ? 'showroom-title' : 'showroom-body';
             return `<${tag} class="${klass} showroom-text-play" data-text-effect="${safeEffect}">${content}</${tag}>`;
         }
 
+        function showroomDepartmentKnown(key) {
+            return SHOWROOM_DEPARTMENTS.some(x => x[0] === key)
+                || showroomCustomDepartments.some(d => d.id === key)
+                || /^dept-[A-Za-z0-9]{3,80}$/.test(String(key || ''));
+        }
+        function showroomDepartmentInfo(key) {
+            return SHOWROOM_DEPARTMENTS.find(x => x[0] === key)
+                || (() => { const d = showroomCustomDepartments.find(x => x.id === key); return d ? [d.id, d.name] : [String(key || ''), 'قسم إضافي']; })();
+        }
+        function showroomInferDepartment(template) {
+            return template === 'shipping' ? 'shipping' : template === 'product' ? 'ceramic' : template === 'custom' ? 'custom' : 'general';
+        }
+        function showroomDepartmentLabel(offer) {
+            const key = offer && showroomDepartmentKnown(offer.departmentKey) ? offer.departmentKey : showroomInferDepartment(offer && offer.template);
+            const builtin = SHOWROOM_DEPARTMENTS.find(x => x[0] === key);
+            if (builtin && key !== 'custom') return builtin[1];
+            return String(offer && offer.departmentLabel || showroomDepartmentInfo(key)[1] || 'قسم مخصص').trim().slice(0, 80);
+        }
+        function showroomPresetList(departmentKey) {
+            if (SHOWROOM_DEPARTMENT_PRESETS[departmentKey]) return SHOWROOM_DEPARTMENT_PRESETS[departmentKey];
+            const department = showroomCustomDepartments.find(d => d.id === departmentKey);
+            if (!department) return SHOWROOM_DEPARTMENT_PRESETS.general;
+            return SHOWROOM_DEPARTMENT_PRESETS.general.map(p => {
+                const id = `${department.id}-${p.id.endsWith('champagne') ? 'champagne' : 'gold'}`;
+                return { ...p, id, name: `${department.name} · ${p.name}`, design: { ...p.design, presetId: id } };
+            });
+        }
+        function showroomDefaultDesign(departmentKey) {
+            return showroomPresetList(departmentKey)[0].design;
+        }
+        function showroomDepartmentOptionsMarkup(selectedKey = '') {
+            const builtIn = SHOWROOM_DEPARTMENTS.map(([key, label]) => `<option value="${esc(key)}" ${selectedKey === key ? 'selected' : ''}>${esc(label)}</option>`).join('');
+            const custom = showroomCustomDepartments.map(d => `<option value="${esc(d.id)}" ${selectedKey === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+            const missingLabel = showroomCustomDepartments.find(d => d.id === selectedKey)?.name || showroomDesignTemplates.find(t => t.departmentKey === selectedKey)?.departmentLabel || showroomOffers.find(o => o.departmentKey === selectedKey)?.departmentLabel || 'قسم إضافي';
+            const missing = selectedKey && !showroomCustomDepartments.some(d => d.id === selectedKey) && !SHOWROOM_DEPARTMENTS.some(x => x[0] === selectedKey) ? `<option value="${esc(selectedKey)}" selected>${esc(missingLabel)}</option>` : '';
+            return `${missing}<optgroup label="الأقسام الأساسية">${builtIn}</optgroup>${custom ? `<optgroup label="أقسام أضفتها">${custom}</optgroup>` : ''}`;
+        }
+        function showroomUpdateDepartmentSelect(preferredKey = '') {
+            const select = el('showroomFDepartment');
+            if (!select) return;
+            const selected = preferredKey || select.value || 'ceramic';
+            select.innerHTML = showroomDepartmentOptionsMarkup(selected);
+            select.value = selected;
+            if (!select.value) select.value = 'ceramic';
+        }
+        function showroomEnsureDepartmentsSubscribed() {
+            if (showroomDepartmentsUnsub || !rtdb || !fbUser || !showroomCanManage()) return;
+            const ref = rtdb.ref('showroomOfferDepartments');
+            const cb = snap => {
+                const val = snap.val() || {};
+                showroomCustomDepartments = Object.entries(val)
+                    .filter(([id, d]) => /^dept-[A-Za-z0-9]{3,80}$/.test(id) && d && typeof d.name === 'string')
+                    .map(([id, d]) => ({ id, name: String(d.name).trim().slice(0, 80), createdAt: String(d.createdAt || ''), createdBy: String(d.createdBy || '') }))
+                    .filter(d => d.name);
+                if (el('showroomFDepartment')) showroomUpdateDepartmentSelect(el('showroomFDepartment').value);
+                if (el('showroomFDesignPreset')) showroomUpdatePresetOptions(el('showroomFDepartment')?.value || 'ceramic', showroomFormPresetId);
+            };
+            ref.on('value', cb, err => console.warn('showroomOfferDepartments listener', err && err.code));
+            showroomDepartmentsUnsub = () => { try { ref.off('value', cb); } catch (e) { /* noop */ } };
+        }
+        async function showroomCreateDepartmentFromForm() {
+            if (!showroomCanManage() || !rtdb || !fbUser) { toast('ليس لديك صلاحية إضافة أقسام عروض المعرض', 'error'); return false; }
+            const input = el('showroomFNewDepartmentName');
+            const name = String(input?.value || '').trim().slice(0, 80);
+            if (!name) { toast('اكتب اسم القسم الجديد أولاً', 'error'); input?.focus(); return false; }
+            if (SHOWROOM_DEPARTMENTS.some(([, label]) => label.toLocaleLowerCase('ar') === name.toLocaleLowerCase('ar')) || showroomCustomDepartments.some(d => d.name.toLocaleLowerCase('ar') === name.toLocaleLowerCase('ar'))) {
+                toast('يوجد قسم بهذا الاسم بالفعل', 'info'); return false;
+            }
+            if (showroomCustomDepartments.length >= 40) { toast('وصلت إلى الحد الأقصى للأقسام الإضافية (40)', 'error'); return false; }
+            const id = uid('dept-');
+            const now = new Date().toISOString();
+            const user = currentUser();
+            const item = { id, name, createdAt: now, createdBy: user ? user.name : 'الإدارة', createdById: fbUser.uid };
+            try {
+                await rtdb.ref('showroomOfferDepartments/' + id).set(item);
+                showroomCustomDepartments = [item, ...showroomCustomDepartments];
+                showroomUpdateDepartmentSelect(id);
+                const nameInput = el('showroomFDepartmentLabel'); if (nameInput) nameInput.value = '';
+                if (input) input.value = '';
+                showroomDepartmentChanged();
+                toast(`تمت إضافة قسم «${name}»`, 'success');
+                return true;
+            } catch (e) { toast('تعذر إضافة القسم؛ تحقق من قواعد Firebase', 'error'); return false; }
+        }
+        function showroomSafeColor(value, fallback) {
+            const color = String(value || '').trim();
+            return /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : fallback;
+        }
+        function showroomNormalizeDesign(raw, departmentKey = 'ceramic') {
+            const d = raw && typeof raw === 'object' ? raw : {};
+            const base = showroomDefaultDesign(departmentKey);
+            const bounded = (value, fallback, min, max) => {
+                const n = Number(value);
+                return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : fallback;
+            };
+            return {
+                presetId: String(d.presetId || base.presetId || 'custom').slice(0, 120),
+                bgStart: showroomSafeColor(d.bgStart, base.bgStart),
+                bgEnd: showroomSafeColor(d.bgEnd, base.bgEnd),
+                accentColor: showroomSafeColor(d.accentColor, base.accentColor),
+                titleColor: showroomSafeColor(d.titleColor, base.titleColor),
+                bodyColor: showroomSafeColor(d.bodyColor, base.bodyColor),
+                highlightColor: showroomSafeColor(d.highlightColor, base.highlightColor),
+                fontFamily: ['modern', 'arabic', 'serif'].includes(d.fontFamily) ? d.fontFamily : base.fontFamily,
+                titleSize: bounded(d.titleSize, base.titleSize, 38, 84),
+                bodySize: bounded(d.bodySize, base.bodySize, 16, 36),
+                textAlign: ['right', 'center', 'left'].includes(d.textAlign) ? d.textAlign : base.textAlign,
+                visualSide: ['left', 'right'].includes(d.visualSide) ? d.visualSide : base.visualSide,
+                imageFit: ['cover', 'contain'].includes(d.imageFit) ? d.imageFit : base.imageFit,
+                highlightWords: String(d.highlightWords || '').slice(0, 180)
+            };
+        }
+        function showroomDesignStyle(raw, departmentKey = 'ceramic') {
+            const d = showroomNormalizeDesign(raw, departmentKey);
+            const font = SHOWROOM_FONT_STACKS[d.fontFamily] || SHOWROOM_FONT_STACKS.modern;
+            return `--showroom-bg-start:${d.bgStart};--showroom-bg-end:${d.bgEnd};--showroom-accent:${d.accentColor};--showroom-title-color:${d.titleColor};--showroom-body-color:${d.bodyColor};--showroom-highlight-color:${d.highlightColor};--showroom-title-size:${d.titleSize}px;--showroom-body-size:${d.bodySize}px;--showroom-font:${font}`;
+        }
+        function showroomReadDesignFromForm(departmentKey = '') {
+            const dept = departmentKey || el('showroomFDepartment')?.value || 'ceramic';
+            const get = id => el(id)?.value;
+            return showroomNormalizeDesign({
+                presetId: get('showroomFDesignPreset') || showroomFormPresetId,
+                bgStart: get('showroomDBackgroundStart'), bgEnd: get('showroomDBackgroundEnd'),
+                accentColor: get('showroomDAccent'), titleColor: get('showroomDTitleColor'),
+                bodyColor: get('showroomDBodyColor'), highlightColor: get('showroomDHighlight'),
+                fontFamily: get('showroomDFont'), titleSize: get('showroomDTitleSize'), bodySize: get('showroomDBodySize'),
+                textAlign: get('showroomDAlign'), visualSide: get('showroomDVisualSide'), imageFit: get('showroomDImageFit'),
+                highlightWords: get('showroomDHighlightWords')
+            }, dept);
+        }
+        function showroomDesignPresetOptions(departmentKey, selectedId = '') {
+            const presets = showroomPresetList(departmentKey);
+            const builtins = presets.map(p => `<option value="${esc(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+            const saved = showroomDesignTemplates.map(t => `<option value="saved:${esc(t.id)}" ${selectedId === 'saved:' + t.id ? 'selected' : ''}>${esc(t.name)} · ${esc(showroomDepartmentLabel(t))}</option>`).join('');
+            const known = presets.some(p => p.id === selectedId) || showroomDesignTemplates.some(t => 'saved:' + t.id === selectedId) || selectedId === 'custom';
+            const placeholder = selectedId && !known ? `<option value="${esc(selectedId)}" selected>تصميم العرض الحالي (مخصص)</option>` : '';
+            return `${placeholder}<optgroup label="قوالب هذا القسم">${builtins}</optgroup>${saved ? `<optgroup label="قوالب محفوظة قابلة لإعادة الاستخدام">${saved}</optgroup>` : ''}<option value="custom" ${selectedId === 'custom' ? 'selected' : ''}>تصميم مخصص يدوي</option>`;
+        }
+        function showroomUpdatePresetOptions(departmentKey = '', preferredId = '') {
+            const select = el('showroomFDesignPreset');
+            if (!select) return;
+            const dept = departmentKey || el('showroomFDepartment')?.value || 'ceramic';
+            const selected = preferredId || select.value || showroomFormPresetId || showroomDefaultDesign(dept).presetId;
+            select.innerHTML = showroomDesignPresetOptions(dept, selected);
+            select.value = selected;
+            if (!select.value) select.value = 'custom';
+            showroomFormPresetId = select.value || selected;
+        }
+        function showroomToggleCustomDepartment() {
+            const key = el('showroomFDepartment')?.value || 'ceramic';
+            el('showroomFDepartmentLabelWrap')?.classList.toggle('hidden', key !== 'custom');
+        }
+        function showroomApplyDesignToForm(raw, presetId = '') {
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            const d = showroomNormalizeDesign(raw, departmentKey);
+            const set = (id, value) => { const node = el(id); if (node) node.value = value; };
+            set('showroomDBackgroundStart', d.bgStart); set('showroomDBackgroundEnd', d.bgEnd);
+            set('showroomDAccent', d.accentColor); set('showroomDTitleColor', d.titleColor);
+            set('showroomDBodyColor', d.bodyColor); set('showroomDHighlight', d.highlightColor);
+            ['showroomDBackgroundStart', 'showroomDBackgroundEnd', 'showroomDAccent', 'showroomDTitleColor', 'showroomDBodyColor', 'showroomDHighlight'].forEach(id => {
+                const input = el(id), display = input?.parentElement?.querySelector('input[readonly]');
+                if (display && input) display.value = String(input.value || '').toUpperCase();
+            });
+            set('showroomDFont', d.fontFamily); set('showroomDTitleSize', d.titleSize); set('showroomDBodySize', d.bodySize);
+            if (el('showroomDTitleSizeValue')) el('showroomDTitleSizeValue').textContent = d.titleSize + 'px';
+            if (el('showroomDBodySizeValue')) el('showroomDBodySizeValue').textContent = d.bodySize + 'px';
+            set('showroomDAlign', d.textAlign); set('showroomDVisualSide', d.visualSide); set('showroomDImageFit', d.imageFit);
+            set('showroomDHighlightWords', d.highlightWords);
+            const select = el('showroomFDesignPreset');
+            const selected = presetId || d.presetId;
+            if (select) { select.value = selected; if (!select.value) select.value = 'custom'; }
+            showroomFormPresetId = select ? (select.value || selected) : selected;
+        }
+        function showroomColorEdited(input) {
+            const display = input?.parentElement?.querySelector('input[readonly]');
+            if (display) display.value = String(input.value || '').toUpperCase();
+            showroomDesignEdited();
+        }
+        function showroomDesignEdited() {
+            const select = el('showroomFDesignPreset');
+            if (select) select.value = 'custom';
+            showroomFormPresetId = 'custom';
+            showroomUpdateFormPreview();
+        }
+        function showroomDepartmentChanged() {
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            showroomToggleCustomDepartment();
+            const preset = showroomPresetList(departmentKey)[0];
+            showroomFormPresetId = preset.id;
+            showroomUpdatePresetOptions(departmentKey, preset.id);
+            showroomApplyDesignToForm(preset.design, preset.id);
+            showroomUpdateFormPreview();
+        }
+        function showroomDesignPresetChanged() {
+            const select = el('showroomFDesignPreset');
+            const presetId = select?.value || 'custom';
+            if (presetId.startsWith('saved:')) {
+                const template = showroomDesignTemplates.find(t => t.id === presetId.slice(6));
+                if (!template) return toast('قالب التصميم المحفوظ غير متاح حالياً', 'info');
+                const departmentKey = showroomDepartmentKnown(template.departmentKey) ? template.departmentKey : 'custom';
+                const department = el('showroomFDepartment'); if (department) department.value = departmentKey;
+                const departmentLabel = el('showroomFDepartmentLabel'); if (departmentLabel) departmentLabel.value = template.departmentLabel || '';
+                showroomToggleCustomDepartment();
+                showroomUpdatePresetOptions(departmentKey, presetId);
+                showroomApplyDesignToForm(template.design, presetId);
+                showroomUpdateFormPreview();
+                return;
+            }
+            if (presetId === 'custom') return;
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            const preset = showroomPresetList(departmentKey).find(p => p.id === presetId);
+            if (!preset) return;
+            showroomApplyDesignToForm(preset.design, preset.id);
+            showroomUpdateFormPreview();
+        }
+        function showroomEnsureTemplatesSubscribed() {
+            if (showroomTemplatesUnsub || !rtdb || !fbUser || !showroomCanManage()) return;
+            const ref = rtdb.ref('showroomOfferTemplates');
+            const cb = snap => {
+                const val = snap.val() || {};
+                showroomDesignTemplates = Object.entries(val)
+                    .filter(([, t]) => t && typeof t === 'object' && typeof t.name === 'string' && t.design)
+                    .map(([id, t]) => ({ ...t, id: String(t.id || id) }))
+                    .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+                if (el('showroomFDesignPreset')) showroomUpdatePresetOptions(el('showroomFDepartment')?.value || 'ceramic', showroomFormPresetId);
+            };
+            ref.on('value', cb, err => console.warn('showroomOfferTemplates listener', err && err.code));
+            showroomTemplatesUnsub = () => { try { ref.off('value', cb); } catch (e) { /* noop */ } };
+        }
+        async function showroomSaveDesignTemplateFromForm() {
+            if (!showroomCanManage() || !rtdb || !fbUser) { toast('ليس لديك صلاحية حفظ قوالب عروض المعرض', 'error'); return false; }
+            const name = String(el('showroomFTemplateName')?.value || '').trim().slice(0, 80);
+            if (!name) { toast('اكتب اسماً للقالب المحفوظ أولاً', 'error'); el('showroomFTemplateName')?.focus(); return false; }
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            const departmentLabel = departmentKey === 'custom'
+                ? String(el('showroomFDepartmentLabel')?.value || '').trim().slice(0, 80)
+                : showroomDepartmentInfo(departmentKey)[1];
+            if (departmentKey === 'custom' && !departmentLabel) { toast('اكتب اسم القسم المخصص قبل حفظ القالب', 'error'); return false; }
+            if (showroomDesignTemplates.length >= 100) { toast('وصلت إلى الحد الأقصى للقوالب المحفوظة (100)', 'error'); return false; }
+            const id = uid('SHOWROOM-TPL-');
+            const now = new Date().toISOString();
+            const design = showroomReadDesignFromForm(departmentKey);
+            design.presetId = 'saved:' + id;
+            const user = currentUser();
+            const data = {
+                id, name, departmentKey, departmentLabel, design,
+                createdAt: now, createdBy: user ? user.name : 'الإدارة', createdById: fbUser.uid,
+                updatedAt: now, updatedBy: user ? user.name : 'الإدارة'
+            };
+            try {
+                await rtdb.ref('showroomOfferTemplates/' + id).set(data);
+                showroomDesignTemplates = [data, ...showroomDesignTemplates.filter(t => t.id !== id)];
+                showroomFormPresetId = 'saved:' + id;
+                showroomUpdatePresetOptions(departmentKey, showroomFormPresetId);
+                const nameInput = el('showroomFTemplateName'); if (nameInput) nameInput.value = '';
+                toast('تم حفظ القالب، ويمكن اختياره لأي عرض لاحقاً', 'success');
+                return true;
+            } catch (e) { toast('تعذر حفظ قالب التصميم', 'error'); return false; }
+        }
+        async function showroomDeleteDesignTemplate() {
+            if (!showroomCanManage() || !rtdb) return toast('ليس لديك صلاحية إدارة القوالب', 'error');
+            const value = el('showroomFDesignPreset')?.value || '';
+            if (!value.startsWith('saved:')) return toast('اختر قالباً محفوظاً لحذفه', 'info');
+            const id = value.slice(6);
+            const template = showroomDesignTemplates.find(t => t.id === id);
+            if (!template) return toast('القالب المحفوظ غير موجود', 'error');
+            if (typeof confirm === 'function' && !confirm(`حذف قالب «${template.name}»؟ لن تتأثر العروض التي تستخدمه حالياً.`)) return;
+            try {
+                await rtdb.ref('showroomOfferTemplates/' + id).remove();
+                showroomDesignTemplates = showroomDesignTemplates.filter(t => t.id !== id);
+                const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+                showroomFormPresetId = 'custom';
+                showroomUpdatePresetOptions(departmentKey, 'custom');
+                toast('تم حذف القالب المحفوظ؛ بقيت إعداداته الحالية في هذا العرض', 'success');
+            } catch (e) { toast('تعذر حذف قالب التصميم', 'error'); }
+        }
+
         function showroomNormalizeOffer(id, raw) {
             const o = raw && typeof raw === 'object' ? raw : {};
             const allowed = SHOWROOM_TEMPLATES.some(x => x[0] === o.template);
+            const departmentKey = showroomDepartmentKnown(o.departmentKey) ? o.departmentKey : showroomInferDepartment(allowed ? o.template : 'custom');
             return {
                 ...o,
                 id: String(o.id || id || ''),
                 template: allowed ? o.template : 'custom',
+                departmentKey,
+                departmentLabel: String(o.departmentLabel || '').trim().slice(0, 80),
+                design: showroomNormalizeDesign(o.design, departmentKey),
                 title: String(o.title || '').slice(0, 160),
                 body: String(o.body || '').slice(0, 500),
                 badge: String(o.badge || '').slice(0, 60),
@@ -31440,6 +31785,11 @@
 
         function showroomStop() {
             if (showroomListUnsub) { try { showroomListUnsub(); } catch (e) { /* noop */ } showroomListUnsub = null; }
+            if (showroomTemplatesUnsub) { try { showroomTemplatesUnsub(); } catch (e) { /* noop */ } showroomTemplatesUnsub = null; }
+            if (showroomDepartmentsUnsub) { try { showroomDepartmentsUnsub(); } catch (e) { /* noop */ } showroomDepartmentsUnsub = null; }
+            showroomDesignTemplates = [];
+            showroomCustomDepartments = [];
+            showroomFormPresetId = '';
             showroomStarted = false;
             showroomOffersLoaded = false;
             showroomLoadError = '';
@@ -31468,7 +31818,7 @@
                 .showroom-screen-tools button { display:inline-flex; align-items:center; gap:.5rem; border:1px solid rgba(255,255,255,.17); border-radius:.9rem; padding:.65rem .9rem; color:#f8fafc; font-size:clamp(.7rem,.95vw,.9rem); font-weight:900; background:rgba(15,23,42,.6); cursor:pointer; backdrop-filter:blur(8px); transition:background .2s,transform .2s; }
                 .showroom-screen-tools button:hover { background:rgba(255,255,255,.14); transform:translateY(-1px); }
                 .showroom-stage { position:relative; flex:1; min-height:0; width:100%; }
-                .showroom-slide { --showroom-accent:#f4c766; position:absolute; inset:.8rem 0 2.25rem; display:grid; grid-template-columns:minmax(0,1.05fr) minmax(260px,.95fr); align-items:center; gap:clamp(1rem,4vw,4.6rem); padding:clamp(1rem,3vw,3rem); border:1px solid rgba(255,255,255,.10); border-radius:clamp(1.3rem,3vw,2.8rem); overflow:hidden; background:radial-gradient(ellipse at 8% 90%,rgba(255,255,255,.07),transparent 37%),linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,.018)); box-shadow:0 36px 100px rgba(0,0,0,.3),inset 0 1px rgba(255,255,255,.12);  }
+                .showroom-slide { --showroom-accent:#D9B86C; --showroom-bg-start:#292319; --showroom-bg-end:#10100d; position:absolute; inset:.8rem 0 2.25rem; display:grid; grid-template-columns:minmax(0,1.05fr) minmax(260px,.95fr); align-items:center; gap:clamp(1rem,4vw,4.6rem); padding:clamp(1rem,3vw,3rem); border:1px solid color-mix(in srgb,var(--showroom-accent) 27%,rgba(255,255,255,.10)); border-radius:clamp(1.3rem,3vw,2.8rem); overflow:hidden; font-family:var(--showroom-font,system-ui,Tahoma,Arial,sans-serif); background:radial-gradient(ellipse at 78% 18%,color-mix(in srgb,var(--showroom-accent) 16%,transparent),transparent 42%),linear-gradient(135deg,var(--showroom-bg-start),var(--showroom-bg-end)); box-shadow:0 36px 100px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.16); }
                 .showroom-slide::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 87% 25%,color-mix(in srgb,var(--showroom-accent) 21%,transparent),transparent 30%); opacity:.82; }
                 .showroom-slide::after { content:''; position:absolute; width:34rem; height:34rem; border-radius:50%; border:1px solid color-mix(in srgb,var(--showroom-accent) 20%,transparent); right:40%; top:50%; transform:translate(50%,-50%); pointer-events:none; box-shadow:0 0 0 2.4rem color-mix(in srgb,var(--showroom-accent) 4%,transparent),0 0 0 5.5rem color-mix(in srgb,var(--showroom-accent) 3%,transparent); }
                 .showroom-slide.showroom-play,.showroom-preview-card.showroom-play { animation-name:showroomEnter; animation-duration:var(--showroom-entry-duration,.9s); animation-timing-function:cubic-bezier(.2,.8,.2,1); animation-fill-mode:both; }
@@ -31493,6 +31843,7 @@
                 .showroom-copy h1[data-text-effect="words"].showroom-text-play { animation:none; }
                 .showroom-slide.showroom-play .showroom-copy h1[data-text-effect="words"] .showroom-word,.showroom-preview-card.showroom-play .showroom-copy h1[data-text-effect="words"] .showroom-word { animation:showroomWordUp .55s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(var(--word-i,0) * .075s); }
                 .showroom-word { display:inline-block; opacity:0; animation:showroomWordUp .55s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(var(--word-i,0) * .075s); }
+                .showroom-word-static { opacity:1; animation:none; transform:none; filter:none; }
                 @keyframes showroomWordUp { from { opacity:0; transform:translateY(.8em) rotateX(-35deg); filter:blur(4px); } to { opacity:1; transform:none; filter:none; } }
                 .showroom-copy .showroom-text-play[data-text-effect="type"],.showroom-preview-card .showroom-text-play[data-text-effect="type"] { animation-name:showroomTypeReveal; animation-timing-function:cubic-bezier(.2,.8,.2,1); }
                 @keyframes showroomTypeReveal { from { clip-path:inset(0 0 0 100%); opacity:.25; } to { clip-path:inset(0 0 0 0); opacity:1; } }
@@ -31529,9 +31880,9 @@
                 .showroom-slide[data-card-motion="glow"] .showroom-copy,.showroom-slide[data-card-motion="glow"] .showroom-visual,.showroom-preview-card[data-card-motion="glow"] .showroom-copy { animation:showroomCardGlow var(--showroom-idle-duration,5.5s) ease-in-out infinite; }
                 @keyframes showroomCardGlow { 0%,100% { filter:drop-shadow(0 0 0 rgba(255,255,255,0)); } 50% { filter:drop-shadow(0 0 18px color-mix(in srgb,var(--showroom-accent,#f4c766) 44%,transparent)); } }
                 .showroom-slide.showroom-play .showroom-medallion { animation:showroomMedalFlip 1.1s cubic-bezier(.18,.85,.2,1) both,showroomMedalTurn 24s 1.1s linear infinite; }
-                .showroom-preview-card .showroom-copy { width:100%; max-width:none; text-align:center; }
-                .showroom-preview-card .showroom-copy h1 { max-width:none; margin:.12rem auto .35rem; font-size:clamp(1.15rem,3.4vw,2.25rem); line-height:1.16; }
-                .showroom-preview-card .showroom-copy p { max-width:none; margin:.2rem auto 0; font-size:clamp(.72rem,1.6vw,.95rem); line-height:1.4; }
+                .showroom-preview-card .showroom-copy { width:100%; max-width:none; text-align:var(--showroom-text-align,center); font-family:var(--showroom-font,system-ui,Tahoma,Arial,sans-serif); }
+                .showroom-preview-card .showroom-copy h1 { max-width:none; margin:.12rem auto .35rem; color:var(--showroom-title-color,#FFF8E8); font-size:clamp(1.15rem,min(var(--showroom-title-size,2.25rem),2.25rem),2.25rem); line-height:1.16; }
+                .showroom-preview-card .showroom-copy p { max-width:none; margin:.2rem auto 0; color:var(--showroom-body-color,#DDE5E7); font-size:clamp(.72rem,min(var(--showroom-body-size,.95rem),.95rem),.95rem); line-height:1.4; }
                 .showroom-effect-preview[data-layout="spotlight"] .showroom-preview-card { border-radius:50% 50% 1.3rem 1.3rem; }
                 .showroom-effect-preview[data-layout="poster"] .showroom-preview-card { border-radius:.5rem; }
                 .showroom-effect-preview[data-layout="banner"] .showroom-preview-card { min-height:6rem; border-radius:.8rem; }
@@ -31552,10 +31903,24 @@
                 @keyframes showroomBubble { from { opacity:0; transform:translateY(18vh) scale(.55); } 15% { opacity:.75; } 82% { opacity:.55; } to { opacity:0; transform:translateY(-115vh) scale(1.25); } }
                 .showroom-celebration[data-style="ribbons"] .showroom-particle { width:var(--size); height:clamp(2.5rem,8vh,6rem); border-radius:99px; background:linear-gradient(180deg,transparent,hsl(var(--hue) 96% 65%),transparent); filter:drop-shadow(0 0 8px hsl(var(--hue) 95% 62% / .5)); animation:showroomRibbon var(--duration,7s) ease-in-out var(--delay,0s) infinite; }
                 @keyframes showroomRibbon { 0% { opacity:0; transform:translateY(-8vh) rotate(0); } 12% { opacity:.85; } 100% { opacity:0; transform:translateY(110vh) rotate(540deg); } }
-                .showroom-effect-preview { --showroom-accent:#f4c766; position:relative; min-height:13rem; display:grid; place-items:center; overflow:hidden; isolation:isolate; border:1px solid rgba(255,255,255,.12); border-radius:1rem; padding:1rem; background:radial-gradient(circle at 50% 45%,rgba(245,158,11,.18),transparent 45%),linear-gradient(135deg,#101827,#182337); }
+                .showroom-effect-preview { --showroom-accent:#D9B86C; position:relative; min-height:13rem; display:grid; place-items:center; overflow:hidden; isolation:isolate; border:1px solid rgba(255,255,255,.12); border-radius:1rem; padding:1rem; background:radial-gradient(circle at 50% 45%,rgba(245,158,11,.18),transparent 45%),linear-gradient(135deg,#101827,#182337); }
                 .showroom-preview-card { position:relative; z-index:2; width:min(92%,38rem); min-height:8rem; display:flex; flex-direction:column; justify-content:center; gap:.4rem; padding:1.2rem 1.5rem; border:1px solid rgba(255,255,255,.24); border-radius:1.3rem; text-align:center; background:linear-gradient(135deg,rgba(255,255,255,.16),rgba(255,255,255,.05)); box-shadow:0 18px 45px rgba(0,0,0,.35); backdrop-filter:blur(12px); }
                 .showroom-preview-card b { font-size:clamp(1.1rem,3vw,1.8rem); font-weight:950; }
                 .showroom-preview-card small { color:#cbd5e1; font-weight:700; }
+                .showroom-effect-preview .showroom-preview-card { flex-direction:row; align-items:center; text-align:right; background:radial-gradient(ellipse at 78% 18%,color-mix(in srgb,var(--showroom-accent) 16%,transparent),transparent 45%),linear-gradient(135deg,var(--showroom-bg-start),var(--showroom-bg-end)); border-color:color-mix(in srgb,var(--showroom-accent) 35%,rgba(255,255,255,.22)); }
+                .showroom-preview-card .showroom-copy { flex:1; width:auto; min-width:0; text-align:right; }
+                .showroom-preview-card[data-text-align="center"] .showroom-copy { text-align:center; }
+                .showroom-preview-card[data-text-align="left"] .showroom-copy { text-align:left; }
+                .showroom-preview-card .showroom-badge { padding:.25rem .5rem; font-size:.58rem; }
+                .showroom-preview-card .showroom-perks { justify-content:inherit; gap:.3rem; margin-top:.5rem; }
+                .showroom-preview-card .showroom-perk { padding:.25rem .45rem; font-size:.58rem; }
+                .showroom-preview-visual { order:1; display:grid; flex:0 0 clamp(4.5rem,15vw,7rem); width:clamp(4.5rem,15vw,7rem); height:clamp(4.5rem,15vw,7rem); place-items:center; overflow:hidden; border:1px solid color-mix(in srgb,var(--showroom-accent) 38%,transparent); border-radius:1rem; background:color-mix(in srgb,var(--showroom-accent) 8%,var(--showroom-bg-end)); color:var(--showroom-accent); font-size:2rem; }
+                .showroom-preview-visual img { width:100%; height:100%; border-radius:inherit; }
+                .showroom-preview-card[data-visual-side="right"] .showroom-preview-visual { order:-1; }
+                .showroom-preview-card[data-image-fit="cover"] .showroom-preview-visual img { object-fit:cover!important; }
+                .showroom-preview-card[data-image-fit="contain"] .showroom-preview-visual img { object-fit:contain!important; }
+                .showroom-effect-preview[data-layout="poster"] .showroom-preview-card { flex-direction:column; }
+                .showroom-effect-preview[data-layout="poster"] .showroom-preview-visual { order:-1; width:min(100%,9rem); height:4rem; }
                 .showroom-preview-replay { position:absolute; z-index:4; left:.7rem; bottom:.7rem; padding:.45rem .7rem; border-radius:.7rem; border:1px solid rgba(255,255,255,.18); background:rgba(2,6,23,.55); color:#fff; font-size:.7rem; font-weight:900; cursor:pointer; }
                 .showroom-manager-effects { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.5rem; }
                 .showroom-manager-effects span { display:inline-flex; align-items:center; gap:.25rem; border-radius:999px; padding:.2rem .5rem; background:#f1f5f9; color:#475569; font-size:10px; font-weight:900; }
@@ -31568,26 +31933,34 @@
                 html[data-motion="lite"] .showroom-screen .showroom-wheel,html[data-motion="lite"] .showroom-screen .showroom-road::before,html[data-motion="lite"] .showroom-screen .showroom-threshold-art::after,html[data-motion="lite"] .showroom-screen .showroom-progress i { animation-duration:1s !important; animation-iteration-count:infinite !important; }
                 html[data-motion="lite"] .showroom-screen .showroom-preview-card { animation-duration:var(--showroom-entry-duration,.9s) !important; }
 
-                .showroom-slide[data-template="black-friday"] { --showroom-accent:#ffd36c; background:radial-gradient(ellipse at 75% 50%,rgba(213,151,43,.23),transparent 38%),linear-gradient(125deg,#11100d,#1d1a13 54%,#080b11); }
-                .showroom-slide[data-template="shipping"] { --showroom-accent:#7dd3fc; background:radial-gradient(ellipse at 20% 85%,rgba(14,165,233,.22),transparent 38%),linear-gradient(125deg,#061521,#0b2330 54%,#0a101a); }
-                .showroom-slide[data-template="product"] { --showroom-accent:#a7f3d0; background:radial-gradient(ellipse at 78% 47%,rgba(16,185,129,.18),transparent 40%),linear-gradient(125deg,#071912,#10261f 55%,#0a1018); }
-                .showroom-slide[data-template="threshold"] { --showroom-accent:#fda4af; background:radial-gradient(ellipse at 78% 40%,rgba(225,29,72,.24),transparent 38%),linear-gradient(125deg,#200b18,#2a1020 56%,#11101c); }
-                .showroom-slide[data-template="custom"] { --showroom-accent:#c4b5fd; background:radial-gradient(ellipse at 78% 45%,rgba(139,92,246,.22),transparent 40%),linear-gradient(125deg,#111024,#1b1732 56%,#0b1020); }
+                .showroom-slide[data-template="black-friday"] { --showroom-default-accent:#ffd36c; }
+                .showroom-slide[data-template="shipping"] { --showroom-default-accent:#7dd3fc; }
+                .showroom-slide[data-template="product"] { --showroom-default-accent:#a7f3d0; }
+                .showroom-slide[data-template="threshold"] { --showroom-default-accent:#fda4af; }
+                .showroom-slide[data-template="custom"] { --showroom-default-accent:#c4b5fd; }
                 .showroom-copy,.showroom-art { position:relative; z-index:2; min-width:0; }
                 .showroom-copy { align-self:center; max-width:58rem; }
                 .showroom-badge { display:inline-flex; align-items:center; gap:.55rem; padding:.55rem .9rem; border-radius:999px; border:1px solid color-mix(in srgb,var(--showroom-accent) 52%,transparent); background:color-mix(in srgb,var(--showroom-accent) 12%,transparent); color:var(--showroom-accent); font-size:clamp(.72rem,1.1vw,1rem); font-weight:950; box-shadow:0 8px 28px color-mix(in srgb,var(--showroom-accent) 12%,transparent); }
-                .showroom-copy h1 { max-width:17ch; margin:clamp(1rem,2vw,1.6rem) 0 .7rem; font-size:clamp(2.5rem,6.5vw,6.8rem); line-height:1.05; letter-spacing:-.045em; font-weight:1000; text-wrap:balance; text-shadow:0 12px 48px rgba(0,0,0,.32); }
-                .showroom-copy p { max-width:55ch; margin:0; color:rgba(241,245,249,.82); font-size:clamp(1rem,1.75vw,1.65rem); line-height:1.65; font-weight:600; white-space:pre-line; }
+                .showroom-copy h1 { max-width:17ch; margin:clamp(1rem,2vw,1.6rem) 0 .7rem; color:var(--showroom-title-color,#FFF8E8); font-family:var(--showroom-font,system-ui,Tahoma,Arial,sans-serif); font-size:clamp(2.5rem,var(--showroom-title-size,6.5vw),6.8rem); line-height:1.05; letter-spacing:-.045em; font-weight:1000; text-wrap:balance; text-shadow:0 12px 48px rgba(0,0,0,.32); }
+                .showroom-copy p { max-width:55ch; margin:0; color:var(--showroom-body-color,#E7DEC9); font-family:var(--showroom-font,system-ui,Tahoma,Arial,sans-serif); font-size:clamp(1rem,var(--showroom-body-size,1.75vw),1.65rem); line-height:1.65; font-weight:600; white-space:pre-line; }
                 .showroom-perks { display:flex; flex-wrap:wrap; gap:.7rem; margin-top:clamp(1.1rem,2.4vw,2rem); }
-                .showroom-perk { display:inline-flex; align-items:center; gap:.55rem; border-radius:1rem; padding:.72rem 1rem; border:1px solid rgba(255,255,255,.15); background:rgba(2,6,23,.28); color:#fff; font-size:clamp(.85rem,1.2vw,1.1rem); font-weight:900; backdrop-filter:blur(8px); }
+                .showroom-perk { display:inline-flex; align-items:center; gap:.55rem; border-radius:1rem; padding:.72rem 1rem; border:1px solid color-mix(in srgb,var(--showroom-accent) 32%,transparent); background:color-mix(in srgb,var(--showroom-bg-end) 72%,transparent); color:var(--showroom-body-color,#fff); font-size:clamp(.85rem,1.2vw,1.1rem); font-weight:900; backdrop-filter:blur(8px); }
                 .showroom-perk i { color:var(--showroom-accent); }
+                .showroom-word-highlight { color:var(--showroom-highlight-color,#F5CF73); text-shadow:0 0 .55em color-mix(in srgb,var(--showroom-highlight-color,#F5CF73) 35%,transparent); }
+                .showroom-slide[data-text-align="right"] .showroom-copy { text-align:right; }
+                .showroom-slide[data-text-align="center"] .showroom-copy { text-align:center; }
+                .showroom-slide[data-text-align="left"] .showroom-copy { text-align:left; }
+                .showroom-slide[data-text-align="center"] .showroom-perks { justify-content:center; }
+                .showroom-slide[data-visual-side="right"] .showroom-visual { order:-1; }
+                .showroom-slide[data-image-fit="cover"] .showroom-art-photo img,.showroom-slide[data-image-fit="cover"] .showroom-custom-art img { object-fit:cover; }
+                .showroom-slide[data-image-fit="contain"] .showroom-art-photo img,.showroom-slide[data-image-fit="contain"] .showroom-custom-art img { object-fit:contain; }
                 .showroom-visual { position:relative; z-index:2; min-width:0; min-height:30vh; display:grid; place-items:center; }
                 .showroom-art-photo { position:absolute; left:0; top:3%; z-index:3; width:clamp(6rem,13vw,13rem); height:clamp(6rem,13vw,13rem); padding:.38rem; border:1px solid rgba(255,255,255,.3); border-radius:1.6rem; background:rgba(15,23,42,.7); box-shadow:0 25px 55px rgba(0,0,0,.35); transform:rotate(-5deg); overflow:hidden; }
                 .showroom-art-photo img { width:100%; height:100%; border-radius:1.25rem; object-fit:cover; display:block; }
-                .showroom-medallion { position:relative; width:min(31vw, min(52vh, 430px)); min-width:220px; aspect-ratio:1; display:grid; place-items:center; border-radius:50%; padding:clamp(.6rem,1.4vw,1.2rem); background:conic-gradient(from 25deg,#6e4510,#ffe8a5,#a36e1b,#fff3c4,#7f5113,#e7b847,#fff0b1,#6e4510); box-shadow:0 18px 55px rgba(0,0,0,.52),0 0 70px rgba(245,190,72,.24),inset 0 0 0 2px rgba(255,255,255,.45); transform-style:preserve-3d; animation:showroomMedalFlip 1.25s cubic-bezier(.18,.85,.2,1) both, showroomMedalTurn 24s 1.25s linear infinite; }
+                .showroom-medallion { position:relative; width:min(31vw, min(52vh, 430px)); min-width:220px; aspect-ratio:1; display:grid; place-items:center; border-radius:50%; padding:clamp(.6rem,1.4vw,1.2rem); background:conic-gradient(from 25deg,color-mix(in srgb,var(--showroom-accent) 54%,#4e3a1d),color-mix(in srgb,var(--showroom-accent) 38%,#fff8e8),var(--showroom-accent),color-mix(in srgb,var(--showroom-accent) 32%,#fff4d2),color-mix(in srgb,var(--showroom-accent) 63%,#4e3a1d),color-mix(in srgb,var(--showroom-accent) 50%,#f8e2aa),#fff0b1,color-mix(in srgb,var(--showroom-accent) 54%,#4e3a1d)); box-shadow:0 18px 55px rgba(0,0,0,.52),0 0 70px color-mix(in srgb,var(--showroom-accent) 24%,transparent),inset 0 0 0 2px rgba(255,255,255,.45); transform-style:preserve-3d; animation:showroomMedalFlip 1.25s cubic-bezier(.18,.85,.2,1) both, showroomMedalTurn 24s 1.25s linear infinite; }
                 .showroom-medallion::before { content:''; position:absolute; inset:4.2%; border:1px dashed rgba(74,45,6,.68); border-radius:50%; }
                 .showroom-medallion::after { content:''; position:absolute; inset:9%; border:1px solid rgba(255,255,255,.48); border-radius:50%; }
-                .showroom-medallion-inner { position:relative; z-index:1; width:100%; height:100%; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:#4b2e08; background:radial-gradient(circle at 30% 22%,#fff8d9,#eac15c 46%,#b27821 100%); box-shadow:inset 0 0 0 2px rgba(255,255,255,.65),inset 0 0 32px rgba(86,51,7,.24); }
+                .showroom-medallion-inner { position:relative; z-index:1; width:100%; height:100%; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:var(--showroom-bg-end); background:radial-gradient(circle at 30% 22%,color-mix(in srgb,var(--showroom-accent) 35%,#fff8d9),color-mix(in srgb,var(--showroom-accent) 75%,#eac15c) 46%,color-mix(in srgb,var(--showroom-accent) 65%,#b27821) 100%); box-shadow:inset 0 0 0 2px rgba(255,255,255,.65),inset 0 0 32px color-mix(in srgb,var(--showroom-bg-end) 24%,transparent); }
                 .showroom-medallion-inner small { font-size:clamp(.65rem,1.25vw,1.1rem); letter-spacing:.22em; font-weight:1000; }
                 .showroom-medallion-inner b { margin:.16rem 0; font-family:Georgia,serif; font-size:clamp(1.7rem,4.2vw,4.2rem); line-height:.95; font-weight:1000; }
                 .showroom-medallion-inner span { margin-top:.45rem; max-width:80%; font-size:clamp(.75rem,1.35vw,1.25rem); font-weight:1000; }
@@ -31600,27 +31973,27 @@
                 .showroom-tile.t2 { transform:translate(26%,3%) rotate(12deg); background:linear-gradient(140deg,#ead5b6,#f8f2e8 44%,#c6a57b); }
                 .showroom-tile.t3 { transform:translate(-8%,17%) rotate(2deg); background:linear-gradient(140deg,#eef2ff,#a5b4c8 47%,#f8fafc); }
                 .showroom-product-caption { position:absolute; bottom:2%; right:0; left:0; text-align:center; color:rgba(255,255,255,.85); font-size:clamp(.7rem,1vw,.9rem); font-weight:900; letter-spacing:.13em; }
-                .showroom-road-art { position:relative; width:min(43vw,570px); height:min(48vh,400px); min-width:260px; overflow:hidden; border-radius:2rem; background:linear-gradient(180deg,rgba(56,189,248,.2),rgba(15,23,42,.2) 62%,rgba(15,23,42,.75)); border:1px solid rgba(255,255,255,.12); box-shadow:0 30px 70px rgba(0,0,0,.34); }
+                .showroom-road-art { position:relative; width:min(43vw,570px); height:min(48vh,400px); min-width:260px; overflow:hidden; border-radius:2rem; background:radial-gradient(circle at 50% 0,color-mix(in srgb,var(--showroom-accent) 18%,transparent),transparent 55%),linear-gradient(180deg,color-mix(in srgb,var(--showroom-bg-start) 80%,#243743),color-mix(in srgb,var(--showroom-bg-end) 75%,#0b1520)); border:1px solid color-mix(in srgb,var(--showroom-accent) 32%,rgba(255,255,255,.12)); box-shadow:0 30px 70px rgba(0,0,0,.34); }
                 .showroom-skyline { position:absolute; left:0; right:0; bottom:38%; height:46%; opacity:.56; background:linear-gradient(180deg,transparent,rgba(255,255,255,.08)),linear-gradient(90deg,transparent 4%,#314b57 4% 11%,transparent 11% 17%,#46616b 17% 28%,transparent 28% 33%,#314b57 33% 43%,transparent 43% 51%,#49616a 51% 62%,transparent 62% 68%,#334d58 68% 77%,transparent 77% 83%,#4a606a 83% 94%,transparent 94%); clip-path:polygon(0 25%,10% 25%,10% 55%,18% 55%,18% 8%,30% 8%,30% 45%,40% 45%,40% 0,51% 0,51% 48%,60% 48%,60% 18%,73% 18%,73% 42%,83% 42%,83% 10%,93% 10%,93% 34%,100% 34%,100% 100%,0 100%); }
                 .showroom-road { position:absolute; left:0; right:0; bottom:0; height:34%; background:linear-gradient(180deg,#344556,#0b1520); border-top:2px solid rgba(186,230,253,.42); }
-                .showroom-road::before { content:''; position:absolute; left:-10%; right:-10%; top:48%; height:5px; background:repeating-linear-gradient(90deg,#f8d36b 0 4rem,transparent 4rem 7rem); animation:showroomRoad .9s linear infinite; }
+                .showroom-road::before { content:''; position:absolute; left:-10%; right:-10%; top:48%; height:5px; background:repeating-linear-gradient(90deg,var(--showroom-accent) 0 4rem,transparent 4rem 7rem); animation:showroomRoad .9s linear infinite; }
                 @keyframes showroomRoad { to { transform:translateX(-7rem); } }
                 .showroom-truck { position:absolute; z-index:2; width:52%; left:-60%; bottom:18%; animation:showroomDrive 7s linear infinite; filter:drop-shadow(0 16px 13px rgba(0,0,0,.35)); }
                 .showroom-truck svg { width:100%; height:auto; display:block; }
                 .showroom-wheel { transform-box:fill-box; transform-origin:center; animation:showroomWheel .65s linear infinite; }
                 @keyframes showroomDrive { 0% { transform:translateX(-5%); } 100% { transform:translateX(330%); } }
                 @keyframes showroomWheel { to { transform:rotate(360deg); } }
-                .showroom-threshold-art { position:relative; width:min(34vw,450px); min-width:250px; aspect-ratio:1; display:flex; align-items:center; justify-content:center; flex-direction:column; border-radius:2rem; border:1px solid rgba(255,255,255,.23); background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.2),transparent 35%),linear-gradient(145deg,rgba(190,24,93,.46),rgba(30,15,35,.92)); box-shadow:0 30px 70px rgba(0,0,0,.38),inset 0 0 45px rgba(255,255,255,.06); transform:rotate(-3deg); }
-                .showroom-threshold-art::before,.showroom-threshold-art::after { content:''; position:absolute; inset:1rem; border:1px solid rgba(253,164,175,.32); border-radius:1.5rem; pointer-events:none; }
+                .showroom-threshold-art { position:relative; width:min(34vw,450px); min-width:250px; aspect-ratio:1; display:flex; align-items:center; justify-content:center; flex-direction:column; border-radius:2rem; border:1px solid color-mix(in srgb,var(--showroom-accent) 38%,rgba(255,255,255,.23)); background:radial-gradient(circle at 30% 20%,color-mix(in srgb,var(--showroom-accent) 22%,transparent),transparent 35%),linear-gradient(145deg,color-mix(in srgb,var(--showroom-accent) 30%,var(--showroom-bg-start)),var(--showroom-bg-end)); box-shadow:0 30px 70px rgba(0,0,0,.38),inset 0 0 45px rgba(255,255,255,.06); transform:rotate(-3deg); }
+                .showroom-threshold-art::before,.showroom-threshold-art::after { content:''; position:absolute; inset:1rem; border:1px solid color-mix(in srgb,var(--showroom-accent) 42%,transparent); border-radius:1.5rem; pointer-events:none; }
                 .showroom-threshold-art::after { inset:-.7rem; border-style:dashed; opacity:.4; animation:showroomBorderSpin 30s linear infinite; }
                 @keyframes showroomBorderSpin { to { transform:rotate(360deg); } }
-                .showroom-threshold-art span { color:#fecdd3; font-size:clamp(.72rem,1.2vw,1rem); font-weight:950; }
-                .showroom-threshold-art b { color:#fff; font-size:clamp(2.2rem,5vw,5.6rem); line-height:1; margin:.5rem 0; font-weight:1000; text-shadow:0 8px 28px rgba(0,0,0,.35); }
-                .showroom-threshold-art small { color:#ffe4e6; font-size:clamp(1rem,1.8vw,1.7rem); font-weight:950; }
-                .showroom-custom-art { position:relative; width:min(40vw,520px); height:min(55vh,480px); min-width:250px; border-radius:2.2rem; display:grid; place-items:center; overflow:hidden; border:1px solid rgba(255,255,255,.22); background:radial-gradient(circle at 30% 20%,rgba(196,181,253,.24),transparent 36%),linear-gradient(135deg,#302458,#11172b 70%); box-shadow:0 30px 75px rgba(0,0,0,.4); }
+                .showroom-threshold-art span { color:var(--showroom-body-color); font-size:clamp(.72rem,1.2vw,1rem); font-weight:950; }
+                .showroom-threshold-art b { color:var(--showroom-title-color); font-size:clamp(2.2rem,5vw,5.6rem); line-height:1; margin:.5rem 0; font-weight:1000; text-shadow:0 8px 28px rgba(0,0,0,.35); }
+                .showroom-threshold-art small { color:var(--showroom-highlight-color); font-size:clamp(1rem,1.8vw,1.7rem); font-weight:950; }
+                .showroom-custom-art { position:relative; width:min(40vw,520px); height:min(55vh,480px); min-width:250px; border-radius:2.2rem; display:grid; place-items:center; overflow:hidden; border:1px solid color-mix(in srgb,var(--showroom-accent) 38%,rgba(255,255,255,.22)); background:radial-gradient(circle at 30% 20%,color-mix(in srgb,var(--showroom-accent) 24%,transparent),transparent 36%),linear-gradient(135deg,var(--showroom-bg-start),var(--showroom-bg-end) 70%); box-shadow:0 30px 75px rgba(0,0,0,.4); }
                 .showroom-custom-art::before { content:''; position:absolute; inset:1rem; z-index:1; border:1px solid rgba(255,255,255,.22); border-radius:1.6rem; pointer-events:none; }
                 .showroom-custom-art img { width:100%; height:100%; object-fit:contain; padding:1.3rem; filter:drop-shadow(0 22px 24px rgba(0,0,0,.28)); }
-                .showroom-custom-art .showroom-custom-placeholder { color:rgba(255,255,255,.78); font-size:clamp(4rem,9vw,8rem); text-shadow:0 18px 45px rgba(0,0,0,.3); }
+                .showroom-custom-art .showroom-custom-placeholder { color:var(--showroom-accent); font-size:clamp(4rem,9vw,8rem); text-shadow:0 18px 45px rgba(0,0,0,.3); }
                 .showroom-threshold-note { margin-top:1rem; color:#fecdd3; font-size:clamp(.7rem,.95vw,.9rem); font-weight:800; }
                 .showroom-ticker { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex:0 0 auto; padding:.6rem .2rem 0; color:rgba(226,232,240,.7); font-size:clamp(.62rem,.85vw,.78rem); font-weight:800; }
                 .showroom-stage > .showroom-ticker { position:absolute; z-index:5; left:clamp(1rem,3vw,3rem); right:clamp(1rem,3vw,3rem); bottom:.35rem; padding:0 .2rem; }
@@ -31644,7 +32017,7 @@
                 .showroom-thumb[data-template="custom"] { background:linear-gradient(135deg,#21153f,#7c3aed); }
                 .showroom-thumb img { position:absolute; inset:0; z-index:-1; width:100%; height:100%; object-fit:cover; opacity:.48; }
                 .showroom-thumb i { position:absolute; top:1rem; left:1rem; font-size:3.6rem; opacity:.23; }
-                .showroom-thumb span { font-size:.68rem; font-weight:900; opacity:.8; }
+                .showroom-thumb span { color:var(--showroom-accent,#D9B86C); font-size:.68rem; font-weight:900; opacity:.95; }
                 .showroom-thumb b { font-size:1.12rem; font-weight:950; line-height:1.3; margin-top:.25rem; }
                 .showroom-form-preview { border:1px solid #e2e8f0; border-radius:1.2rem; padding:.8rem; background:#0f172a; color:#fff; overflow:hidden; }
                 .showroom-form-preview .showroom-thumb { height:10rem; }
@@ -31657,10 +32030,11 @@
                     .showroom-slide { inset:.45rem 0 2rem; grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(10rem,.7fr); gap:.4rem; padding:1.1rem; overflow-y:auto; }
                     .showroom-slide[data-layout] { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(10rem,.7fr); }
                     .showroom-slide[data-layout="product-first"] .showroom-visual { order:1; transform:none; }
+                    .showroom-slide[data-visual-side="right"] .showroom-visual { order:-1; }
                     .showroom-slide[data-layout="spotlight"] { grid-template-rows:minmax(0,1fr) minmax(10rem,.7fr); }
                     .showroom-copy { order:0; }
-                    .showroom-copy h1 { font-size:clamp(2.15rem,10vw,4rem); margin:.65rem 0 .4rem; }
-                    .showroom-copy p { font-size:clamp(.85rem,3.7vw,1.1rem); line-height:1.45; }
+                    .showroom-copy h1 { font-size:clamp(1.8rem,min(var(--showroom-title-size,10vw),10vw),4rem); margin:.65rem 0 .4rem; }
+                    .showroom-copy p { font-size:clamp(.8rem,min(var(--showroom-body-size,3.7vw),3.7vw),1.1rem); line-height:1.45; }
                     .showroom-perks { margin-top:.7rem; gap:.4rem; }
                     .showroom-perk { padding:.52rem .7rem; font-size:.76rem; border-radius:.75rem; }
                     .showroom-visual { order:1; min-height:10rem; }
@@ -31691,10 +32065,13 @@
 
         function showroomThumbnail(offer) {
             const info = showroomTemplateInfo(offer.template);
+            const departmentKey = showroomDepartmentKnown(offer.departmentKey) ? offer.departmentKey : showroomInferDepartment(offer.template);
+            const design = showroomNormalizeDesign(offer.design, departmentKey);
+            const theme = showroomDesignStyle(design, departmentKey) + `;background:radial-gradient(circle at 82% 15%,color-mix(in srgb,${design.accentColor} 22%,transparent),transparent 38%),linear-gradient(135deg,${design.bgStart},${design.bgEnd});border-color:color-mix(in srgb,${design.accentColor} 35%,rgba(255,255,255,.15));color:${design.titleColor}`;
             const img = offer.image ? `<img src="${esc(offer.image)}" alt="">` : '';
-            return `<div class="showroom-thumb" data-template="${esc(offer.template)}">
+            return `<div class="showroom-thumb" data-template="${esc(offer.template)}" data-department="${esc(departmentKey)}" style="${esc(theme)}">
                 ${img}<i class="fa-solid ${info[2]}" aria-hidden="true"></i>
-                <span>${esc(offer.badge || info[1])}</span>
+                <span>${esc(showroomDepartmentLabel(offer))} · ${esc(offer.badge || info[1])}</span>
                 <b>${esc(offer.title || showroomTemplateDefaultTitle(offer.template))}</b>
             </div>`;
         }
@@ -31713,7 +32090,7 @@
                 <div class="px-4 pb-4 flex-1 flex flex-col gap-3">
                     <div class="flex items-center justify-between gap-2 flex-wrap">
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-black ${states[1]}"><i class="fa-solid ${status === 'active' ? 'fa-circle-check' : status === 'scheduled' ? 'fa-calendar-check' : status === 'paused' ? 'fa-pause' : 'fa-clock'}"></i>${states[0]}</span>
-                        <span class="text-[11px] text-slate-500 font-bold"><i class="fa-solid ${showroomTemplateInfo(offer.template)[2]} me-1"></i>${esc(showroomTemplateLabel(offer.template))}</span>
+                        <span class="text-[11px] text-slate-500 font-bold"><i class="fa-solid ${showroomTemplateInfo(offer.template)[2]} me-1"></i>${esc(showroomDepartmentLabel(offer))} · ${esc(showroomTemplateLabel(offer.template))}</span>
                     </div>
                     <p class="text-sm text-slate-600 line-clamp-2 min-h-10">${esc(offer.body || '—')}</p>
                     <div class="showroom-manager-effects">
@@ -31815,7 +32192,7 @@
                 return `<div class="showroom-visual"><div class="showroom-medallion"><div class="showroom-medallion-inner"><small>BLACK</small><b>FRIDAY</b><span>${esc(offer.discountText || 'عروض استثنائية')}</span></div></div>${photo}</div>`;
             }
             if (template === 'shipping') {
-                return `<div class="showroom-visual"><div class="showroom-road-art"><div class="showroom-skyline"></div><div class="showroom-road"></div><div class="showroom-truck" aria-hidden="true"><svg viewBox="0 0 260 135"><path d="M20 27h142a10 10 0 0 1 10 10v62H20z" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="4"/><path d="M172 51h40l28 31v17h-68z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="4"/><path d="M188 59h22l16 18h-38z" fill="#082f49"/><path d="M39 48h100M39 62h100M39 76h100" stroke="#e0f2fe" stroke-width="4" opacity=".62"/><circle class="showroom-wheel" cx="69" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle class="showroom-wheel" cx="207" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle cx="69" cy="106" r="5" fill="#fbbf24"/><circle cx="207" cy="106" r="5" fill="#fbbf24"/></svg></div></div>${photo}</div>`;
+                return `<div class="showroom-visual"><div class="showroom-road-art"><div class="showroom-skyline"></div><div class="showroom-road"></div><div class="showroom-truck" aria-hidden="true"><svg viewBox="0 0 260 135"><path d="M20 27h142a10 10 0 0 1 10 10v62H20z" fill="var(--showroom-accent)" stroke="var(--showroom-title-color)" stroke-width="4"/><path d="M172 51h40l28 31v17h-68z" fill="color-mix(in srgb,var(--showroom-accent) 72%,#fff)" stroke="var(--showroom-title-color)" stroke-width="4"/><path d="M188 59h22l16 18h-38z" fill="var(--showroom-bg-end)"/><path d="M39 48h100M39 62h100M39 76h100" stroke="var(--showroom-title-color)" stroke-width="4" opacity=".62"/><circle class="showroom-wheel" cx="69" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle class="showroom-wheel" cx="207" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle cx="69" cy="106" r="5" fill="#fbbf24"/><circle cx="207" cy="106" r="5" fill="#fbbf24"/></svg></div></div>${photo}</div>`;
             }
             if (template === 'product') {
                 return `<div class="showroom-visual"><div class="showroom-product-art"><div class="showroom-tile t1"></div><div class="showroom-tile t2"></div><div class="showroom-tile t3"></div><div class="showroom-product-caption">CERAMIC · PORCELAIN · HOME</div></div>${photo}</div>`;
@@ -31835,6 +32212,10 @@
             const textEffect = SHOWROOM_TEXT_EFFECTS.some(x => x[0] === offer.textEffect) ? offer.textEffect : 'words';
             const presentation = SHOWROOM_LAYOUTS.some(x => x[0] === offer.presentation) ? offer.presentation : 'cinematic';
             const cardMotion = SHOWROOM_CARD_MOTIONS.some(x => x[0] === offer.cardMotion) ? offer.cardMotion : 'float';
+            const departmentKey = showroomDepartmentKnown(offer.departmentKey) ? offer.departmentKey : showroomInferDepartment(offer.template);
+            const departmentLabel = showroomDepartmentLabel({ ...offer, departmentKey });
+            const design = showroomNormalizeDesign(offer.design, departmentKey);
+            const designStyle = showroomDesignStyle(design, departmentKey);
             const badge = offer.badge || (offer.template === 'black-friday' ? 'BLACK FRIDAY · عرض لفترة محدودة' : showroomTemplateLabel(offer.template));
             const perks = [
                 offer.discountText ? `<span class="showroom-perk"><i class="fa-solid fa-percent"></i>${esc(offer.discountText)}</span>` : '',
@@ -31846,11 +32227,11 @@
             const thresholdNote = offer.template === 'threshold'
                 ? `<div class="showroom-threshold-note"><i class="fa-solid fa-circle-info me-1"></i>إعلان بصري فقط — لا يحتسب الخصم ولا يغيّر الفاتورة.</div>` : '';
             const bottomMessage = offer.pinned ? 'عرض مثبت على الشاشة' : `العرض التالي خلال ${duration} ثوانٍ`;
-            return `<article id="showroomSlide" class="showroom-slide showroom-play" data-template="${esc(offer.template)}" data-entry="${esc(entryEffect)}" data-entry-repeat="${entryRepeatSec}" data-card-motion="${esc(cardMotion)}" data-layout="${esc(presentation)}" style="--showroom-duration:${duration}s;--showroom-entry-duration:${entryDuration}s;--showroom-idle-duration:${showroomIdleDuration(SHOWROOM_SPEEDS.some(x => x[0] === offer.motionSpeed) ? offer.motionSpeed : 'normal')}s;--showroom-text-duration:.85s">
+            return `<article id="showroomSlide" class="showroom-slide showroom-play" data-template="${esc(offer.template)}" data-department="${esc(departmentKey)}" data-department-name="${esc(departmentLabel)}" data-entry="${esc(entryEffect)}" data-entry-repeat="${entryRepeatSec}" data-card-motion="${esc(cardMotion)}" data-layout="${esc(presentation)}" data-text-align="${esc(design.textAlign)}" data-visual-side="${esc(design.visualSide)}" data-image-fit="${esc(design.imageFit)}" style="${esc(designStyle + ';--showroom-duration:' + duration + 's;--showroom-entry-duration:' + entryDuration + 's;--showroom-idle-duration:' + showroomIdleDuration(SHOWROOM_SPEEDS.some(x => x[0] === offer.motionSpeed) ? offer.motionSpeed : 'normal') + 's;--showroom-text-duration:.85s')}">
                 <div class="showroom-copy">
                     <span class="showroom-badge"><i class="fa-solid ${icon}"></i>${esc(badge)}</span>
-                    ${showroomTextMarkup(title, 'h1', textEffect)}
-                    ${showroomTextMarkup(body, 'p', textEffect)}
+                    ${showroomTextMarkup(title, 'h1', textEffect, design)}
+                    ${showroomTextMarkup(body, 'p', textEffect, design)}
                     ${perks ? `<div class="showroom-perks">${perks}</div>` : ''}
                     ${offer.template === 'threshold' ? `<div class="showroom-perks"><span class="showroom-perk"><i class="fa-solid fa-cart-shopping"></i>عند تجاوز ${esc(showroomThresholdText(offer))} تحصل على خصم خاص</span></div>` : ''}
                     ${thresholdNote}
@@ -31946,23 +32327,74 @@
             navigate('offers');
         }
 
+        function showroomDesignEditorMarkup(cur, departmentKey) {
+            const d = showroomNormalizeDesign(cur?.design, departmentKey);
+            const presetId = String(cur?.design?.presetId || d.presetId || showroomPresetList(departmentKey)[0].id);
+            const colorField = (id, label, value) => `<label class="block"><span class="block text-xs font-black text-slate-700 mb-1">${label}</span><span class="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-2"><input id="${id}" type="color" value="${esc(value)}" oninput="showroomColorEdited(this)" class="h-9 w-11 cursor-pointer rounded-lg border-0 bg-transparent p-0"><input type="text" value="${esc(value)}" readonly class="min-w-0 flex-1 border-0 bg-transparent text-xs font-bold tracking-widest text-slate-600" dir="ltr" aria-label="${label}"></span></label>`;
+            return `<section class="rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50/90 via-white to-stone-50 p-4 space-y-3 shadow-sm">
+                <div class="flex items-start gap-3"><span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-900 text-amber-300"><i class="fa-solid fa-palette"></i></span><div><h4 class="font-black text-slate-900">استوديو التصميم البصري</h4><p class="mt-1 text-[11px] leading-5 text-slate-600">خصص الهوية الراقية لكل قسم: الألوان والخط والحجم والمحاذاة والصورة والكلمات المميزة. التعديلات تظهر فوراً في المعاينة.</p></div></div>
+                <div class="grid md:grid-cols-2 gap-3">
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">قسم العرض *</span><select id="showroomFDepartment" name="departmentKey" onchange="showroomDepartmentChanged()" class="${INPUT_CLS}">${showroomDepartmentOptionsMarkup(departmentKey)}</select></label>
+                    <div id="showroomFDepartmentLabelWrap" class="${departmentKey === 'custom' ? '' : 'hidden'}"><label class="block"><span class="block text-xs font-black text-slate-700 mb-1">اسم القسم المخصص *</span><input id="showroomFDepartmentLabel" name="departmentLabel" maxlength="80" value="${esc(cur?.departmentLabel || '')}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="مثال: إكسسوارات الحمام"></label></div>
+                </div>
+                <div class="rounded-xl border border-slate-200 bg-white/80 p-3"><div class="flex flex-col sm:flex-row gap-2"><label class="block flex-1"><span class="block text-xs font-black text-slate-700 mb-1">إضافة قسم جديد للمتجر</span><input id="showroomFNewDepartmentName" maxlength="80" class="${INPUT_CLS}" placeholder="اكتب اسم القسم، مثل: أحواض ومغاسل"></label><button type="button" onclick="showroomCreateDepartmentFromForm()" class="self-end inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-black text-white hover:bg-slate-800"><i class="fa-solid fa-folder-plus text-amber-300"></i>إضافة قسم</button></div><p class="mt-1 text-[10px] text-slate-500">سيُحفظ القسم لقائمة المعرض، ويمكن تخصيص ألوانه وقوالبه بعد إضافته.</p></div>
+                <div class="grid sm:grid-cols-[1fr_auto] gap-2 items-end">
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">قالب جاهز أو قالب محفوظ</span><select id="showroomFDesignPreset" onchange="showroomDesignPresetChanged()" class="${INPUT_CLS}">${showroomDesignPresetOptions(departmentKey, presetId)}</select></label>
+                    <button type="button" onclick="showroomDeleteDesignTemplate()" class="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-black text-rose-700 hover:bg-rose-100"><i class="fa-solid fa-trash-can"></i>حذف قالب محفوظ</button>
+                </div>
+                <div><h5 class="mb-2 text-xs font-black text-slate-800"><i class="fa-solid fa-swatchbook me-1 text-amber-600"></i>لوحة الألوان</h5><div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
+                    ${colorField('showroomDBackgroundStart', 'الخلفية · البداية', d.bgStart)}
+                    ${colorField('showroomDBackgroundEnd', 'الخلفية · النهاية', d.bgEnd)}
+                    ${colorField('showroomDAccent', 'الذهبي / الشارة', d.accentColor)}
+                    ${colorField('showroomDTitleColor', 'لون العنوان', d.titleColor)}
+                    ${colorField('showroomDBodyColor', 'لون التفاصيل', d.bodyColor)}
+                    ${colorField('showroomDHighlight', 'لون الكلمات المميزة', d.highlightColor)}
+                </div></div>
+                <div class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">نوع الخط</span><select id="showroomDFont" onchange="showroomDesignEdited()" class="${INPUT_CLS}"><option value="modern" ${d.fontFamily === 'modern' ? 'selected' : ''}>عصري واضح</option><option value="arabic" ${d.fontFamily === 'arabic' ? 'selected' : ''}>عربي كلاسيكي</option><option value="serif" ${d.fontFamily === 'serif' ? 'selected' : ''}>فاخر بحروف سيريف</option></select></label>
+                    <label class="block"><span class="flex justify-between text-xs font-black text-slate-700 mb-1"><span>حجم العنوان</span><b id="showroomDTitleSizeValue" class="text-amber-700">${d.titleSize}px</b></span><input id="showroomDTitleSize" type="range" min="38" max="84" step="1" value="${d.titleSize}" oninput="el('showroomDTitleSizeValue').textContent=this.value+'px';showroomDesignEdited()" class="w-full accent-amber-600"></label>
+                    <label class="block"><span class="flex justify-between text-xs font-black text-slate-700 mb-1"><span>حجم التفاصيل</span><b id="showroomDBodySizeValue" class="text-amber-700">${d.bodySize}px</b></span><input id="showroomDBodySize" type="range" min="16" max="36" step="1" value="${d.bodySize}" oninput="el('showroomDBodySizeValue').textContent=this.value+'px';showroomDesignEdited()" class="w-full accent-amber-600"></label>
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">محاذاة النص</span><select id="showroomDAlign" onchange="showroomDesignEdited()" class="${INPUT_CLS}"><option value="right" ${d.textAlign === 'right' ? 'selected' : ''}>يمين</option><option value="center" ${d.textAlign === 'center' ? 'selected' : ''}>وسط</option><option value="left" ${d.textAlign === 'left' ? 'selected' : ''}>يسار</option></select></label>
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">موضع صورة المنتج</span><select id="showroomDVisualSide" onchange="showroomDesignEdited()" class="${INPUT_CLS}"><option value="left" ${d.visualSide === 'left' ? 'selected' : ''}>يسار النص</option><option value="right" ${d.visualSide === 'right' ? 'selected' : ''}>يمين النص</option></select></label>
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">طريقة عرض الصورة</span><select id="showroomDImageFit" onchange="showroomDesignEdited()" class="${INPUT_CLS}"><option value="contain" ${d.imageFit === 'contain' ? 'selected' : ''}>كاملة داخل الإطار</option><option value="cover" ${d.imageFit === 'cover' ? 'selected' : ''}>ملء الإطار</option></select></label>
+                    <label class="block sm:col-span-2"><span class="block text-xs font-black text-slate-700 mb-1">كلمات العنوان المميزة</span><input id="showroomDHighlightWords" maxlength="180" value="${esc(d.highlightWords)}" oninput="showroomDesignEdited()" class="${INPUT_CLS}" placeholder="مثال: خصم، ذهبي، مجاني — افصل الكلمات بفاصلة"><span class="mt-1 block text-[10px] text-slate-500">تُبرز هذه الكلمات بلون ذهبي حتى مع إيقاف حركة ظهور الكلمات.</span></label>
+                </div>
+                <div class="grid sm:grid-cols-[1fr_auto] gap-2 items-end rounded-xl bg-slate-900 p-3">
+                    <label class="block"><span class="block text-xs font-black text-white mb-1">اسم التصميم لإعادة استخدامه</span><input id="showroomFTemplateName" maxlength="80" class="${INPUT_CLS}" placeholder="مثال: سيراميك العيد · ذهبي هادئ"></label>
+                    <button type="button" onclick="showroomSaveDesignTemplateFromForm()" class="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 hover:bg-amber-300"><i class="fa-solid fa-bookmark"></i>حفظ التصميم كقالب</button>
+                </div>
+                <div id="showroomFormPreview" class="showroom-form-preview"></div>
+            </section>`;
+        }
+
         function showroomOpenForm(editId = '') {
             if (!showroomCanManage()) return toast('ليس لديك صلاحية إدارة عروض المعرض', 'error');
             showroomInjectStyles();
             const cur = editId ? showroomOffers.find(x => x.id === editId) : null;
             if (editId && !cur) return toast('العرض غير موجود', 'error');
+            showroomEnsureDepartmentsSubscribed();
+            showroomEnsureTemplatesSubscribed();
             showroomPendingImage = null;
             showroomEditingId = cur?.id || '';
             const template = cur?.template || 'product';
+            const departmentKey = cur?.departmentKey || showroomInferDepartment(template);
+            showroomFormPresetId = cur?.design?.presetId || showroomDefaultDesign(departmentKey).presetId;
             const start = cur?.startDate || todayISO();
             const end = cur?.endDate || addDays(todayISO(), 7) || todayISO();
             openModal({
                 title: cur ? 'تعديل عرض المعرض' : 'إضافة عرض جديد للمعرض',
-                size: 'lg',
+                size: 'xl',
                 submitText: cur ? 'حفظ التعديلات' : 'حفظ العرض',
                 onSubmit: fd => showroomSaveForm(cur?.id || '', fd),
-                onOpen: () => setTimeout(showroomUpdateFormPreview, 30),
-                body: `<div class="space-y-4 max-h-[68vh] overflow-y-auto pe-1">
+                onOpen: () => setTimeout(() => {
+                    if (el('showroomFTemplate')) el('showroomFTemplate').dataset.lastValue = template;
+                    showroomUpdateDepartmentSelect(departmentKey);
+                    showroomToggleCustomDepartment();
+                    showroomUpdatePresetOptions(departmentKey, showroomFormPresetId);
+                    showroomApplyDesignToForm(cur?.design || showroomDefaultDesign(departmentKey), showroomFormPresetId);
+                    showroomUpdateFormPreview();
+                }, 30),
+                body: `<div class="space-y-4 max-h-[78vh] overflow-y-auto pe-1">
                     <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900"><b><i class="fa-solid fa-wand-magic-sparkles me-1"></i>قالب متحرك + صورة اختيارية:</b> اختر شكلاً جاهزاً ثم أضف صورة المنتج إن رغبت؛ كل عرض له مدة وتاريخ بداية ونهاية.</div>
                     <div class="grid sm:grid-cols-2 gap-3">
                         <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">القالب الجرافيكي *</span><select id="showroomFTemplate" name="template" onchange="showroomTemplateChanged()" class="${INPUT_CLS}">${SHOWROOM_TEMPLATES.map(([key, label]) => `<option value="${key}" ${template === key ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
@@ -31978,6 +32410,7 @@
                     <div id="showroomThresholdFields" class="${template === 'threshold' ? '' : 'hidden'} rounded-xl border border-rose-200 bg-rose-50 p-3">
                         <label class="block"><span class="block text-xs font-black text-rose-900 mb-1">حدّ المشتريات الظاهر على الشاشة (ج.م)</span><input id="showroomFThreshold" name="thresholdAmount" type="number" min="1" max="999999999" step="1" value="${Number(cur?.thresholdAmount) || 50000}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" dir="ltr"><span class="block mt-1 text-[11px] text-rose-800">سيظهر كرسالة ترويجية فقط؛ لا يوجد أي ربط أو احتساب مع الفواتير.</span></label>
                     </div>
+                    ${showroomDesignEditorMarkup(cur, departmentKey)}
                     <div class="grid sm:grid-cols-3 gap-3">
                         <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">بداية العرض *</span><input name="startDate" type="date" required value="${esc(start)}" class="${INPUT_CLS}"></label>
                         <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">نهاية العرض *</span><input name="endDate" type="date" required value="${esc(end)}" class="${INPUT_CLS}"></label>
@@ -32003,13 +32436,22 @@
                             <label class="flex items-start gap-2 text-xs font-bold text-slate-700"><input name="pinned" type="checkbox" ${cur?.pinned ? 'checked' : ''} class="w-4 h-4 mt-0.5 accent-amber-600"><span><b>تثبيت هذا العرض على الشاشة</b><small class="block mt-0.5 font-medium text-slate-500">سيوقف التدوير ويخفي تثبيت أي عرض آخر.</small></span></label>
                         </div>
                     </div>
-                    <div><div class="text-[11px] font-black text-slate-500 mb-1">معاينة القالب</div><div id="showroomFormPreview" class="showroom-form-preview"></div></div>
                 </div>`
             });
         }
 
         function showroomTemplateChanged() {
-            const t = el('showroomFTemplate')?.value || 'product';
+            const templateSelect = el('showroomFTemplate');
+            const t = templateSelect?.value || 'product';
+            const previousTemplate = templateSelect?.dataset.lastValue || t;
+            const departmentSelect = el('showroomFDepartment');
+            const previousDefault = showroomInferDepartment(previousTemplate);
+            const nextDefault = showroomInferDepartment(t);
+            if (departmentSelect && departmentSelect.value === previousDefault && nextDefault !== previousDefault) {
+                departmentSelect.value = nextDefault;
+                showroomDepartmentChanged();
+            }
+            if (templateSelect) templateSelect.dataset.lastValue = t;
             el('showroomThresholdFields')?.classList.toggle('hidden', t !== 'threshold');
             const title = el('showroomFTitle');
             if (title && !title.dataset.edited) title.value = showroomTemplateDefaultTitle(t);
@@ -32027,8 +32469,13 @@
             const textEffect = SHOWROOM_TEXT_EFFECTS.some(x => x[0] === el('showroomFTextEffect')?.value) ? el('showroomFTextEffect').value : 'words';
             const presentation = SHOWROOM_LAYOUTS.some(x => x[0] === el('showroomFLayout')?.value) ? el('showroomFLayout').value : 'cinematic';
             const speed = SHOWROOM_SPEEDS.some(x => x[0] === el('showroomFSpeed')?.value) ? el('showroomFSpeed').value : 'normal';
+            const departmentKey = el('showroomFDepartment')?.value || 'ceramic';
+            const departmentLabel = departmentKey === 'custom'
+                ? String(el('showroomFDepartmentLabel')?.value || '').trim() || 'قسم مخصص'
+                : showroomDepartmentLabel({ departmentKey });
+            const design = showroomReadDesignFromForm(departmentKey);
             const offer = {
-                template,
+                template, departmentKey, departmentLabel, design,
                 title: (el('showroomFTitle')?.value || '').trim() || showroomTemplateDefaultTitle(template),
                 badge: (el('showroomFBadge')?.value || '').trim(),
                 image: typeof showroomPendingImage === 'string' ? showroomPendingImage : (showroomPendingImage === '' ? '' : (showroomOffers.find(x => x.id === showroomEditingId)?.image || '')),
@@ -32045,10 +32492,17 @@
             const celebrationLabel = SHOWROOM_CELEBRATIONS.find(x => x[0] === celebration)?.[1] || 'قصاصات ورقية متساقطة';
             const textLabel = SHOWROOM_TEXT_EFFECTS.find(x => x[0] === textEffect)?.[1] || 'الكلمات تظهر واحدة تلو الأخرى';
             const layoutLabel = SHOWROOM_LAYOUTS.find(x => x[0] === presentation)?.[1] || 'سينمائي مقسوم';
+            const previewDesignStyle = showroomDesignStyle(design, departmentKey);
+            const previewImage = offer.image
+                ? `<span class="showroom-preview-visual"><img src="${esc(offer.image)}" alt="" style="object-fit:${design.imageFit}"></span>`
+                : `<span class="showroom-preview-visual showroom-preview-placeholder"><i class="fa-solid ${showroomTemplateInfo(template)[2]}"></i></span>`;
+            const previewBadge = offer.badge || departmentLabel;
+            const previewPerks = [offer.discountText, offer.giftText, offer.priceText].filter(Boolean).map(x => `<span class="showroom-perk">${esc(x)}</span>`).join('');
             host.innerHTML = `<div class="showroom-effect-preview" data-layout="${esc(presentation)}">
                 <div class="showroom-celebration" data-style="${esc(celebration)}" data-intensity="${esc(intensity)}" aria-hidden="true">${showroomParticlesHtml(celebration, intensity, previewCount)}</div>
-                <div id="showroomPreviewCard" class="showroom-preview-card showroom-play" data-entry="${esc(entryEffect)}" data-card-motion="${esc(cardMotion)}" style="--showroom-entry-duration:${entryDuration}s;--showroom-idle-duration:${showroomIdleDuration(speed)}s;--showroom-text-duration:.85s">
-                    <div class="showroom-copy">${showroomTextMarkup(offer.title, 'h1', textEffect)}${showroomTextMarkup(body, 'p', textEffect)}</div>
+                <div id="showroomPreviewCard" class="showroom-preview-card showroom-play" data-template="${esc(template)}" data-department="${esc(departmentKey)}" data-entry="${esc(entryEffect)}" data-card-motion="${esc(cardMotion)}" data-text-align="${esc(design.textAlign)}" data-visual-side="${esc(design.visualSide)}" data-image-fit="${esc(design.imageFit)}" style="${esc(previewDesignStyle + ';--showroom-entry-duration:' + entryDuration + 's;--showroom-idle-duration:' + showroomIdleDuration(speed) + 's;--showroom-text-duration:.85s')}" dir="rtl">
+                    <div class="showroom-copy"><span class="showroom-badge"><i class="fa-solid ${showroomTemplateInfo(template)[2]}"></i>${esc(previewBadge)}</span>${showroomTextMarkup(offer.title, 'h1', textEffect, design)}${showroomTextMarkup(body, 'p', textEffect, design)}${previewPerks ? `<div class="showroom-perks">${previewPerks}</div>` : ''}</div>
+                    ${previewImage}
                 </div>
                 <button type="button" class="showroom-preview-replay" onclick="showroomReplayPreview()"><i class="fa-solid fa-rotate-right me-1"></i>إعادة معاينة الحركة</button>
             </div>
@@ -32093,6 +32547,11 @@
             const title = String(fd.get('title') || '').trim();
             const body = String(fd.get('body') || '').trim();
             const template = String(fd.get('template') || 'product');
+            const departmentKey = String(fd.get('departmentKey') || el('showroomFDepartment')?.value || showroomInferDepartment(template));
+            const departmentLabel = departmentKey === 'custom'
+                ? String(fd.get('departmentLabel') || '').trim().slice(0, 80)
+                : String(showroomDepartmentLabel({ departmentKey, departmentLabel: showroomDepartmentInfo(departmentKey)[1] }) || '').slice(0, 80);
+            const design = showroomReadDesignFromForm(departmentKey);
             const startDate = String(fd.get('startDate') || '').trim();
             const endDate = String(fd.get('endDate') || '').trim();
             const durationSec = Number(fd.get('durationSec'));
@@ -32107,6 +32566,8 @@
             const thresholdAmount = Math.round(Number(fd.get('thresholdAmount')) || 50000);
             if (!title) { toast('اكتب عنوان العرض', 'error'); return false; }
             if (!SHOWROOM_TEMPLATES.some(x => x[0] === template)) { toast('اختر قالباً صحيحاً', 'error'); return false; }
+            if (!showroomDepartmentKnown(departmentKey)) { toast('اختر قسماً مسجلاً للعرض', 'error'); return false; }
+            if (departmentKey === 'custom' && !departmentLabel) { toast('اكتب اسم القسم المخصص', 'error'); return false; }
             if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || !parseISODate(startDate, false) || !parseISODate(endDate, false)) { toast('حدد تاريخ بداية ونهاية صحيحين', 'error'); return false; }
             if (endDate < startDate) { toast('تاريخ نهاية العرض يجب ألا يسبق تاريخ بدايته', 'error'); return false; }
             if (!SHOWROOM_DURATIONS.includes(durationSec)) { toast('اختر مدة عرض صحيحة', 'error'); return false; }
@@ -32139,6 +32600,9 @@
             const data = {
                 id,
                 template,
+                departmentKey,
+                departmentLabel,
+                design,
                 title: title.slice(0, 160),
                 body: body.slice(0, 500),
                 badge: String(fd.get('badge') || '').trim().slice(0, 60),
@@ -38439,5 +38903,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a64389006acce229',t:'MTc5NjMxMTAxNA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a64389006acce229',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a643b22e6d73a470',t:'MTc5NjMxMjcwMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a643b22e6d73a470',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
