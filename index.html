@@ -2646,6 +2646,8 @@
             debtStop(); debtStart();
             if (typeof claimsStop === 'function') { claimsStop(); claimsStart(); }
             if (typeof recStop === 'function') { recStop(); recStart(); }
+            // Load only the directory used by the visitor's accompanying-rep selector.
+            if (typeof syncReceptionRepDirectoryListener === 'function') syncReceptionRepDirectoryListener();
             if (typeof hrStop === 'function') { hrStop(); hrStart(); }
             debtPopupCfgStop(); debtPopupCfgStart();
             storageCfgStop(); storageCfgStart();
@@ -8657,6 +8659,56 @@
             }
         }
 
+        // Reception roles need only rep IDs/names for visit assignment and filtering; never open customer-order listeners.
+        // Accounts with reception.ownRep stay scoped to their own linked representative.
+        function syncReceptionRepDirectoryListener() {
+            if (!fbCache || !fbUser) return;
+            if (canCust('view')) {
+                recRepDirectory = [];
+                recRepDirectoryLoaded = true;
+                return; // Customer Orders already supplies the permitted rep list.
+            }
+            const canAssignRep = (typeof recCanCreate === 'function' && recCanCreate())
+                || (typeof recCanManage === 'function' && recCanManage());
+            recRepDirectory = [];
+            recRepDirectoryLoaded = !canAssignRep;
+            if (!canAssignRep) return;
+
+            const applyDirectory = snap => {
+                const docs = snap && Array.isArray(snap.docs) ? snap.docs : [];
+                recRepDirectory = docs.map(d => {
+                    const data = d && typeof d.data === 'function' ? d.data() : {};
+                    return { id: String(d && d.id || ''), name: String(data && data.name || '').trim() };
+                }).filter(r => r.id && r.name)
+                    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+                recRepDirectoryLoaded = true;
+            };
+            const applyOwnRep = (repId, snap) => {
+                const data = snap && snap.exists && typeof snap.data === 'function' ? snap.data() : null;
+                recRepDirectory = data && String(data.name || '').trim()
+                    ? [{ id: String(repId), name: String(data.name).trim() }]
+                    : [];
+                recRepDirectoryLoaded = true;
+            };
+            const onErr = err => {
+                recRepDirectory = [];
+                recRepDirectoryLoaded = true;
+                if (err && (err.code === 'permission-denied' || /permission_denied/i.test(String(err.message || '')))) {
+                    toast('تعذر تحميل قائمة المندوبين. يحتاج حساب الاستقبال لصلاحية قراءة دليل المندوبين من قواعد Firebase.', 'error', null, 6500);
+                }
+                onListenError('receptionRepDirectory', err);
+            };
+
+            if (typeof recOwnRepOnly === 'function' && recOwnRepOnly()) {
+                const repId = typeof visibleRepId === 'function' ? visibleRepId() : '';
+                if (!repId) { recRepDirectoryLoaded = true; return; }
+                fbScopedUnsubs.push(fbDb.collection('custReps').doc(repId).onSnapshot(snap => applyOwnRep(repId, snap), onErr));
+                return;
+            }
+
+            fbScopedUnsubs.push(fbDb.collection('custReps').onSnapshot(applyDirectory, onErr));
+        }
+
         // the rep whose orders are open after his PIN was checked on the server ('' = none chosen)
         let custRepView = '';
         function repBannerHtml() {
@@ -14081,6 +14133,8 @@
         ];
 
         let receptionVisits = [];
+        let recRepDirectory = []; // id/name only; used only by the visitor's accompanying-rep selector.
+        let recRepDirectoryLoaded = false;
         let recStarted = false;
         let recPermDenied = false;
         let recUnsub = null;
@@ -14145,6 +14199,8 @@
             recStarted = false;
             recPermDenied = false;
             receptionVisits = [];
+            recRepDirectory = [];
+            recRepDirectoryLoaded = false;
         }
 
         function recNormalizePhone(raw) {
@@ -14607,7 +14663,15 @@
             const existing = id ? receptionVisits.find(x => x.id === id) : null;
             if (existing && !recCanManageVisit(existing)) return toast('ليس لديك صلاحية تعديل الزيارة', 'error');
             if (!existing && !recCanCreate()) return toast('ليس لديك صلاحية تسجيل زائر جديد', 'error');
-            const myRep = typeof currentRepRecord === 'function' ? currentRepRecord() : null;
+            const formRepSource = canCust('view') ? (appData?.custReps || []) : recRepDirectory;
+            const reps = [...formRepSource].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+            const myUser = currentUser();
+            const myRep = (typeof currentRepRecord === 'function' ? currentRepRecord() : null)
+                || reps.find(r => r.id === currentRepId())
+                || (myUser && isRepRoleDef(appData.roles[myUser.roleId])
+                    ? reps.find(r => custRepNameKey(r.name) === custRepNameKey(myUser.name))
+                    : null);
+            if (!canCust('view') && !recRepDirectoryLoaded) return toast('جاري تحميل قائمة المندوبين، حاول مرة أخرى بعد لحظة', 'info');
             const v = existing || {
                 visitDate: todayISO(), customerName: '', phone: '', visitorType: REC_VISITOR_TYPES[0],
                 source: REC_SOURCES[0], interests: ['سيراميك أرضيات'], requestedDetails: '',
@@ -14615,7 +14679,6 @@
                 status: 'in_showroom', purchaseAmt: 0, invoiceNo: '', lossReason: '', missedProduct: '',
                 nextFollowUp: addDays(todayISO(), 3), notes: ''
             };
-            const reps = [...(appData?.custReps || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
             const selInts = new Set(Array.isArray(v.interests) ? v.interests : []);
             const lockRepSelect = !!(myRep && recOwnRepOnly());
             const allowOutcomeInModal = existing ? recCanOutcomeVisit(existing) : recCanOutcome();
@@ -37349,5 +37412,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a63bcd200cb9c6a5',t:'MTc5NjIyOTkxOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a63bcd200cb9c6a5',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6427968aa9e7154',t:'MTc5NjI5OTg5MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6427968aa9e7154',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
