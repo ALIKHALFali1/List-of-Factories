@@ -1077,6 +1077,10 @@
                 ['hr.settings', 'تعديل سياسات وقواعد HR (قواعد التأخير للأقسام، معامل الغياب، أنواع الإجازات والطلبات)'],
                 ['hr.delete', 'حذف ملفات الموظفين أو الحركات أو السلف (السجل الزمني محمي ولا يُحذف أبداً)']
             ] },
+            { title: 'عروض المعرض', items: [
+                ['showroomOffers.view', 'عرض إدارة عروض المعرض وشاشة العرض الموجهة للزوار'],
+                ['showroomOffers.manage', 'إضافة وتعديل وتثبيت وحذف عروض المعرض ورفع صورها']
+            ] },
             { title: 'البيانات والإعلانات العامة', items: [
                 ['announcements.manage', 'إضافة وتعديل البيانات والإعلانات العامة وتحديد الأدوار المستهدفة وعرض تقارير الموافقات والاعتراضات']
             ] },
@@ -1106,6 +1110,7 @@
             reception: { title: 'خدمة العملاء / استقبال الزوار', icon: 'fa-door-open', perm: 'reception.view' },
             hr: { title: 'شؤون الموظفين والرواتب (HR)', icon: 'fa-id-card-clip', perm: 'hr.self' },
             announcements: { title: 'البيانات والإعلانات', icon: 'fa-bullhorn', perm: null },
+            offers: { title: 'عروض المعرض', icon: 'fa-tags', perm: 'showroomOffers.view' },
             chat: { title: 'المحادثات', icon: 'fa-comments', perm: 'chat.use' },
             complaints: { title: 'الشكاوي والتقييم', icon: 'fa-clipboard-check', perm: 'complaints.file' },
             expenses: { title: 'المصروفات وأذونات الصرف', icon: 'fa-money-bill-wave', perm: 'expenses.request' },
@@ -1115,7 +1120,7 @@
             shipping: { title: 'الشحن والنقل', icon: 'fa-truck', perm: 'shipping.view' },
             settings: { title: 'الإعدادات', icon: 'fa-gear', perm: 'settings.manage', alt: 'backup.manage' }
         };
-        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'claims', 'reception', 'hr', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
+        const ROUTE_ORDER = ['home', 'dashboard', 'companies', 'lists', 'checks', 'orders', 'customers', 'debts', 'claims', 'reception', 'offers', 'hr', 'announcements', 'chat', 'complaints', 'expenses', 'finance', 'shipping', 'logs', 'users', 'settings'];
 
         // ============ STATE ============
         let appData = null;
@@ -2690,6 +2695,7 @@
             debtPopupCfgStop();
             storageCfgStop();
             annStop();
+            if (typeof showroomStop === 'function') showroomStop();
             if (typeof finStop === 'function') finStop();
             appLiveUrlStop();
             if (_cacheBurstTimer) { clearTimeout(_cacheBurstTimer); _cacheBurstTimer = null; }
@@ -4885,6 +4891,7 @@
             if (name === 'hr') return typeof hrCanAccess === 'function' ? hrCanAccess() : (can('hr.self') || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
+            if (name === 'offers') return can('showroomOffers.view') || can('showroomOffers.manage');
             if (name === 'logs') return can('logs.view') || canViewAllLogs();
             if (name === 'settings') return true;   // every signed-in user; each card checks its own permission
             const r = ROUTES[name];
@@ -5199,6 +5206,9 @@
             }
             ensureHomePersonalPerm();
             if (!(parseRoute().name === 'shipping' && parseRoute().param === 'screen')) shipLeaveScreen();
+            const currentPageRoute = parseRoute();
+            if (!(currentPageRoute.name === 'offers' && currentPageRoute.param === 'screen')) showroomStopScreen();
+            if (currentPageRoute.name !== 'offers') showroomStop();
             if (parseRoute().name !== 'finance') {
                 if (typeof finPrevRoute !== 'undefined') finPrevRoute = location.hash || '#/home';
                 if (typeof finOnLeaveRoute === 'function') finOnLeaveRoute();
@@ -31211,6 +31221,734 @@
             };
         }
 
+        // ================== عروض المعرض وشاشة الزوار ==================
+        // مستقلة تماماً عن صفحة الإعلانات الداخلية وعن بيانات الفواتير.
+        const SHOWROOM_TEMPLATES = [
+            ['black-friday', 'البلاك فرايدي الذهبي', 'fa-gift'],
+            ['shipping', 'الشحن والنقل', 'fa-truck-fast'],
+            ['product', 'منتج / سيراميك', 'fa-border-all'],
+            ['threshold', 'حدّ المشتريات (إعلان بصري فقط)', 'fa-receipt'],
+            ['custom', 'تصميم بصورة مرفوعة', 'fa-image']
+        ];
+        const SHOWROOM_DURATIONS = [5, 8, 10, 15, 20, 30];
+        let showroomOffers = [];
+        let showroomStarted = false;
+        let showroomListUnsub = null;
+        let showroomOffersLoaded = false;
+        let showroomLoadError = '';
+        let showroomFilter = 'all';
+        let showroomPendingImage = null; // null = لم يتغير، '' = إزالة، data URL = صورة جديدة
+        let showroomEditingId = '';
+        let showroomScreenTimer = null;
+        let showroomClockTimer = null;
+        let showroomCurrentId = '';
+        let showroomLastDisplayDate = '';
+
+        const showroomCanView = () => isSystemAdmin() || can('showroomOffers.view') || can('showroomOffers.manage');
+        const showroomCanManage = () => isSystemAdmin() || can('showroomOffers.manage');
+        const showroomTemplateInfo = key => SHOWROOM_TEMPLATES.find(x => x[0] === key) || SHOWROOM_TEMPLATES[2];
+        const showroomTemplateLabel = key => showroomTemplateInfo(key)[1];
+        const showroomTemplateDefaultTitle = key => ({
+            'black-friday': 'البلاك فرايدي — عروض لا تفوّت',
+            shipping: 'الشحن علينا… والفرصة عليك!',
+            product: 'جدّد بيتك مع تشكيلتنا الجديدة',
+            threshold: 'عرض خاص على مشترياتك الكبيرة',
+            custom: 'عرض مميز من معرض الرحمة'
+        }[key] || 'عرض مميز من معرض الرحمة');
+        function showroomThresholdText(offer) {
+            const n = Math.max(1, Math.round(Number(offer && offer.thresholdAmount) || 50000));
+            return n.toLocaleString('ar-EG', { maximumFractionDigits: 0 }) + ' ج.م';
+        }
+        function showroomOfferStatus(offer) {
+            if (!offer || offer.active === false) return 'paused';
+            const today = todayISO();
+            if (offer.startDate && offer.startDate > today) return 'scheduled';
+            if (offer.endDate && offer.endDate < today) return 'expired';
+            return 'active';
+        }
+        function showroomActiveOffers() {
+            const list = showroomOffers.filter(o => showroomOfferStatus(o) === 'active').sort((a, b) =>
+                ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) ||
+                String(a.startDate || '').localeCompare(String(b.startDate || '')) ||
+                String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
+            );
+            const pinned = list.find(o => o.pinned);
+            return pinned ? [pinned] : list;
+        }
+        function showroomArg(id) { return esc(JSON.stringify(String(id || ''))); }
+
+        function showroomNormalizeOffer(id, raw) {
+            const o = raw && typeof raw === 'object' ? raw : {};
+            const allowed = SHOWROOM_TEMPLATES.some(x => x[0] === o.template);
+            return {
+                ...o,
+                id: String(o.id || id || ''),
+                template: allowed ? o.template : 'custom',
+                title: String(o.title || '').slice(0, 160),
+                body: String(o.body || '').slice(0, 500),
+                badge: String(o.badge || '').slice(0, 60),
+                discountText: String(o.discountText || '').slice(0, 60),
+                giftText: String(o.giftText || '').slice(0, 120),
+                priceText: String(o.priceText || '').slice(0, 60),
+                thresholdAmount: Math.max(1, Math.round(Number(o.thresholdAmount) || 50000)),
+                startDate: String(o.startDate || ''),
+                endDate: String(o.endDate || ''),
+                durationSec: SHOWROOM_DURATIONS.includes(Number(o.durationSec)) ? Number(o.durationSec) : 8,
+                image: String(o.image || ''),
+                storagePath: String(o.storagePath || ''),
+                active: o.active !== false,
+                pinned: o.pinned === true
+            };
+        }
+
+        function showroomEnsureSubscribed() {
+            if (showroomStarted || !rtdb || !fbUser || !showroomCanView()) return;
+            showroomStarted = true;
+            showroomOffersLoaded = false;
+            showroomLoadError = '';
+            const ref = rtdb.ref('showroomOffers');
+            const cb = snap => {
+                const val = snap.val() || {};
+                showroomOffers = Object.entries(val)
+                    .filter(([, v]) => v && typeof v === 'object')
+                    .map(([id, v]) => showroomNormalizeOffer(id, v))
+                    .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+                showroomOffersLoaded = true;
+                showroomLoadError = '';
+                if (parseRoute().name !== 'offers') return;
+                if (parseRoute().param === 'screen') showroomRenderDisplay();
+                else showroomRepaintManager();
+            };
+            ref.on('value', cb, err => {
+                showroomOffersLoaded = true;
+                showroomLoadError = (err && err.code === 'PERMISSION_DENIED')
+                    ? 'غير مسموح بقراءة عروض المعرض. راجع صلاحية عروض المعرض وقواعد قاعدة البيانات.'
+                    : 'تعذر تحميل عروض المعرض. تحقق من الاتصال وقواعد قاعدة البيانات.';
+                if (parseRoute().name === 'offers' && parseRoute().param === 'screen') showroomRenderDisplay();
+                else showroomRepaintManager();
+                console.warn('showroomOffers listener', err && err.code);
+            });
+            showroomListUnsub = () => { try { ref.off('value', cb); } catch (e) { /* noop */ } };
+        }
+
+        function showroomStopScreen() {
+            clearTimeout(showroomScreenTimer); showroomScreenTimer = null;
+            clearInterval(showroomClockTimer); showroomClockTimer = null;
+            showroomCurrentId = '';
+            showroomLastDisplayDate = '';
+            document.body.classList.remove('showroom-screen-on');
+            if (document.fullscreenElement) {
+                try { document.exitFullscreen(); } catch (e) { /* browser may block this */ }
+            }
+        }
+
+        function showroomStop() {
+            if (showroomListUnsub) { try { showroomListUnsub(); } catch (e) { /* noop */ } showroomListUnsub = null; }
+            showroomStarted = false;
+            showroomOffersLoaded = false;
+            showroomLoadError = '';
+            showroomOffers = [];
+            showroomPendingImage = null;
+            showroomStopScreen();
+        }
+
+        function showroomInjectStyles() {
+            if (document.getElementById('showroomStyles')) return;
+            const st = document.createElement('style');
+            st.id = 'showroomStyles';
+            st.textContent = `
+                body.showroom-screen-on::after { animation:none; }
+                .showroom-screen { position:fixed; inset:0; z-index:58; display:flex; flex-direction:column; overflow:hidden; isolation:isolate; padding:clamp(1rem,2.1vw,2.5rem); color:#fff; direction:rtl; background:radial-gradient(ellipse at 78% 15%,rgba(36,85,114,.42),transparent 34%),radial-gradient(ellipse at 13% 82%,rgba(145,92,25,.18),transparent 34%),linear-gradient(135deg,#07111f,#101b2c 53%,#080d16); }
+                .showroom-screen::before { content:''; position:absolute; inset:0; z-index:-1; opacity:.2; background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px); background-size:42px 42px; mask-image:radial-gradient(ellipse at center,#000 15%,transparent 80%); }
+                .showroom-screen::after { content:''; position:absolute; z-index:-1; width:50vw; height:50vw; border-radius:50%; right:-20vw; top:-25vw; background:radial-gradient(circle,rgba(245,158,11,.16),transparent 66%); filter:blur(10px); animation:showroomGlow 15s ease-in-out infinite alternate; }
+                @keyframes showroomGlow { to { transform:translate(-9vw,8vh) scale(1.12); opacity:.65; } }
+                .showroom-hud { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex:0 0 auto; z-index:5; }
+                .showroom-brand { display:flex; align-items:center; gap:.8rem; min-width:0; }
+                .showroom-brand-mark { width:clamp(2.8rem,4.4vw,4.2rem); height:clamp(2.8rem,4.4vw,4.2rem); flex:none; display:grid; place-items:center; border-radius:1.2rem; border:1px solid rgba(255,255,255,.15); background:linear-gradient(145deg,rgba(255,255,255,.15),rgba(255,255,255,.035)); box-shadow:0 10px 35px rgba(0,0,0,.25); overflow:hidden; }
+                .showroom-brand-mark img { width:100%; height:100%; object-fit:contain; padding:.28rem; }
+                .showroom-brand-copy b { display:block; font-size:clamp(1rem,1.8vw,1.55rem); font-weight:950; letter-spacing:.01em; }
+                .showroom-brand-copy span { display:block; margin-top:.15rem; color:rgba(226,232,240,.7); font-size:clamp(.65rem,.95vw,.82rem); font-weight:700; }
+                .showroom-screen-tools { display:flex; align-items:center; gap:.55rem; }
+                .showroom-screen-tools button { display:inline-flex; align-items:center; gap:.5rem; border:1px solid rgba(255,255,255,.17); border-radius:.9rem; padding:.65rem .9rem; color:#f8fafc; font-size:clamp(.7rem,.95vw,.9rem); font-weight:900; background:rgba(15,23,42,.6); cursor:pointer; backdrop-filter:blur(8px); transition:background .2s,transform .2s; }
+                .showroom-screen-tools button:hover { background:rgba(255,255,255,.14); transform:translateY(-1px); }
+                .showroom-stage { position:relative; flex:1; min-height:0; width:100%; }
+                .showroom-slide { --showroom-accent:#f4c766; position:absolute; inset:.8rem 0 2.25rem; display:grid; grid-template-columns:minmax(0,1.05fr) minmax(260px,.95fr); align-items:center; gap:clamp(1rem,4vw,4.6rem); padding:clamp(1rem,3vw,3rem); border:1px solid rgba(255,255,255,.10); border-radius:clamp(1.3rem,3vw,2.8rem); overflow:hidden; background:radial-gradient(ellipse at 8% 90%,rgba(255,255,255,.07),transparent 37%),linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,.018)); box-shadow:0 36px 100px rgba(0,0,0,.3),inset 0 1px rgba(255,255,255,.12); animation:showroomEnter .8s cubic-bezier(.2,.8,.2,1) both; }
+                .showroom-slide::before { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 87% 25%,color-mix(in srgb,var(--showroom-accent) 21%,transparent),transparent 30%); opacity:.82; }
+                .showroom-slide::after { content:''; position:absolute; width:34rem; height:34rem; border-radius:50%; border:1px solid color-mix(in srgb,var(--showroom-accent) 20%,transparent); right:40%; top:50%; transform:translate(50%,-50%); pointer-events:none; box-shadow:0 0 0 2.4rem color-mix(in srgb,var(--showroom-accent) 4%,transparent),0 0 0 5.5rem color-mix(in srgb,var(--showroom-accent) 3%,transparent); }
+                @keyframes showroomEnter { from { opacity:0; transform:translateY(1.1rem) scale(.985); filter:blur(4px); } to { opacity:1; transform:none; filter:none; } }
+                .showroom-slide[data-template="black-friday"] { --showroom-accent:#ffd36c; background:radial-gradient(ellipse at 75% 50%,rgba(213,151,43,.23),transparent 38%),linear-gradient(125deg,#11100d,#1d1a13 54%,#080b11); }
+                .showroom-slide[data-template="shipping"] { --showroom-accent:#7dd3fc; background:radial-gradient(ellipse at 20% 85%,rgba(14,165,233,.22),transparent 38%),linear-gradient(125deg,#061521,#0b2330 54%,#0a101a); }
+                .showroom-slide[data-template="product"] { --showroom-accent:#a7f3d0; background:radial-gradient(ellipse at 78% 47%,rgba(16,185,129,.18),transparent 40%),linear-gradient(125deg,#071912,#10261f 55%,#0a1018); }
+                .showroom-slide[data-template="threshold"] { --showroom-accent:#fda4af; background:radial-gradient(ellipse at 78% 40%,rgba(225,29,72,.24),transparent 38%),linear-gradient(125deg,#200b18,#2a1020 56%,#11101c); }
+                .showroom-slide[data-template="custom"] { --showroom-accent:#c4b5fd; background:radial-gradient(ellipse at 78% 45%,rgba(139,92,246,.22),transparent 40%),linear-gradient(125deg,#111024,#1b1732 56%,#0b1020); }
+                .showroom-copy,.showroom-art { position:relative; z-index:2; min-width:0; }
+                .showroom-copy { align-self:center; max-width:58rem; }
+                .showroom-badge { display:inline-flex; align-items:center; gap:.55rem; padding:.55rem .9rem; border-radius:999px; border:1px solid color-mix(in srgb,var(--showroom-accent) 52%,transparent); background:color-mix(in srgb,var(--showroom-accent) 12%,transparent); color:var(--showroom-accent); font-size:clamp(.72rem,1.1vw,1rem); font-weight:950; box-shadow:0 8px 28px color-mix(in srgb,var(--showroom-accent) 12%,transparent); }
+                .showroom-copy h1 { max-width:17ch; margin:clamp(1rem,2vw,1.6rem) 0 .7rem; font-size:clamp(2.5rem,6.5vw,6.8rem); line-height:1.05; letter-spacing:-.045em; font-weight:1000; text-wrap:balance; text-shadow:0 12px 48px rgba(0,0,0,.32); }
+                .showroom-copy p { max-width:55ch; margin:0; color:rgba(241,245,249,.82); font-size:clamp(1rem,1.75vw,1.65rem); line-height:1.65; font-weight:600; white-space:pre-line; }
+                .showroom-perks { display:flex; flex-wrap:wrap; gap:.7rem; margin-top:clamp(1.1rem,2.4vw,2rem); }
+                .showroom-perk { display:inline-flex; align-items:center; gap:.55rem; border-radius:1rem; padding:.72rem 1rem; border:1px solid rgba(255,255,255,.15); background:rgba(2,6,23,.28); color:#fff; font-size:clamp(.85rem,1.2vw,1.1rem); font-weight:900; backdrop-filter:blur(8px); }
+                .showroom-perk i { color:var(--showroom-accent); }
+                .showroom-visual { position:relative; z-index:2; min-width:0; min-height:30vh; display:grid; place-items:center; }
+                .showroom-art-photo { position:absolute; left:0; top:3%; z-index:3; width:clamp(6rem,13vw,13rem); height:clamp(6rem,13vw,13rem); padding:.38rem; border:1px solid rgba(255,255,255,.3); border-radius:1.6rem; background:rgba(15,23,42,.7); box-shadow:0 25px 55px rgba(0,0,0,.35); transform:rotate(-5deg); overflow:hidden; }
+                .showroom-art-photo img { width:100%; height:100%; border-radius:1.25rem; object-fit:cover; display:block; }
+                .showroom-medallion { position:relative; width:min(31vw, min(52vh, 430px)); min-width:220px; aspect-ratio:1; display:grid; place-items:center; border-radius:50%; padding:clamp(.6rem,1.4vw,1.2rem); background:conic-gradient(from 25deg,#6e4510,#ffe8a5,#a36e1b,#fff3c4,#7f5113,#e7b847,#fff0b1,#6e4510); box-shadow:0 18px 55px rgba(0,0,0,.52),0 0 70px rgba(245,190,72,.24),inset 0 0 0 2px rgba(255,255,255,.45); transform-style:preserve-3d; animation:showroomMedalFlip 1.25s cubic-bezier(.18,.85,.2,1) both, showroomMedalTurn 24s 1.25s linear infinite; }
+                .showroom-medallion::before { content:''; position:absolute; inset:4.2%; border:1px dashed rgba(74,45,6,.68); border-radius:50%; }
+                .showroom-medallion::after { content:''; position:absolute; inset:9%; border:1px solid rgba(255,255,255,.48); border-radius:50%; }
+                .showroom-medallion-inner { position:relative; z-index:1; width:100%; height:100%; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:#4b2e08; background:radial-gradient(circle at 30% 22%,#fff8d9,#eac15c 46%,#b27821 100%); box-shadow:inset 0 0 0 2px rgba(255,255,255,.65),inset 0 0 32px rgba(86,51,7,.24); }
+                .showroom-medallion-inner small { font-size:clamp(.65rem,1.25vw,1.1rem); letter-spacing:.22em; font-weight:1000; }
+                .showroom-medallion-inner b { margin:.16rem 0; font-family:Georgia,serif; font-size:clamp(1.7rem,4.2vw,4.2rem); line-height:.95; font-weight:1000; }
+                .showroom-medallion-inner span { margin-top:.45rem; max-width:80%; font-size:clamp(.75rem,1.35vw,1.25rem); font-weight:1000; }
+                @keyframes showroomMedalFlip { from { opacity:0; transform:perspective(900px) rotateY(-100deg) scale(.62); } 70% { opacity:1; transform:perspective(900px) rotateY(15deg) scale(1.045); } to { opacity:1; transform:perspective(900px) rotateY(0) scale(1); } }
+                @keyframes showroomMedalTurn { to { transform:perspective(900px) rotateY(360deg) rotateZ(360deg); } }
+                .showroom-product-art { position:relative; width:min(39vw,530px); height:min(55vh,500px); min-width:260px; display:grid; place-items:center; }
+                .showroom-tile { position:absolute; width:43%; aspect-ratio:.76; border-radius:1.1rem; border:1px solid rgba(255,255,255,.5); box-shadow:0 24px 50px rgba(0,0,0,.32),inset 0 1px 2px rgba(255,255,255,.8); background:linear-gradient(140deg,#f8fafc,#b8c7c2 42%,#eff6f2 44%,#8fa9a0); }
+                .showroom-tile::after { content:''; position:absolute; inset:8%; border:1px solid rgba(255,255,255,.7); border-radius:.7rem; background:linear-gradient(135deg,transparent 47%,rgba(255,255,255,.28) 49%,transparent 51%); }
+                .showroom-tile.t1 { transform:translate(-42%,-11%) rotate(-13deg); }
+                .showroom-tile.t2 { transform:translate(26%,3%) rotate(12deg); background:linear-gradient(140deg,#ead5b6,#f8f2e8 44%,#c6a57b); }
+                .showroom-tile.t3 { transform:translate(-8%,17%) rotate(2deg); background:linear-gradient(140deg,#eef2ff,#a5b4c8 47%,#f8fafc); }
+                .showroom-product-caption { position:absolute; bottom:2%; right:0; left:0; text-align:center; color:rgba(255,255,255,.85); font-size:clamp(.7rem,1vw,.9rem); font-weight:900; letter-spacing:.13em; }
+                .showroom-road-art { position:relative; width:min(43vw,570px); height:min(48vh,400px); min-width:260px; overflow:hidden; border-radius:2rem; background:linear-gradient(180deg,rgba(56,189,248,.2),rgba(15,23,42,.2) 62%,rgba(15,23,42,.75)); border:1px solid rgba(255,255,255,.12); box-shadow:0 30px 70px rgba(0,0,0,.34); }
+                .showroom-skyline { position:absolute; left:0; right:0; bottom:38%; height:46%; opacity:.56; background:linear-gradient(180deg,transparent,rgba(255,255,255,.08)),linear-gradient(90deg,transparent 4%,#314b57 4% 11%,transparent 11% 17%,#46616b 17% 28%,transparent 28% 33%,#314b57 33% 43%,transparent 43% 51%,#49616a 51% 62%,transparent 62% 68%,#334d58 68% 77%,transparent 77% 83%,#4a606a 83% 94%,transparent 94%); clip-path:polygon(0 25%,10% 25%,10% 55%,18% 55%,18% 8%,30% 8%,30% 45%,40% 45%,40% 0,51% 0,51% 48%,60% 48%,60% 18%,73% 18%,73% 42%,83% 42%,83% 10%,93% 10%,93% 34%,100% 34%,100% 100%,0 100%); }
+                .showroom-road { position:absolute; left:0; right:0; bottom:0; height:34%; background:linear-gradient(180deg,#344556,#0b1520); border-top:2px solid rgba(186,230,253,.42); }
+                .showroom-road::before { content:''; position:absolute; left:-10%; right:-10%; top:48%; height:5px; background:repeating-linear-gradient(90deg,#f8d36b 0 4rem,transparent 4rem 7rem); animation:showroomRoad .9s linear infinite; }
+                @keyframes showroomRoad { to { transform:translateX(-7rem); } }
+                .showroom-truck { position:absolute; z-index:2; width:52%; left:-60%; bottom:18%; animation:showroomDrive 7s linear infinite; filter:drop-shadow(0 16px 13px rgba(0,0,0,.35)); }
+                .showroom-truck svg { width:100%; height:auto; display:block; }
+                .showroom-wheel { transform-box:fill-box; transform-origin:center; animation:showroomWheel .65s linear infinite; }
+                @keyframes showroomDrive { 0% { transform:translateX(-5%); } 100% { transform:translateX(330%); } }
+                @keyframes showroomWheel { to { transform:rotate(360deg); } }
+                .showroom-threshold-art { position:relative; width:min(34vw,450px); min-width:250px; aspect-ratio:1; display:flex; align-items:center; justify-content:center; flex-direction:column; border-radius:2rem; border:1px solid rgba(255,255,255,.23); background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.2),transparent 35%),linear-gradient(145deg,rgba(190,24,93,.46),rgba(30,15,35,.92)); box-shadow:0 30px 70px rgba(0,0,0,.38),inset 0 0 45px rgba(255,255,255,.06); transform:rotate(-3deg); }
+                .showroom-threshold-art::before,.showroom-threshold-art::after { content:''; position:absolute; inset:1rem; border:1px solid rgba(253,164,175,.32); border-radius:1.5rem; pointer-events:none; }
+                .showroom-threshold-art::after { inset:-.7rem; border-style:dashed; opacity:.4; animation:showroomBorderSpin 30s linear infinite; }
+                @keyframes showroomBorderSpin { to { transform:rotate(360deg); } }
+                .showroom-threshold-art span { color:#fecdd3; font-size:clamp(.72rem,1.2vw,1rem); font-weight:950; }
+                .showroom-threshold-art b { color:#fff; font-size:clamp(2.2rem,5vw,5.6rem); line-height:1; margin:.5rem 0; font-weight:1000; text-shadow:0 8px 28px rgba(0,0,0,.35); }
+                .showroom-threshold-art small { color:#ffe4e6; font-size:clamp(1rem,1.8vw,1.7rem); font-weight:950; }
+                .showroom-custom-art { position:relative; width:min(40vw,520px); height:min(55vh,480px); min-width:250px; border-radius:2.2rem; display:grid; place-items:center; overflow:hidden; border:1px solid rgba(255,255,255,.22); background:radial-gradient(circle at 30% 20%,rgba(196,181,253,.24),transparent 36%),linear-gradient(135deg,#302458,#11172b 70%); box-shadow:0 30px 75px rgba(0,0,0,.4); }
+                .showroom-custom-art::before { content:''; position:absolute; inset:1rem; z-index:1; border:1px solid rgba(255,255,255,.22); border-radius:1.6rem; pointer-events:none; }
+                .showroom-custom-art img { width:100%; height:100%; object-fit:contain; padding:1.3rem; filter:drop-shadow(0 22px 24px rgba(0,0,0,.28)); }
+                .showroom-custom-art .showroom-custom-placeholder { color:rgba(255,255,255,.78); font-size:clamp(4rem,9vw,8rem); text-shadow:0 18px 45px rgba(0,0,0,.3); }
+                .showroom-threshold-note { margin-top:1rem; color:#fecdd3; font-size:clamp(.7rem,.95vw,.9rem); font-weight:800; }
+                .showroom-ticker { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex:0 0 auto; padding:.6rem .2rem 0; color:rgba(226,232,240,.7); font-size:clamp(.62rem,.85vw,.78rem); font-weight:800; }
+                .showroom-stage > .showroom-ticker { position:absolute; z-index:5; left:clamp(1rem,3vw,3rem); right:clamp(1rem,3vw,3rem); bottom:.35rem; padding:0 .2rem; }
+                .showroom-progress.is-pinned i { animation:none; transform:scaleX(1); }
+                .showroom-ticker > span { min-width:0; }
+                .showroom-slide-count { direction:ltr; white-space:nowrap; color:rgba(255,255,255,.86); }
+                .showroom-progress { flex:1; max-width:28rem; height:4px; border-radius:99px; overflow:hidden; background:rgba(255,255,255,.17); }
+                .showroom-progress i { display:block; width:100%; height:100%; background:linear-gradient(90deg,var(--showroom-accent),#fff); transform-origin:right; animation:showroomProgress var(--showroom-duration,8s) linear both; }
+                @keyframes showroomProgress { from { transform:scaleX(1); } to { transform:scaleX(0); } }
+                .showroom-empty { position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:2rem; }
+                .showroom-empty-card { max-width:42rem; padding:clamp(2rem,5vw,4rem); border-radius:2rem; border:1px solid rgba(255,255,255,.12); background:rgba(15,23,42,.55); box-shadow:0 25px 70px rgba(0,0,0,.25); backdrop-filter:blur(14px); }
+                .showroom-empty-card i { color:#fbbf24; font-size:clamp(2rem,5vw,4rem); }
+                .showroom-empty-card h2 { font-size:clamp(1.7rem,3vw,3rem); font-weight:950; margin:.8rem 0 .4rem; }
+                .showroom-empty-card p { color:rgba(226,232,240,.75); font-size:clamp(.9rem,1.3vw,1.1rem); }
+                .showroom-thumb { position:relative; height:11rem; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-end; padding:1rem; border-radius:1.1rem; color:#fff; background:linear-gradient(135deg,#111827,#334155); isolation:isolate; }
+                .showroom-thumb::before { content:''; position:absolute; inset:0; z-index:-2; opacity:.85; background:radial-gradient(circle at 80% 15%,rgba(255,255,255,.28),transparent 35%); }
+                .showroom-thumb[data-template="black-friday"] { background:linear-gradient(135deg,#11100d,#604213); }
+                .showroom-thumb[data-template="shipping"] { background:linear-gradient(135deg,#071827,#087da0); }
+                .showroom-thumb[data-template="product"] { background:linear-gradient(135deg,#052e25,#10b981); }
+                .showroom-thumb[data-template="threshold"] { background:linear-gradient(135deg,#4c0519,#be123c); }
+                .showroom-thumb[data-template="custom"] { background:linear-gradient(135deg,#21153f,#7c3aed); }
+                .showroom-thumb img { position:absolute; inset:0; z-index:-1; width:100%; height:100%; object-fit:cover; opacity:.48; }
+                .showroom-thumb i { position:absolute; top:1rem; left:1rem; font-size:3.6rem; opacity:.23; }
+                .showroom-thumb span { font-size:.68rem; font-weight:900; opacity:.8; }
+                .showroom-thumb b { font-size:1.12rem; font-weight:950; line-height:1.3; margin-top:.25rem; }
+                .showroom-form-preview { border:1px solid #e2e8f0; border-radius:1.2rem; padding:.8rem; background:#0f172a; color:#fff; overflow:hidden; }
+                .showroom-form-preview .showroom-thumb { height:10rem; }
+                @media (max-width:760px) {
+                    .showroom-screen { padding:.8rem; }
+                    .showroom-hud { gap:.5rem; }
+                    .showroom-screen-tools { gap:.3rem; }
+                    .showroom-screen-tools button { padding:.55rem .65rem; }
+                    .showroom-screen-tools button span { display:none; }
+                    .showroom-slide { inset:.45rem 0 2rem; grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(10rem,.7fr); gap:.4rem; padding:1.1rem; overflow-y:auto; }
+                    .showroom-copy { order:0; }
+                    .showroom-copy h1 { font-size:clamp(2.15rem,10vw,4rem); margin:.65rem 0 .4rem; }
+                    .showroom-copy p { font-size:clamp(.85rem,3.7vw,1.1rem); line-height:1.45; }
+                    .showroom-perks { margin-top:.7rem; gap:.4rem; }
+                    .showroom-perk { padding:.52rem .7rem; font-size:.76rem; border-radius:.75rem; }
+                    .showroom-visual { order:1; min-height:10rem; }
+                    .showroom-medallion { width:min(47vw,34vh); min-width:150px; }
+                    .showroom-product-art { width:min(75vw,330px); height:min(25vh,230px); min-width:190px; }
+                    .showroom-road-art { width:min(78vw,350px); height:min(25vh,220px); min-width:200px; }
+                    .showroom-threshold-art { width:min(48vw,33vh); min-width:180px; }
+                    .showroom-custom-art { width:min(73vw,350px); height:min(26vh,240px); min-width:200px; }
+                    .showroom-art-photo { width:5rem; height:5rem; border-radius:1rem; }
+                    .showroom-ticker { padding-top:.3rem; gap:.5rem; }
+                    .showroom-slide::after { display:none; }
+                }
+                @media (prefers-reduced-motion:reduce) {
+                    .showroom-screen *, .showroom-screen *::before, .showroom-screen *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; }
+                }
+                html[data-motion="lite"] .showroom-screen *, html[data-motion="lite"] .showroom-screen *::before, html[data-motion="lite"] .showroom-screen *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; }
+            `;
+            document.head.appendChild(st);
+        }
+
+        function showroomThumbnail(offer) {
+            const info = showroomTemplateInfo(offer.template);
+            const img = offer.image ? `<img src="${esc(offer.image)}" alt="">` : '';
+            return `<div class="showroom-thumb" data-template="${esc(offer.template)}">
+                ${img}<i class="fa-solid ${info[2]}" aria-hidden="true"></i>
+                <span>${esc(offer.badge || info[1])}</span>
+                <b>${esc(offer.title || showroomTemplateDefaultTitle(offer.template))}</b>
+            </div>`;
+        }
+
+        function showroomManagerCard(offer) {
+            const status = showroomOfferStatus(offer);
+            const states = {
+                active: ['نشط الآن', 'bg-emerald-100 text-emerald-800 border-emerald-200'],
+                scheduled: ['مجدول', 'bg-sky-100 text-sky-800 border-sky-200'],
+                expired: ['منتهي', 'bg-slate-100 text-slate-600 border-slate-200'],
+                paused: ['متوقف', 'bg-amber-100 text-amber-800 border-amber-200']
+            }[status];
+            const canManage = showroomCanManage();
+            return `<article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col min-w-0">
+                <div class="p-3">${showroomThumbnail(offer)}</div>
+                <div class="px-4 pb-4 flex-1 flex flex-col gap-3">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-black ${states[1]}"><i class="fa-solid ${status === 'active' ? 'fa-circle-check' : status === 'scheduled' ? 'fa-calendar-check' : status === 'paused' ? 'fa-pause' : 'fa-clock'}"></i>${states[0]}</span>
+                        <span class="text-[11px] text-slate-500 font-bold"><i class="fa-solid ${showroomTemplateInfo(offer.template)[2]} me-1"></i>${esc(showroomTemplateLabel(offer.template))}</span>
+                    </div>
+                    <p class="text-sm text-slate-600 line-clamp-2 min-h-10">${esc(offer.body || '—')}</p>
+                    <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-500 font-bold">
+                        <span><i class="fa-regular fa-calendar me-1 text-brand-600"></i>${esc(fmtDateAr(offer.startDate) || offer.startDate || '—')}</span>
+                        <span><i class="fa-solid fa-hourglass-half me-1 text-amber-600"></i>${Number(offer.durationSec) || 8} ثوانٍ</span>
+                        <span><i class="fa-regular fa-calendar-xmark me-1 text-rose-500"></i>${esc(fmtDateAr(offer.endDate) || offer.endDate || '—')}</span>
+                        <span>${offer.pinned ? '<i class="fa-solid fa-thumbtack me-1 text-amber-500"></i>مثبّت' : '<i class="fa-solid fa-rotate me-1 text-sky-600"></i>يدور تلقائياً'}</span>
+                    </div>
+                    ${(offer.discountText || offer.giftText || offer.priceText || offer.template === 'threshold') ? `<div class="flex flex-wrap gap-1.5">${offer.discountText ? `<span class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-black">${esc(offer.discountText)}</span>` : ''}${offer.giftText ? `<span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[11px] font-bold">🎁 ${esc(offer.giftText)}</span>` : ''}${offer.priceText ? `<span class="px-2 py-1 rounded-lg bg-sky-50 text-sky-700 text-[11px] font-bold">${esc(offer.priceText)}</span>` : ''}${offer.template === 'threshold' ? `<span class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">شرط بصري فقط · ${esc(showroomThresholdText(offer))}</span>` : ''}</div>` : ''}
+                    ${canManage ? `<div class="flex flex-wrap gap-2 pt-2 border-t border-slate-100 mt-auto">
+                        <button type="button" onclick="showroomOpenForm(${showroomArg(offer.id)})" class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black"><i class="fa-solid fa-pen me-1"></i>تعديل</button>
+                        <button type="button" onclick="showroomToggleActive(${showroomArg(offer.id)})" class="px-3 py-2 rounded-lg ${offer.active === false ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700' : 'bg-amber-50 hover:bg-amber-100 text-amber-800'} text-xs font-black"><i class="fa-solid ${offer.active === false ? 'fa-play' : 'fa-pause'} me-1"></i>${offer.active === false ? 'تفعيل' : 'إيقاف'}</button>
+                        <button type="button" onclick="showroomTogglePinned(${showroomArg(offer.id)})" class="px-3 py-2 rounded-lg ${offer.pinned ? 'bg-amber-100 hover:bg-amber-200 text-amber-900' : 'bg-sky-50 hover:bg-sky-100 text-sky-800'} text-xs font-black"><i class="fa-solid fa-thumbtack me-1"></i>${offer.pinned ? 'فك التثبيت' : 'تثبيت'}</button>
+                        <button type="button" onclick="showroomDeletePrompt(${showroomArg(offer.id)})" class="px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black ms-auto"><i class="fa-solid fa-trash-can me-1"></i>حذف</button>
+                    </div>` : ''}
+                </div>
+            </article>`;
+        }
+
+        function showroomManagerHtml() {
+            const canManage = showroomCanManage();
+            const stats = {
+                total: showroomOffers.length,
+                active: showroomOffers.filter(o => showroomOfferStatus(o) === 'active').length,
+                scheduled: showroomOffers.filter(o => showroomOfferStatus(o) === 'scheduled').length,
+                inactive: showroomOffers.filter(o => ['paused', 'expired'].includes(showroomOfferStatus(o))).length
+            };
+            const filterRows = [
+                ['all', `الكل (${stats.total})`], ['active', `نشطة (${stats.active})`],
+                ['scheduled', `مجدولة (${stats.scheduled})`], ['inactive', `متوقفة / منتهية (${stats.inactive})`]
+            ];
+            let rows = showroomOffers;
+            if (showroomFilter === 'active') rows = rows.filter(o => showroomOfferStatus(o) === 'active');
+            if (showroomFilter === 'scheduled') rows = rows.filter(o => showroomOfferStatus(o) === 'scheduled');
+            if (showroomFilter === 'inactive') rows = rows.filter(o => ['paused', 'expired'].includes(showroomOfferStatus(o)));
+            const listHtml = !showroomOffersLoaded
+                ? `<div class="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500"><i class="fa-solid fa-circle-notch fa-spin text-2xl text-brand-600"></i><p class="mt-2 font-bold">جاري تحميل عروض المعرض…</p></div>`
+                : showroomLoadError
+                    ? `<div class="col-span-full rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-rose-800 font-bold"><i class="fa-solid fa-triangle-exclamation me-2"></i>${esc(showroomLoadError)}</div>`
+                    : rows.length
+                        ? rows.map(showroomManagerCard).join('')
+                        : `<div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center"><i class="fa-solid fa-tags text-4xl text-slate-300"></i><p class="mt-3 font-black text-slate-700">${showroomOffers.length ? 'لا توجد عروض في هذا التصنيف' : 'لم تتم إضافة عروض بعد'}</p><p class="mt-1 text-sm text-slate-500">${canManage ? 'ابدأ بعرض بلاك فرايدي أو الشحن أو منتج السيراميك، وأضف صورة إن رغبت.' : 'ستظهر العروض التي يضيفها مدير النظام هنا.'}</p></div>`;
+            return `<div class="space-y-5 sm:space-y-6">
+                <section class="relative overflow-hidden rounded-[1.5rem] sm:rounded-[2rem] bg-gradient-to-br from-slate-950 via-slate-900 to-brand-950 text-white p-5 sm:p-8 shadow-xl border border-slate-800">
+                    <div class="absolute -left-12 -top-16 w-64 h-64 rounded-full bg-amber-400/10 blur-3xl pointer-events-none"></div>
+                    <div class="relative flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+                        <div class="max-w-3xl">
+                            <span class="inline-flex items-center gap-2 rounded-full bg-amber-400/10 border border-amber-300/25 px-3 py-1 text-[11px] font-black text-amber-200"><i class="fa-solid fa-sparkles"></i> واجهة الزوار · معرض الرحمة</span>
+                            <h2 class="mt-3 text-2xl sm:text-4xl font-black leading-tight">عروض المعرض <span class="text-amber-300">بشكل يلفت النظر</span></h2>
+                            <p class="mt-2 text-sm sm:text-base text-slate-300 leading-relaxed">أنشئ عروضاً بقوالب متحركة، أضف صور المنتجات، وحدد مواعيد ومدة العرض. الشاشة تدوّر العروض تلقائياً أو تعرض إعلاناً واحداً عند تثبيته.</p>
+                            <div class="mt-3 inline-flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-300/20 px-3 py-2 text-xs text-rose-100"><i class="fa-solid fa-circle-info mt-0.5"></i><span>عرض حدّ الفاتورة رسالة إعلانية فقط؛ لا يطبّق خصماً ولا يغيّر بيانات أو حسابات الفاتورة.</span></div>
+                        </div>
+                        <div class="flex flex-wrap gap-2 shrink-0">
+                            <button type="button" onclick="showroomOpenScreen()" class="px-4 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black shadow-lg"><i class="fa-solid fa-tv me-2"></i>فتح شاشة الزوار</button>
+                            ${canManage ? `<button type="button" onclick="showroomOpenForm('')" class="px-4 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-black"><i class="fa-solid fa-plus me-2"></i>إضافة عرض</button>` : ''}
+                        </div>
+                    </div>
+                </section>
+                <div class="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3">
+                    ${[
+                        ['إجمالي العروض', stats.total, 'fa-layer-group', 'text-slate-700', 'bg-slate-100'],
+                        ['نشطة الآن', stats.active, 'fa-bolt', 'text-emerald-700', 'bg-emerald-50'],
+                        ['مجدولة لاحقاً', stats.scheduled, 'fa-calendar-check', 'text-sky-700', 'bg-sky-50'],
+                        ['متوقفة / منتهية', stats.inactive, 'fa-clock', 'text-amber-700', 'bg-amber-50']
+                    ].map(([label, n, icon, color, bg]) => `<div class="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm flex items-center gap-3"><span class="w-10 h-10 rounded-xl ${bg} ${color} flex items-center justify-center"><i class="fa-solid ${icon}"></i></span><div><div class="text-[11px] sm:text-xs font-bold text-slate-500">${label}</div><div class="text-xl sm:text-2xl font-black ${color}">${n}</div></div></div>`).join('')}
+                </div>
+                <section class="bg-white/70 rounded-2xl border border-slate-200 p-3 sm:p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div><h3 class="font-black text-slate-800"><i class="fa-solid fa-images text-brand-600 me-1"></i> مكتبة العروض</h3><p class="text-xs text-slate-500 mt-1">الترتيب تلقائي حسب موعد البداية، والمثبّت يتقدّم على بقية العروض النشطة.</p></div>
+                        <div class="flex flex-wrap gap-1.5">${filterRows.map(([key, label]) => `<button type="button" onclick="showroomSetFilter('${key}')" class="px-3 py-2 rounded-lg text-xs font-black border ${showroomFilter === key ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}">${label}</button>`).join('')}</div>
+                    </div>
+                </section>
+                <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 sm:gap-4">${listHtml}</div>
+                ${!canManage ? `<p class="text-xs text-slate-500 text-center"><i class="fa-solid fa-eye me-1"></i>لديك صلاحية المشاهدة فقط؛ إدارة الإضافة والتعديل والحذف متاحة للمخوّلين.</p>` : ''}
+            </div>`;
+        }
+
+        function showroomRepaintManager() {
+            const host = el('showroomManagerHost');
+            if (host && parseRoute().name === 'offers' && parseRoute().param !== 'screen') host.innerHTML = showroomManagerHtml();
+        }
+        function showroomSetFilter(filter) {
+            if (!['all', 'active', 'scheduled', 'inactive'].includes(filter)) return;
+            showroomFilter = filter;
+            showroomRepaintManager();
+        }
+
+        function showroomArtHtml(offer) {
+            const template = offer.template || 'product';
+            const photo = offer.image ? `<div class="showroom-art-photo"><img src="${esc(offer.image)}" alt="صورة العرض"></div>` : '';
+            if (template === 'black-friday') {
+                return `<div class="showroom-visual"><div class="showroom-medallion"><div class="showroom-medallion-inner"><small>BLACK</small><b>FRIDAY</b><span>${esc(offer.discountText || 'عروض استثنائية')}</span></div></div>${photo}</div>`;
+            }
+            if (template === 'shipping') {
+                return `<div class="showroom-visual"><div class="showroom-road-art"><div class="showroom-skyline"></div><div class="showroom-road"></div><div class="showroom-truck" aria-hidden="true"><svg viewBox="0 0 260 135"><path d="M20 27h142a10 10 0 0 1 10 10v62H20z" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="4"/><path d="M172 51h40l28 31v17h-68z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="4"/><path d="M188 59h22l16 18h-38z" fill="#082f49"/><path d="M39 48h100M39 62h100M39 76h100" stroke="#e0f2fe" stroke-width="4" opacity=".62"/><circle class="showroom-wheel" cx="69" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle class="showroom-wheel" cx="207" cy="106" r="17" fill="#0f172a" stroke="#cbd5e1" stroke-width="5"/><circle cx="69" cy="106" r="5" fill="#fbbf24"/><circle cx="207" cy="106" r="5" fill="#fbbf24"/></svg></div></div>${photo}</div>`;
+            }
+            if (template === 'product') {
+                return `<div class="showroom-visual"><div class="showroom-product-art"><div class="showroom-tile t1"></div><div class="showroom-tile t2"></div><div class="showroom-tile t3"></div><div class="showroom-product-caption">CERAMIC · PORCELAIN · HOME</div></div>${photo}</div>`;
+            }
+            if (template === 'threshold') {
+                return `<div class="showroom-visual"><div class="showroom-threshold-art"><span>خصم خاص على مشترياتك</span><b>${esc(showroomThresholdText(offer).replace(' ج.م', ''))}</b><small>ج.م</small></div>${photo}</div>`;
+            }
+            return `<div class="showroom-visual"><div class="showroom-custom-art">${offer.image ? `<img src="${esc(offer.image)}" alt="صورة العرض">` : '<div class="showroom-custom-placeholder"><i class="fa-solid fa-image"></i></div>'}</div></div>`;
+        }
+
+        function showroomOfferSlideHtml(offer, index, total) {
+            const icon = showroomTemplateInfo(offer.template)[2];
+            const duration = SHOWROOM_DURATIONS.includes(Number(offer.durationSec)) ? Number(offer.durationSec) : 8;
+            const badge = offer.badge || (offer.template === 'black-friday' ? 'BLACK FRIDAY · عرض لفترة محدودة' : showroomTemplateLabel(offer.template));
+            const perks = [
+                offer.discountText ? `<span class="showroom-perk"><i class="fa-solid fa-percent"></i>${esc(offer.discountText)}</span>` : '',
+                offer.giftText ? `<span class="showroom-perk"><i class="fa-solid fa-gift"></i>${esc(offer.giftText)}</span>` : '',
+                offer.priceText ? `<span class="showroom-perk"><i class="fa-solid fa-tag"></i>${esc(offer.priceText)}</span>` : ''
+            ].filter(Boolean).join('');
+            const title = offer.title || showroomTemplateDefaultTitle(offer.template);
+            const body = offer.body || 'زورونا في معرض الرحمة واكتشفوا عروضنا المميزة.';
+            const thresholdNote = offer.template === 'threshold'
+                ? `<div class="showroom-threshold-note"><i class="fa-solid fa-circle-info me-1"></i>إعلان بصري فقط — لا يحتسب الخصم ولا يغيّر الفاتورة.</div>` : '';
+            const bottomMessage = offer.pinned ? 'عرض مثبت على الشاشة' : `العرض التالي خلال ${duration} ثوانٍ`;
+            return `<article class="showroom-slide" data-template="${esc(offer.template)}" style="--showroom-duration:${duration}s">
+                <div class="showroom-copy">
+                    <span class="showroom-badge"><i class="fa-solid ${icon}"></i>${esc(badge)}</span>
+                    <h1>${esc(title)}</h1>
+                    <p>${esc(body)}</p>
+                    ${perks ? `<div class="showroom-perks">${perks}</div>` : ''}
+                    ${offer.template === 'threshold' ? `<div class="showroom-perks"><span class="showroom-perk"><i class="fa-solid fa-cart-shopping"></i>عند تجاوز ${esc(showroomThresholdText(offer))} تحصل على خصم خاص</span></div>` : ''}
+                    ${thresholdNote}
+                </div>
+                ${showroomArtHtml(offer)}
+            </article>
+            <div class="showroom-ticker"><span>${esc(bottomMessage)}</span><div class="showroom-progress ${offer.pinned ? 'is-pinned' : ''}" style="--showroom-duration:${duration}s" aria-hidden="true"><i></i></div><span class="showroom-slide-count">${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}</span></div>`;
+        }
+
+        function showroomScreenMarkup() {
+            const sysName = (appData && appData.settings && appData.settings.systemName) || 'شركة الرحمة للسيراميك';
+            const logo = (appData && appData.settings && appData.settings.logo) || '';
+            return `<div id="showcaseScreen" class="showroom-screen">
+                <header class="showroom-hud">
+                    <div class="showroom-brand"><span class="showroom-brand-mark">${logo ? `<img src="${esc(logo)}" alt="">` : '<i class="fa-solid fa-gem text-amber-300 text-2xl"></i>'}</span><span class="showroom-brand-copy"><b>${esc(sysName)}</b><span>عروض حصرية لزوار المعرض</span></span></div>
+                    <div class="showroom-screen-tools">
+                        <button type="button" onclick="showroomToggleFullscreen()" title="ملء الشاشة" aria-label="ملء الشاشة"><i class="fa-solid fa-expand"></i><span>ملء الشاشة</span></button>
+                        <button type="button" onclick="showroomExitScreen()" title="العودة للإدارة" aria-label="العودة للإدارة"><i class="fa-solid fa-arrow-right-from-bracket"></i><span>عودة للإدارة</span></button>
+                    </div>
+                </header>
+                <main id="showroomStage" class="showroom-stage" aria-live="polite"></main>
+                <footer class="showroom-ticker"><span>منظومة الرحمة · عروض المعرض</span><span class="showroom-slide-count" id="showroomClock"></span></footer>
+            </div>`;
+        }
+
+        function showroomDisplayEmpty() {
+            const title = showroomLoadError ? 'تعذر تحميل العروض' : (showroomOffersLoaded ? 'ترقبوا عروضنا القادمة' : 'جاري تجهيز عروض المعرض');
+            const body = showroomLoadError || (showroomOffersLoaded ? 'لا توجد عروض نشطة حالياً. يسعدنا استقبالكم في معرض الرحمة.' : 'يتم الاتصال بمكتبة العروض…');
+            return `<div class="showroom-empty"><div class="showroom-empty-card"><i class="fa-solid ${showroomLoadError ? 'fa-triangle-exclamation' : 'fa-gem'}"></i><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>`;
+        }
+
+        function showroomRenderDisplay() {
+            const stage = el('showroomStage');
+            if (!stage || parseRoute().name !== 'offers' || parseRoute().param !== 'screen') return;
+            clearTimeout(showroomScreenTimer); showroomScreenTimer = null;
+            const offers = showroomActiveOffers();
+            if (!showroomOffersLoaded || showroomLoadError || !offers.length) {
+                stage.innerHTML = showroomDisplayEmpty();
+                showroomCurrentId = '';
+                return;
+            }
+            let index = offers.findIndex(o => o.id === showroomCurrentId);
+            if (index < 0) index = 0;
+            const offer = offers[index];
+            showroomCurrentId = offer.id;
+            stage.innerHTML = showroomOfferSlideHtml(offer, index, offers.length);
+            if (offers.length > 1 && !offer.pinned) {
+                const duration = SHOWROOM_DURATIONS.includes(Number(offer.durationSec)) ? Number(offer.durationSec) : 8;
+                showroomScreenTimer = setTimeout(() => {
+                    const latest = showroomActiveOffers();
+                    const i = latest.findIndex(o => o.id === showroomCurrentId);
+                    showroomCurrentId = latest.length ? latest[(i + 1 + latest.length) % latest.length].id : '';
+                    showroomRenderDisplay();
+                }, duration * 1000);
+            }
+        }
+
+        function showroomClockTick() {
+            const clock = el('showroomClock');
+            if (clock) clock.textContent = new Date().toLocaleString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+            const day = todayISO();
+            if (showroomLastDisplayDate && day !== showroomLastDisplayDate) showroomRenderDisplay();
+            showroomLastDisplayDate = day;
+        }
+        function showroomStartScreen() {
+            showroomInjectStyles();
+            document.body.classList.add('showroom-screen-on');
+            showroomRenderDisplay();
+            showroomClockTick();
+            if (showroomClockTimer) clearInterval(showroomClockTimer);
+            showroomClockTimer = setInterval(showroomClockTick, 30000);
+        }
+        function showroomOpenScreen() {
+            if (!showroomCanView()) return toast('ليس لديك صلاحية عرض شاشة عروض المعرض', 'error');
+            if (document.documentElement.requestFullscreen) {
+                try { const p = document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* fullscreen may require user gesture */ }
+            }
+            navigate('offers/screen');
+        }
+        function showroomToggleFullscreen() {
+            try {
+                const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+                if (p && p.catch) p.catch(() => toast('لم يسمح المتصفح بملء الشاشة', 'info'));
+            } catch (e) { toast('لم يسمح المتصفح بملء الشاشة', 'info'); }
+        }
+        function showroomExitScreen() {
+            showroomStopScreen();
+            navigate('offers');
+        }
+
+        function showroomOpenForm(editId = '') {
+            if (!showroomCanManage()) return toast('ليس لديك صلاحية إدارة عروض المعرض', 'error');
+            const cur = editId ? showroomOffers.find(x => x.id === editId) : null;
+            if (editId && !cur) return toast('العرض غير موجود', 'error');
+            showroomPendingImage = null;
+            showroomEditingId = cur?.id || '';
+            const template = cur?.template || 'product';
+            const start = cur?.startDate || todayISO();
+            const end = cur?.endDate || addDays(todayISO(), 7) || todayISO();
+            openModal({
+                title: cur ? 'تعديل عرض المعرض' : 'إضافة عرض جديد للمعرض',
+                size: 'lg',
+                submitText: cur ? 'حفظ التعديلات' : 'حفظ العرض',
+                onSubmit: fd => showroomSaveForm(cur?.id || '', fd),
+                onOpen: () => setTimeout(showroomUpdateFormPreview, 30),
+                body: `<div class="space-y-4 max-h-[68vh] overflow-y-auto pe-1">
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900"><b><i class="fa-solid fa-wand-magic-sparkles me-1"></i>قالب متحرك + صورة اختيارية:</b> اختر شكلاً جاهزاً ثم أضف صورة المنتج إن رغبت؛ كل عرض له مدة وتاريخ بداية ونهاية.</div>
+                    <div class="grid sm:grid-cols-2 gap-3">
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">القالب الجرافيكي *</span><select id="showroomFTemplate" name="template" onchange="showroomTemplateChanged()" class="${INPUT_CLS}">${SHOWROOM_TEMPLATES.map(([key, label]) => `<option value="${key}" ${template === key ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">شارة أعلى الإعلان (اختياري)</span><input id="showroomFBadge" name="badge" maxlength="60" value="${esc(cur?.badge || '')}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="مثال: عرض افتتاحي · لفترة محدودة"></label>
+                    </div>
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">عنوان العرض *</span><input id="showroomFTitle" name="title" required maxlength="160" value="${esc(cur?.title || showroomTemplateDefaultTitle(template))}" data-edited="${cur?.title ? '1' : ''}" oninput="this.dataset.edited='1';showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="عنوان قصير وقوي للزائر"></label>
+                    <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">نص الإعلان والتفاصيل (اختياري)</span><textarea id="showroomFBody" name="body" rows="3" maxlength="500" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="اكتب تفاصيل العرض أو شروطه التي تريد إظهارها للزوار">${esc(cur?.body || '')}</textarea></label>
+                    <div class="grid sm:grid-cols-3 gap-3">
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">نسبة / نص الخصم</span><input id="showroomFDiscount" name="discountText" maxlength="60" value="${esc(cur?.discountText || '')}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="خصم حتى 40%"></label>
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">هدية مع العرض</span><input id="showroomFGift" name="giftText" maxlength="120" value="${esc(cur?.giftText || '')}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="طقم خلاطات هدية"></label>
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">السعر / قيمة إضافية</span><input id="showroomFPrice" name="priceText" maxlength="60" value="${esc(cur?.priceText || '')}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" placeholder="ابتداءً من 399 ج.م"></label>
+                    </div>
+                    <div id="showroomThresholdFields" class="${template === 'threshold' ? '' : 'hidden'} rounded-xl border border-rose-200 bg-rose-50 p-3">
+                        <label class="block"><span class="block text-xs font-black text-rose-900 mb-1">حدّ المشتريات الظاهر على الشاشة (ج.م)</span><input id="showroomFThreshold" name="thresholdAmount" type="number" min="1" max="999999999" step="1" value="${Number(cur?.thresholdAmount) || 50000}" oninput="showroomUpdateFormPreview()" class="${INPUT_CLS}" dir="ltr"><span class="block mt-1 text-[11px] text-rose-800">سيظهر كرسالة ترويجية فقط؛ لا يوجد أي ربط أو احتساب مع الفواتير.</span></label>
+                    </div>
+                    <div class="grid sm:grid-cols-3 gap-3">
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">بداية العرض *</span><input name="startDate" type="date" required value="${esc(start)}" class="${INPUT_CLS}"></label>
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">نهاية العرض *</span><input name="endDate" type="date" required value="${esc(end)}" class="${INPUT_CLS}"></label>
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">مدة عرض الإعلان</span><select name="durationSec" class="${INPUT_CLS}">${SHOWROOM_DURATIONS.map(n => `<option value="${n}" ${Number(cur?.durationSec || 8) === n ? 'selected' : ''}>${n} ثوانٍ</option>`).join('')}</select></label>
+                    </div>
+                    <div class="grid sm:grid-cols-2 gap-3">
+                        <label class="block"><span class="block text-xs font-black text-slate-700 mb-1">صورة المنتج / الإعلان (اختياري)</span><input type="file" accept="image/*" onchange="showroomOnImagePicked(this)" class="${INPUT_CLS} !py-2 text-xs"><span class="block mt-1 text-[11px] text-slate-500">تُضغط الصورة تلقائياً لتناسب شاشة العرض.</span><div id="showroomFImagePreview" class="mt-2">${cur?.image ? `<div class="flex items-center gap-3"><img src="${esc(cur.image)}" alt="" class="h-20 w-28 rounded-xl border object-contain bg-white"><button type="button" onclick="showroomClearImage()" class="text-xs font-black text-rose-600 hover:underline">إزالة الصورة</button></div>` : ''}</div></label>
+                        <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-3">
+                            <label class="flex items-start gap-2 text-xs font-bold text-slate-700"><input name="active" type="checkbox" ${cur ? (cur.active !== false ? 'checked' : '') : 'checked'} class="w-4 h-4 mt-0.5 accent-emerald-600"><span><b>العرض مفعّل</b><small class="block mt-0.5 font-medium text-slate-500">يعرضه النظام خلال فترة البداية والنهاية المحددة.</small></span></label>
+                            <label class="flex items-start gap-2 text-xs font-bold text-slate-700"><input name="pinned" type="checkbox" ${cur?.pinned ? 'checked' : ''} class="w-4 h-4 mt-0.5 accent-amber-600"><span><b>تثبيت هذا العرض على الشاشة</b><small class="block mt-0.5 font-medium text-slate-500">سيوقف التدوير ويخفي تثبيت أي عرض آخر.</small></span></label>
+                        </div>
+                    </div>
+                    <div><div class="text-[11px] font-black text-slate-500 mb-1">معاينة القالب</div><div id="showroomFormPreview" class="showroom-form-preview"></div></div>
+                </div>`
+            });
+        }
+
+        function showroomTemplateChanged() {
+            const t = el('showroomFTemplate')?.value || 'product';
+            el('showroomThresholdFields')?.classList.toggle('hidden', t !== 'threshold');
+            const title = el('showroomFTitle');
+            if (title && !title.dataset.edited) title.value = showroomTemplateDefaultTitle(t);
+            showroomUpdateFormPreview();
+        }
+        function showroomUpdateFormPreview() {
+            const host = el('showroomFormPreview');
+            if (!host) return;
+            const template = el('showroomFTemplate')?.value || 'product';
+            const offer = {
+                template,
+                title: (el('showroomFTitle')?.value || '').trim() || showroomTemplateDefaultTitle(template),
+                badge: (el('showroomFBadge')?.value || '').trim(),
+                image: typeof showroomPendingImage === 'string' ? showroomPendingImage : (showroomPendingImage === '' ? '' : (showroomOffers.find(x => x.id === showroomEditingId)?.image || '')),
+                discountText: (el('showroomFDiscount')?.value || '').trim(),
+                giftText: (el('showroomFGift')?.value || '').trim(),
+                priceText: (el('showroomFPrice')?.value || '').trim(),
+                thresholdAmount: Number(el('showroomFThreshold')?.value) || 50000
+            };
+            host.innerHTML = showroomThumbnail(offer) + `<div class="mt-2 text-xs text-slate-600 flex flex-wrap gap-2">${offer.discountText ? `<b class="text-rose-700">${esc(offer.discountText)}</b>` : ''}${offer.giftText ? `<span>🎁 ${esc(offer.giftText)}</span>` : ''}${offer.priceText ? `<span>${esc(offer.priceText)}</span>` : ''}</div>${template === 'threshold' ? `<p class="mt-2 text-[11px] font-bold text-rose-700">رسالة بصرية فقط · لا تحتسب خصماً على الفاتورة.</p>` : ''}`;
+        }
+        async function showroomOnImagePicked(input) {
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (!file) return;
+            if (!file.type.startsWith('image/')) return toast('اختر ملف صورة فقط', 'error');
+            try {
+                let result = null;
+                for (const max of [1500, 1200, 900, 700]) {
+                    const candidate = await processImage(file, max, { mime: 'image/jpeg', quality: 0.76 });
+                    if (candidate.length <= 280000) { result = candidate; break; }
+                }
+                if (!result) return toast('الصورة كبيرة جداً حتى بعد الضغط؛ جرّب صورة أصغر', 'error');
+                showroomPendingImage = result;
+                const box = el('showroomFImagePreview');
+                if (box) box.innerHTML = `<div class="flex items-center gap-3"><img src="${result}" alt="" class="h-20 w-28 rounded-xl border object-contain bg-white"><button type="button" onclick="showroomClearImage()" class="text-xs font-black text-rose-600 hover:underline">إزالة الصورة</button></div>`;
+                showroomUpdateFormPreview();
+            } catch (e) { toast('تعذر تجهيز الصورة', 'error'); }
+        }
+        function showroomClearImage() {
+            showroomPendingImage = '';
+            const box = el('showroomFImagePreview');
+            if (box) box.innerHTML = '';
+            showroomUpdateFormPreview();
+        }
+
+        async function showroomSaveForm(editId, fd) {
+            if (!showroomCanManage() || !rtdb || !fbUser) { toast('ليس لديك صلاحية حفظ عروض المعرض', 'error'); return false; }
+            const current = editId ? showroomOffers.find(x => x.id === editId) : null;
+            if (editId && !current) { toast('العرض غير موجود؛ أعد تحميل الصفحة', 'error'); return false; }
+            const title = String(fd.get('title') || '').trim();
+            const body = String(fd.get('body') || '').trim();
+            const template = String(fd.get('template') || 'product');
+            const startDate = String(fd.get('startDate') || '').trim();
+            const endDate = String(fd.get('endDate') || '').trim();
+            const durationSec = Number(fd.get('durationSec'));
+            const thresholdAmount = Math.round(Number(fd.get('thresholdAmount')) || 50000);
+            if (!title) { toast('اكتب عنوان العرض', 'error'); return false; }
+            if (!SHOWROOM_TEMPLATES.some(x => x[0] === template)) { toast('اختر قالباً صحيحاً', 'error'); return false; }
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || !parseISODate(startDate, false) || !parseISODate(endDate, false)) { toast('حدد تاريخ بداية ونهاية صحيحين', 'error'); return false; }
+            if (endDate < startDate) { toast('تاريخ نهاية العرض يجب ألا يسبق تاريخ بدايته', 'error'); return false; }
+            if (!SHOWROOM_DURATIONS.includes(durationSec)) { toast('اختر مدة عرض صحيحة', 'error'); return false; }
+            if (template === 'threshold' && !(thresholdAmount > 0 && thresholdAmount <= 999999999)) { toast('اكتب حد مشتريات صحيحاً', 'error'); return false; }
+
+            const id = current ? current.id : uid('OFFER-');
+            const now = new Date().toISOString();
+            const user = currentUser();
+            let image = current?.image || '';
+            let storagePath = current?.storagePath || '';
+            let oldStoragePathToDelete = '';
+            let newStoragePathToDelete = '';
+            if (showroomPendingImage === '') {
+                oldStoragePathToDelete = storagePath;
+                image = ''; storagePath = '';
+            } else if (typeof showroomPendingImage === 'string' && showroomPendingImage.startsWith('data:image/')) {
+                const previousPath = storagePath;
+                const cloud = await cloudUploadBlob(`showroomOffers/${id}_${Date.now()}.jpg`, dataUrlToBlob(showroomPendingImage), 'image/jpeg');
+                image = cloud ? cloud.url : showroomPendingImage;
+                storagePath = cloud ? cloud.storagePath : '';
+                if (previousPath && previousPath !== storagePath) oldStoragePathToDelete = previousPath;
+                if (storagePath && storagePath !== previousPath) newStoragePathToDelete = storagePath;
+            }
+            const data = {
+                id,
+                template,
+                title: title.slice(0, 160),
+                body: body.slice(0, 500),
+                badge: String(fd.get('badge') || '').trim().slice(0, 60),
+                discountText: String(fd.get('discountText') || '').trim().slice(0, 60),
+                giftText: String(fd.get('giftText') || '').trim().slice(0, 120),
+                priceText: String(fd.get('priceText') || '').trim().slice(0, 60),
+                thresholdAmount: template === 'threshold' ? thresholdAmount : 50000,
+                startDate,
+                endDate,
+                durationSec,
+                image,
+                storagePath,
+                active: fd.has('active'),
+                pinned: fd.has('pinned'),
+                createdAt: current?.createdAt || now,
+                createdBy: current?.createdBy || (user ? user.name : 'الإدارة'),
+                createdById: current?.createdById || fbUser.uid,
+                updatedAt: now,
+                updatedBy: user ? user.name : 'الإدارة'
+            };
+            try {
+                const updates = {};
+                if (data.pinned) showroomOffers.forEach(o => { if (o.id !== id && o.pinned) updates[o.id + '/pinned'] = false; });
+                updates[id] = data;
+                await rtdb.ref('showroomOffers').update(updates);
+                if (oldStoragePathToDelete) cloudDeletePath(oldStoragePathToDelete);
+                showroomPendingImage = null;
+                toast(current ? 'تم تحديث العرض' : 'تمت إضافة العرض', 'success');
+                return true;
+            } catch (err) {
+                if (newStoragePathToDelete) cloudDeletePath(newStoragePathToDelete);
+                console.error(err);
+                toast('تعذر حفظ العرض. تحقق من صلاحية إدارة عروض المعرض وقواعد Firebase المحلية.', 'error', null, 6000);
+                return false;
+            }
+        }
+
+        async function showroomToggleActive(id) {
+            if (!showroomCanManage()) return toast('ليس لديك صلاحية لهذا الإجراء', 'error');
+            const o = showroomOffers.find(x => x.id === id);
+            if (!o || !rtdb) return;
+            try { await rtdb.ref('showroomOffers/' + id).update({ active: o.active === false, updatedAt: new Date().toISOString(), updatedBy: currentUser()?.name || 'الإدارة' }); }
+            catch (e) { toast('تعذر تغيير حالة العرض', 'error'); }
+        }
+        async function showroomTogglePinned(id) {
+            if (!showroomCanManage()) return toast('ليس لديك صلاحية لهذا الإجراء', 'error');
+            const o = showroomOffers.find(x => x.id === id);
+            if (!o || !rtdb) return;
+            const now = new Date().toISOString();
+            const updates = {};
+            const shouldPin = !o.pinned;
+            if (shouldPin) showroomOffers.forEach(x => { if (x.id !== id && x.pinned) updates[x.id + '/pinned'] = false; });
+            updates[id + '/pinned'] = shouldPin;
+            updates[id + '/updatedAt'] = now;
+            try { await rtdb.ref('showroomOffers').update(updates); }
+            catch (e) { toast('تعذر تثبيت العرض؛ تحقق من صلاحية الإدارة', 'error'); }
+        }
+        function showroomDeletePrompt(id) {
+            if (!showroomCanManage()) return toast('ليس لديك صلاحية حذف العروض', 'error');
+            const o = showroomOffers.find(x => x.id === id);
+            if (!o) return;
+            openModal({
+                title: 'حذف عرض المعرض', danger: true, submitText: 'حذف العرض',
+                body: `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4"><p class="font-black text-rose-900">${esc(o.title)}</p><p class="mt-1 text-sm text-rose-800">سيُحذف العرض من الشاشة وقائمة الإدارة. هذا الإجراء لا يغيّر الفواتير.</p></div>`,
+                onSubmit: async () => {
+                    if (!showroomCanManage() || !rtdb) return false;
+                    try {
+                        await rtdb.ref('showroomOffers/' + id).remove();
+                        if (o.storagePath) cloudDeletePath(o.storagePath);
+                        toast('تم حذف العرض', 'success');
+                        return true;
+                    } catch (e) { toast('تعذر حذف العرض', 'error'); return false; }
+                }
+            });
+        }
+
+        function viewShowroomOffers(param = '') {
+            showroomInjectStyles();
+            if (!showroomCanView()) return { title: 'عروض المعرض', html: `<div class="bg-white rounded-2xl border p-8 text-center"><i class="fa-solid fa-lock text-4xl text-slate-300 mb-3"></i><p class="text-slate-600 font-bold">لا توجد صلاحية لعرض شاشة المعرض.</p></div>` };
+            showroomEnsureSubscribed();
+            if (param === 'screen') {
+                document.body.classList.add('showroom-screen-on');
+                return { title: 'شاشة عروض المعرض', actions: '', html: showroomScreenMarkup(), after: showroomStartScreen };
+            }
+            showroomStopScreen();
+            return { title: 'عروض المعرض', actions: '', html: `<div id="showroomManagerHost">${showroomManagerHtml()}</div>` };
+        }
+
+
         const VIEWS = {
             orders: param => viewOrders(param),
             customers: param => viewCustomerOrders(param),
@@ -31219,6 +31957,7 @@
             reception: () => viewReception(),
             hr: () => viewHr(),
             announcements: () => viewAnnouncements(),
+            offers: param => viewShowroomOffers(param),
             chat: param => viewChat(param),
             complaints: () => viewComplaints(),
             expenses: () => viewExpenses(),
@@ -31275,6 +32014,7 @@
             debts: 'متابعة العملاء المتأخرين والمتهربين وسجل الإجراءات والإنذارات',
             claims: 'تقييم جودة المصانع (0-100) وفجوة التعويض ورادار العيوب ومطالبات العملاء',
             reception: 'استقبال زوار المعرض وتحليل أسباب عدم الشراء وأداء المندوبين ومتابعات الواتساب',
+            offers: 'إدارة العروض المتحركة والصور وشاشة عرض كبيرة لزوار المعرض',
             hr: 'الرواتب والحضور والغيابات والتأخيرات والسهرات وحوافز السائقين ومفردات المرتب السرية 🔒',
             finance: 'الخزائن المتعددة والعملات والجرد والتقارير الدولية IFRS (سري ومقفول بالبصمة 🔒)',
             announcements: 'القرارات الإدارية والإعلانات العامة ومتابعة الموافقات والاعتراضات',
@@ -37412,5 +38152,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6427968aa9e7154',t:'MTc5NjI5OTg5MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6427968aa9e7154',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a643384d9d03f519',t:'MTc5NjMwNzcwOQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a643384d9d03f519',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
