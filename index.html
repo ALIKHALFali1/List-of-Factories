@@ -31335,8 +31335,12 @@
         let offersPreviewCompare = false;
         let offersPreviewDemoEffect = '';
         let offersPreviewTimer = null;
+        let offersPreviewStoryElapsed = 0;
+        let offersPreviewStoryLastTick = 0;
         let offersDisplayTimer = null;
         let offersClockTimer = null;
+        let offersDisplaySuspendedAt = 0;
+        const offersDisplaySuspensions = new Set();
         let offersDisplayCurrentId = '';
         let offersDisplayPaused = false;
         let offersDisplayLastDate = '';
@@ -31375,7 +31379,10 @@
                 seasonal: ['اكتشف عروض الموسم', 'اختر ما يناسبك', 'استفد قبل انتهاء المدة'],
                 exclusive: ['اكتشف العرض الحصري', 'تحقق من الاستحقاق', 'تواصل مع فريق المعرض']
             };
-            return (map[t.category] || ['اختر المنتج المناسب', 'أكمل شروط العرض', 'استفد من العرض']).map((title, i) => ({ id: uid('step-'), title, detail: '', icon: ['fa-magnifying-glass','fa-list-check','fa-circle-check'][i], animation: ['rise','pop','shimmer'][i] }));
+            const iconMap = { shipping:['fa-box-open','fa-route','fa-truck-fast'], gifts:['fa-box-open','fa-tag','fa-gift'], products:['fa-border-all','fa-gem','fa-bath'], seasonal:['fa-sparkles','fa-tag','fa-star'], exclusive:['fa-crown','fa-check','fa-star'] };
+            const titles = map[t.category] || ['اختر المنتج المناسب', 'أكمل شروط العرض', 'استفد من العرض'];
+            const icons = iconMap[t.category] || ['fa-box','fa-tag','fa-check'];
+            return titles.map((title,i) => ({ id:uid('step-'), title, detail:'', icon:icons[i], animation:['rise','pop','shimmer'][i] }));
         }
         function offersStudioCreateExperience(templateId = 'gold-card') {
             const t = offersStudioTemplate(templateId);
@@ -31589,6 +31596,31 @@
             .os-subpanel{padding:.85rem;border:1px solid #e4ebe8;border-radius:.9rem;background:#fbfdfc}.os-subpanel h4{font-size:.77rem;font-weight:950;color:#29413a;margin:0 0 .65rem}.os-subpanel+.os-subpanel{margin-top:.7rem}.os-item-card{padding:.72rem;border:1px solid #e2e9e6;border-radius:.82rem;background:white}.os-item-card+.os-item-card{margin-top:.55rem}.os-check-row{display:flex;gap:.55rem;align-items:flex-start;padding:.58rem;border:1px solid #e5ece9;border-radius:.7rem;background:#fff;cursor:pointer}.os-check-row input{margin-top:.17rem;accent-color:#34715f}.os-check-row b{display:block;font-size:.71rem}.os-check-row span{display:block;color:#8b9692;font-size:.6rem;margin-top:.18rem;line-height:1.45}.os-chip{display:inline-flex;align-items:center;gap:.3rem;padding:.28rem .5rem;border-radius:99px;background:#edf5f1;color:#45695c;font-size:.61rem;font-weight:850}.os-dropzone{position:relative;min-height:4.2rem;border:1px dashed #a9c1b7;border-radius:.8rem;background:#f8fbf9;display:flex;align-items:center;justify-content:center;gap:.55rem;padding:.65rem;color:#6e8279;font-size:.67rem;font-weight:850;cursor:pointer}.os-dropzone:hover{background:#f0f7f3;border-color:#6e9c89}.os-dropzone input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.os-image-thumb{width:100%;height:96px;border-radius:.65rem;object-fit:cover;background:#edf2f0;border:1px solid #e1e8e5}.os-toggle{display:flex;align-items:center;gap:.55rem;font-size:.71rem;font-weight:850;color:#4b5b57;cursor:pointer}.os-toggle input{width:2.2rem;height:1.2rem;appearance:none;border-radius:99px;background:#cbd5d1;position:relative;cursor:pointer;transition:background .15s}.os-toggle input:checked{background:#3b806d}.os-toggle input:after{content:'';position:absolute;width:.86rem;height:.86rem;top:.17rem;inset-inline-start:.17rem;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .15s}.os-toggle input:checked:after{transform:translateX(-1rem)}
             .os-warning{padding:.62rem .75rem;border:1px solid #fed7aa;border-radius:.72rem;background:#fff7ed;color:#9a3412;font-size:.67rem;line-height:1.6}.os-success{padding:.62rem .75rem;border:1px solid #bbf7d0;border-radius:.72rem;background:#f0fdf4;color:#166534;font-size:.67rem;line-height:1.6}.os-loading{display:flex;align-items:center;justify-content:center;gap:.65rem;padding:2rem;color:#667873;font-size:.78rem;font-weight:800}.os-loading i{color:#538471}
             .os-effect-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.65rem}.os-effect-card{overflow:hidden;border:1px solid #e1e9e6;border-radius:.9rem;background:#fff}.os-effect-demo{height:85px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle,#e7f1ec,#f8faf9);color:#3c745f}.os-effect-demo i{font-size:1.5rem}.os-effect-card.is-demo .os-effect-demo{box-shadow:inset 0 0 0 2px #79a98d}.os-effect-info{padding:.62rem}.os-effect-info b{display:block;font-size:.71rem;font-weight:950}.os-effect-info p{min-height:2.3em;margin:.25rem 0 .5rem;color:#82908b;font-size:.59rem;line-height:1.5}.os-inline-actions{display:flex;gap:.35rem}.os-inline-actions .os-btn{flex:1}
+            
+            .offers-story-layout{position:relative;direction:rtl;width:100%;height:100%;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,0fr);gap:0;align-items:center;overflow:hidden;transition:grid-template-columns .8s cubic-bezier(.2,.75,.2,1),gap .8s cubic-bezier(.2,.75,.2,1)}
+            .offers-story-offer{grid-column:1;min-width:0;min-height:0;height:100%;transition:transform .75s cubic-bezier(.2,.75,.2,1),filter .75s}
+            .offers-story-offer>.offer-stage{width:100%;height:100%;min-height:0;transition:transform .75s cubic-bezier(.2,.75,.2,1),filter .75s}
+            .offers-story-panel{grid-column:2;display:none;min-width:0;min-height:0;max-height:100%;align-content:center;gap:.8rem;overflow:hidden;padding:clamp(.8rem,2vw,1.55rem);border:1px solid color-mix(in srgb,var(--story-accent,#f4c766) 45%,transparent);border-radius:1.25rem;background:radial-gradient(circle at 88% 8%,color-mix(in srgb,var(--story-accent,#f4c766) 18%,transparent),transparent 34%),linear-gradient(145deg,#0c1719,#142d2a);color:#f8fafc;box-shadow:0 20px 55px rgba(0,0,0,.24)}
+            .offers-story-layout[data-story-phase="overview"],.offers-story-layout[data-story-phase="step"]{grid-template-columns:minmax(220px,.42fr) minmax(0,.58fr);gap:clamp(.7rem,1.8vw,1.3rem)}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-panel,.offers-story-layout[data-story-phase="step"] .offers-story-panel{display:grid;animation:os-story-panel-in .55s cubic-bezier(.2,.75,.2,1) both}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-offer>.offer-stage,.offers-story-layout[data-story-phase="step"] .offers-story-offer>.offer-stage{transform:scale(.97)}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-stage,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-stage{grid-template-columns:minmax(0,1fr) minmax(0,.88fr)}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-copy-pane,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-copy-pane{padding:clamp(.55rem,1.3vw,1rem);overflow:hidden}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-copy-pane h2,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-copy-pane h2{font-size:clamp(1rem,2vw,1.75rem);letter-spacing:-.025em}
+            .offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-subtitle,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-subtitle,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-product-chips,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-product-chips,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-gift-chips,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-gift-chips,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-shipping-note,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-shipping-note,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-cta,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-cta,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .offer-dates,.offers-story-layout[data-story-phase="step"] .offers-story-offer .offer-dates,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .os-steps,.offers-story-layout[data-story-phase="step"] .offers-story-offer .os-steps,.offers-story-layout[data-story-phase="overview"] .offers-story-offer .os-terms,.offers-story-layout[data-story-phase="step"] .offers-story-offer .os-terms{display:none!important}
+            .offers-story-panel-head>span{display:inline-flex;align-items:center;gap:.42rem;color:var(--story-accent,#f4c766);font-size:.68rem;font-weight:950}.offers-story-panel-head h2{margin:.3rem 0 .14rem;color:#fff;font-size:clamp(1rem,2.1vw,1.65rem);line-height:1.25;font-weight:950}.offers-story-panel-head p{margin:0;color:rgba(226,232,240,.62);font-size:.66rem;line-height:1.5}
+            .offers-story-overview{display:none;list-style:none;padding:0;margin:0;gap:.48rem;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}.offers-story-layout[data-story-phase="overview"] .offers-story-overview{display:grid}
+            .os-story-summary-item{display:grid;grid-template-columns:2.2rem minmax(0,1fr) auto;align-items:center;gap:.65rem;padding:.58rem .7rem;border:1px solid rgba(255,255,255,.1);border-radius:.82rem;background:rgba(255,255,255,.055);animation:os-story-item-in .42s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--story-index)*85ms)}.os-story-summary-number{width:1.9rem;height:1.9rem;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--story-accent,#f4c766) 50%,transparent);border-radius:.62rem;background:color-mix(in srgb,var(--story-accent,#f4c766) 15%,transparent);color:var(--story-accent,#f4c766);font-size:.66rem;font-weight:1000}.os-story-summary-item b{display:block;color:#f8fafc;font-size:.72rem;line-height:1.45}.os-story-summary-item small{display:block;margin-top:.13rem;color:rgba(226,232,240,.65);font-size:.59rem;line-height:1.5}.os-story-summary-item>i{color:var(--story-accent,#f4c766);font-size:.75rem}
+            .offers-story-step-deck{display:none;min-height:0}.offers-story-layout[data-story-phase="step"] .offers-story-step-deck{display:block}.os-story-step-card{display:none;grid-template-columns:minmax(130px,.72fr) minmax(0,1fr);align-items:center;gap:clamp(.65rem,1.5vw,1.1rem);min-height:0}.os-story-step-card.is-active{display:grid;animation:os-story-step-in .48s cubic-bezier(.18,.8,.22,1) both}
+            .os-story-step-visual{position:relative;width:min(100%,270px);aspect-ratio:1;justify-self:center;display:grid;place-items:center;overflow:hidden;border:1px solid color-mix(in srgb,var(--story-accent,#f4c766) 35%,transparent);border-radius:1.35rem;background:radial-gradient(circle at 50% 45%,color-mix(in srgb,var(--story-accent,#f4c766) 21%,transparent),transparent 54%),linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.018));box-shadow:inset 0 0 36px rgba(255,255,255,.025),0 16px 34px rgba(0,0,0,.2)}.os-story-orbit{position:absolute;display:block;aspect-ratio:1;border:1px solid color-mix(in srgb,var(--story-accent,#f4c766) 32%,transparent);border-radius:50%;animation:os-story-orbit-spin 14s linear infinite}.os-story-orbit-a{width:76%}.os-story-orbit-b{width:55%;border-style:dashed;animation-duration:10s;animation-direction:reverse}.os-story-step-icon{position:relative;z-index:2;width:39%;aspect-ratio:1;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--story-accent,#f4c766) 75%,transparent);border-radius:30%;background:linear-gradient(145deg,color-mix(in srgb,var(--story-accent,#f4c766) 34%,#fff),var(--story-accent,#f4c766));color:#11201e;font-size:clamp(1.3rem,3.4vw,2.6rem);box-shadow:0 0 30px color-mix(in srgb,var(--story-accent,#f4c766) 28%,transparent);animation:os-story-icon-pulse 2.7s ease-in-out infinite}.os-story-step-number{position:absolute;z-index:3;top:10%;inset-inline-start:10%;width:2rem;height:2rem;display:grid;place-items:center;border-radius:50%;background:#f8fafc;color:#142121;font-size:.65rem;font-weight:1000;box-shadow:0 5px 14px rgba(0,0,0,.22)}.os-story-step-check{position:absolute;z-index:3;bottom:12%;inset-inline-end:12%;width:1.75rem;height:1.75rem;display:grid;place-items:center;border:1px solid rgba(255,255,255,.35);border-radius:50%;background:var(--story-accent,#f4c766);color:#142121;font-size:.7rem}.os-story-spark{position:absolute;width:.42rem;height:.42rem;border-radius:50%;background:#fff;box-shadow:0 0 15px 4px color-mix(in srgb,var(--story-accent,#f4c766) 75%,transparent);animation:os-story-spark 2.2s ease-in-out infinite}.os-story-spark-a{top:24%;inset-inline-end:23%}.os-story-spark-b{bottom:25%;inset-inline-start:22%;animation-delay:.8s}
+            .os-story-step-copy{min-width:0}.os-story-kicker{display:block;margin-bottom:.42rem;color:var(--story-accent,#f4c766);font-size:.61rem;font-weight:950}.os-story-step-copy h3{margin:0;color:#fff;font-size:clamp(1.08rem,2.2vw,1.9rem);line-height:1.3;font-weight:950}.os-story-step-copy p{margin:.42rem 0 0;color:rgba(226,232,240,.75);font-size:clamp(.68rem,1vw,.88rem);line-height:1.7}.os-story-step-progress{height:3px;margin-top:.7rem;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.12)}.os-story-step-progress span{display:block;width:calc(100% - (var(--story-index)*12%));height:100%;border-radius:inherit;background:var(--story-accent,#f4c766)}
+            .offers-story-panel-foot{display:flex;align-items:center;gap:.7rem;color:rgba(226,232,240,.62);font-size:.6rem;font-weight:850}.offers-story-progress{flex:1;height:3px;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.12)}.offers-story-progress span{display:block;width:var(--story-progress,0%);height:100%;border-radius:inherit;background:var(--story-accent,#f4c766);transition:width .35s linear}
+            .offers-story-layout.is-paused *,.offers-story-layout.is-paused *:before,.offers-story-layout.is-paused *:after,.offers-story-layout.is-invisible *,.offers-story-layout.is-invisible *:before,.offers-story-layout.is-invisible *:after{animation-play-state:paused!important}
+            .offers-story-preview{height:auto;min-height:320px}.offers-story-preview .offers-story-offer>.offer-stage{height:auto;min-height:320px}.offers-story-preview .offers-story-panel{max-height:320px}
+            .offers-story-preview[data-story-phase="overview"],.offers-story-preview[data-story-phase="step"]{grid-template-columns:minmax(125px,.38fr) minmax(0,.62fr);gap:.55rem}.offers-story-preview[data-story-phase="overview"] .offers-story-offer>.offer-stage,.offers-story-preview[data-story-phase="step"] .offers-story-offer>.offer-stage{height:100%;min-height:250px;grid-template-columns:1fr;grid-template-rows:1fr}.offers-story-preview[data-story-phase="overview"] .offer-scene-pane,.offers-story-preview[data-story-phase="step"] .offer-scene-pane{display:none}.offers-story-preview[data-story-phase="overview"] .os-story-step-card,.offers-story-preview[data-story-phase="step"] .os-story-step-card{grid-template-columns:minmax(90px,.45fr) minmax(0,1fr)}
+            @keyframes os-story-panel-in{from{opacity:0;transform:translateX(-16px)}to{opacity:1;transform:translateX(0)}}@keyframes os-story-item-in{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}@keyframes os-story-step-in{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes os-story-orbit-spin{to{transform:rotate(360deg)}}@keyframes os-story-icon-pulse{0%,100%{transform:scale(.96) rotate(-3deg)}50%{transform:scale(1.04) rotate(3deg)}}@keyframes os-story-spark{0%,100%{opacity:.25;transform:scale(.7)}50%{opacity:1;transform:scale(1.35)}}
+            @media(max-width:700px){.offers-story-screen[data-story-phase="overview"],.offers-story-screen[data-story-phase="step"]{grid-template-columns:minmax(105px,.36fr) minmax(0,.64fr);gap:.42rem}.offers-story-screen[data-story-phase="overview"] .offers-story-offer,.offers-story-screen[data-story-phase="step"] .offers-story-offer{height:190px}.offers-story-screen[data-story-phase="overview"] .offers-story-offer>.offer-stage,.offers-story-screen[data-story-phase="step"] .offers-story-offer>.offer-stage{grid-template-columns:1fr;grid-template-rows:1fr;min-height:0}.offers-story-screen[data-story-phase="overview"] .offer-scene-pane,.offers-story-screen[data-story-phase="step"] .offer-scene-pane{display:none}.offers-story-screen[data-story-phase="step"] .os-story-step-card{grid-template-columns:1fr;gap:.35rem}.offers-story-screen[data-story-phase="step"] .os-story-step-visual{width:min(38%,120px)}.offers-story-preview[data-story-phase="overview"],.offers-story-preview[data-story-phase="step"]{grid-template-columns:minmax(90px,.34fr) minmax(0,.66fr);gap:.35rem}.offers-story-preview[data-story-phase="overview"] .offers-story-offer>.offer-stage,.offers-story-preview[data-story-phase="step"] .offers-story-offer>.offer-stage{min-height:235px}.offers-story-preview[data-story-phase="overview"] .os-story-step-card,.offers-story-preview[data-story-phase="step"] .os-story-step-card{grid-template-columns:1fr;gap:.4rem}.offers-story-preview .os-story-step-visual{width:min(45%,130px)}.offers-story-panel{padding:.62rem;gap:.45rem}.offers-story-panel-head h2{font-size:.95rem}.offers-story-panel-head p{font-size:.58rem}.os-story-summary-item{grid-template-columns:1.8rem minmax(0,1fr) auto;gap:.38rem;padding:.43rem}.os-story-summary-number{width:1.6rem;height:1.6rem;font-size:.58rem}.os-story-summary-item b{font-size:.62rem}.os-story-summary-item small{font-size:.52rem}.os-story-step-copy h3{font-size:.92rem}.os-story-step-copy p{font-size:.61rem;line-height:1.45}.os-story-kicker{font-size:.52rem}.offers-story-panel-foot{font-size:.52rem}}
+.offers-screen-motion-note{display:inline-flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.34rem .55rem;border:1px solid rgba(255,255,255,.14);border-radius:.65rem;background:rgba(255,255,255,.055);color:#f1c979;font-size:.57rem;line-height:1.4}.offers-screen-motion-note .os-btn{padding:.3rem .48rem;font-size:.56rem}
             .offers-screen-root{position:fixed;z-index:9999;inset:0;overflow:hidden;background:#06100f;color:#f8fafc;padding:clamp(.75rem,2vw,1.5rem);display:flex;flex-direction:column;gap:.65rem}.offers-screen-header{display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap;min-height:2.4rem}.offers-screen-brand{display:flex;align-items:center;gap:.55rem;font-size:.73rem;font-weight:950;color:#d6e5df}.offers-screen-brand i{color:#c8f16a}.offers-screen-controls{display:flex;align-items:center;gap:.35rem}.offers-screen-controls .os-btn{padding:.48rem .64rem;font-size:.67rem}.offers-screen-main{position:relative;display:flex;align-items:center;justify-content:center;flex:1;min-height:0}.offers-screen-frame{width:min(100%,1500px);height:min(100%,820px);display:flex;align-items:center;justify-content:center}.offers-screen-frame .offer-stage{width:100%;height:min(100%,740px);min-height:0;grid-template-columns:1fr 1fr;border-radius:1.2rem}.offers-screen-frame .offer-copy-pane{padding:clamp(1.2rem,4vw,4.5rem)}.offers-screen-frame .offer-copy-pane h2{font-size:clamp(2rem,4.3vw,5rem)}.offers-screen-frame .offer-scene-pane{min-height:0}.offers-screen-frame .os-scene{height:min(56vh,480px)}.offers-screen-footer{display:flex;align-items:center;justify-content:space-between;gap:.5rem;color:rgba(226,232,240,.58);font-size:.63rem}.offers-screen-progress{height:3px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;flex:1;max-width:22rem}.offers-screen-progress span{display:block;height:100%;width:var(--progress,0%);background:#c8f16a;transform-origin:right center;transition:width .35s linear}.offers-screen-empty{max-width:46rem;text-align:center;border:1px solid rgba(255,255,255,.12);border-radius:1.5rem;padding:3rem 1.5rem;background:radial-gradient(circle at 50% 0,rgba(200,241,106,.12),transparent 52%),rgba(255,255,255,.04)}.offers-screen-empty i{font-size:2.2rem;color:#c8f16a}.offers-screen-empty h2{font-size:1.5rem;margin:.8rem 0 .3rem}.offers-screen-empty p{font-size:.78rem;color:#a8b5b0;line-height:1.75;margin:0}
             body.offers-visitor-screen{overflow:hidden!important;background:#06100f!important}body.offers-visitor-screen #appShell{min-height:100vh!important;height:100vh;overflow:hidden}body.offers-visitor-screen #sidebar,body.offers-visitor-screen #drawerBackdrop,body.offers-visitor-screen #appShell header,body.offers-visitor-screen #appShell footer,body.offers-visitor-screen #offlineBanner{display:none!important}body.offers-visitor-screen #appShell>div:last-child{height:100vh;min-height:0}body.offers-visitor-screen #content{position:static!important;padding:0!important;margin:0!important;overflow:visible!important;flex:1!important}body.offers-visitor-screen .offers-screen-root{position:fixed!important}body.offers-visitor-screen #content>.check-report-banner{display:none!important}
             .os-anim-rise{animation:os-rise .78s cubic-bezier(.2,.75,.25,1) both}.os-anim-reveal{animation:os-reveal .9s cubic-bezier(.2,.7,.2,1) both}.os-anim-cinematic{animation:os-cinematic .9s cubic-bezier(.18,.82,.22,1) both}.os-anim-flip{animation:os-flip .95s cubic-bezier(.2,.7,.2,1) both}.os-anim-sale-pop{animation:os-pop .55s cubic-bezier(.17,.8,.2,1) both}.os-anim-float{animation:os-float 4.8s ease-in-out infinite}.os-anim-shimmer:after{animation:os-crystal-sheen 3.5s ease-in-out infinite}.os-anim-gift-open .os-gift-lid{animation:os-lid-open 3.2s ease-in-out infinite}.os-anim-truck .os-truck-graphic{animation:os-truck 5.6s ease-in-out infinite}.os-anim-route .os-truck-graphic{animation:os-truck 4.2s ease-in-out infinite}.os-anim-package{animation:os-package 3.6s ease-in-out infinite}.os-anim-spin-3d{animation:os-spin-tilt 6s ease-in-out infinite}.os-anim-confetti .os-scene-sparkle{animation:os-twinkle 1.7s ease-in-out infinite}
@@ -31607,7 +31639,6 @@
         let offersDisplayVisible = false;
         let offersDisplayStartedAt = 0;
         let offersStudioScreenIndex = 0;
-        let offersDisplayHiddenAt = 0;
         let offersPreviewRenderRaf = 0;
         let offersSaveBusy = false;
         let offersStudioPendingRemote = false;
@@ -31639,13 +31670,14 @@
             const systemReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
             const appMotion = window.App?.Motion?.level || '';
             const pageMotion = document.documentElement?.dataset?.motion || '';
-            if (systemReduced) return { active:false, canEnable:false, message:'الحركة متوقفة احترامًا لتفضيل تقليل الحركة في النظام.' };
-            if (appMotion === 'lite' || pageMotion === 'lite') return { active:false, canEnable:!!window.App?.Motion?.setLevel, message:'الحركة متوقفة لأن مستوى الحركة في التطبيق مضبوط على «خفيف».' };
+            if (systemReduced) return { active:false, canEnable:false, message:'الحركة متوقفة احترامًا لتفضيل تقليل الحركة في النظام؛ تظهر الخطوات ثابتة.' };
+            if (appMotion === 'lite' || pageMotion === 'lite') return { active:false, canEnable:!!window.App?.Motion?.setLevel, message:'الحركة متوقفة لأن مستوى الحركة في التطبيق مضبوط على «خفيف»؛ تظهر الخطوات ثابتة.' };
             return { active:true, canEnable:false, message:'المعاينات المتحركة تعمل؛ وتتوقف خارج الشاشة أو عند تفعيل تقليل الحركة.' };
         }
         function offersStudioEnableTemplateMotion() {
             if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return toast('الحركة متوقفة احترامًا لتفضيل تقليل الحركة في النظام','info');
             if (window.App?.Motion?.setLevel) window.App.Motion.setLevel('balanced');
+            if(offersStudioMotionStatus().active)offersStudioSetDisplaySuspension('motion',false);
             render();
         }
         function offersStudioTemplateVisual(template, theme = offersStudioThemeInfo(template.theme)) {
@@ -31676,9 +31708,30 @@
         function offersStudioEffectLabel(id) { return OFFERS_STUDIO_ANIMATIONS.find(x => x[0] === id)?.[1] || 'حركة ناعمة'; }
         function offersStudioAllowedMotion() {
             const screenActive=parseRoute().name==='offers'&&String(parseRoute().param||'').startsWith('screen');
-            if ((offersPreviewPaused&&!screenActive)||(offersDisplayPaused&&screenActive)||document.hidden||offersStudioDeviceTier()==='reduced') return false;
-            if (window.App && App.Motion && App.Motion.level === 'lite') return false;
+            if ((offersPreviewPaused&&!screenActive)||(offersDisplayPaused&&screenActive)||document.hidden||offersStudioDeviceTier()==='reduced'||!offersStudioMotionStatus().active) return false;
             return true;
+        }
+        function offersStudioSetDisplaySuspension(reason,suspended) {
+            const wasSuspended=offersDisplaySuspensions.size>0;
+            if(suspended){
+                if(offersDisplaySuspensions.has(reason))return;
+                offersDisplaySuspensions.add(reason);
+                if(!wasSuspended)offersDisplaySuspendedAt=Date.now();
+                return;
+            }
+            if(!offersDisplaySuspensions.delete(reason)||offersDisplaySuspensions.size)return;
+            if(offersDisplaySuspendedAt&&offersDisplayStartedAt){
+                const resumeAt=Math.max(offersDisplaySuspendedAt,offersDisplayStartedAt);
+                offersDisplayStartedAt+=Math.max(0,Date.now()-resumeAt);
+            }
+            offersDisplaySuspendedAt=0;
+        }
+        function offersStudioDisplayElapsedSeconds(now=Date.now()) {
+            const started=Number(offersDisplayStartedAt)||0;
+            if(!started)return 0;
+            let effectiveNow=Number(now)||Date.now();
+            if(offersDisplaySuspensions.size&&offersDisplaySuspendedAt)effectiveNow=Math.min(effectiveNow,Math.max(started,offersDisplaySuspendedAt));
+            return Math.max(0,(effectiveNow-started)/1000);
         }
         function offersStudioBindLifecycle() {
             if (offersStudioLifecycleBound) return;
@@ -31686,12 +31739,14 @@
             document.addEventListener('visibilitychange', () => {
                 document.body.classList.toggle('offers-page-hidden',document.hidden);
                 if (document.hidden) {
-                    offersDisplayHiddenAt=Date.now();
+                    offersStudioSetDisplaySuspension('hidden',true);
                     if (offersDisplayTimer) { clearInterval(offersDisplayTimer); offersDisplayTimer = null; }
+                    offersStudioStopPreviewStoryTimer();
                 } else {
-                    if(offersDisplayHiddenAt&&offersDisplayStartedAt)offersDisplayStartedAt+=Date.now()-offersDisplayHiddenAt;
-                    offersDisplayHiddenAt=0;
-                    if (parseRoute().name === 'offers' && parseRoute().param === 'screen') offersStudioStartDisplayTimer();
+                    offersStudioSetDisplaySuspension('hidden',false);
+                    const route=parseRoute();
+                    if (route.name==='offers'&&String(route.param||'').startsWith('screen')) offersStudioStartDisplayTimer();
+                    if (route.name==='offers'&&offersEditorDraft) offersStudioStartPreviewStoryTimer();
                 }
             });
             window.addEventListener('resize', () => {
@@ -31699,8 +31754,17 @@
             }, { passive: true });
             const motionPreference=window.matchMedia?.('(prefers-reduced-motion: reduce)');
             motionPreference?.addEventListener?.('change',event=>{
-                if(event.matches&&offersDisplayTimer){clearInterval(offersDisplayTimer);offersDisplayTimer=null;}
-                else if(!event.matches&&parseRoute().name==='offers'&&parseRoute().param==='screen')offersStudioStartDisplayTimer();
+                if(event.matches){
+                    offersStudioSetDisplaySuspension('motion',true);
+                    if(offersDisplayTimer){clearInterval(offersDisplayTimer);offersDisplayTimer=null;}
+                    offersStudioStopPreviewStoryTimer();
+                }else{
+                    if(offersStudioMotionStatus().active)offersStudioSetDisplaySuspension('motion',false);
+                    const route=parseRoute();
+                    if(route.name==='offers'&&String(route.param||'').startsWith('screen'))offersStudioStartDisplayTimer();
+                    if(route.name==='offers'&&offersEditorDraft)offersStudioStartPreviewStoryTimer();
+                }
+                if(parseRoute().name==='offers')render();
             });
         }
         function offersStudioObserveTemplateAnimations(root) {
@@ -31715,30 +31779,68 @@
             }, { rootMargin:'70px 0px', threshold:.02 });
             scenes.forEach(scene => offersStudioTemplateObserver.observe(scene));
         }
+        function offersStudioStopPreviewStoryTimer() {
+            if (offersPreviewTimer) { clearInterval(offersPreviewTimer); offersPreviewTimer = null; }
+            offersPreviewStoryLastTick = 0;
+        }
+        function offersStudioStartPreviewStoryTimer() {
+            if (offersPreviewTimer || !offersEditorDraft || !offersPreviewVisible || offersPreviewPaused || document.hidden || !offersStudioAllowedMotion()) return;
+            offersPreviewStoryLastTick = Date.now();
+            offersPreviewTimer = setInterval(() => {
+                const now = Date.now();
+                if (!offersPreviewVisible || offersPreviewPaused || document.hidden || !offersStudioAllowedMotion()) { offersPreviewStoryLastTick = now; return; }
+                const delta = offersPreviewStoryLastTick ? Math.min(1,Math.max(0,(now-offersPreviewStoryLastTick)/1000)) : 0;
+                offersPreviewStoryLastTick = now;
+                const source = offersPreviewCompare && offersEditorOriginal ? offersEditorOriginal : offersEditorDraft;
+                if (!source) return;
+                const timing = offersStudioStoryTiming(source);
+                offersPreviewStoryElapsed += delta;
+                if (offersPreviewStoryElapsed >= timing.total) offersPreviewStoryElapsed = 0;
+                const layout = el('offersPreviewFrame')?.querySelector('.offers-story-layout');
+                if (layout) offersStudioApplyStoryState(layout,source,offersPreviewStoryElapsed);
+            },250);
+        }
+        function offersStudioRestartPreviewStory() {
+            offersPreviewStoryElapsed = 0;
+            offersPreviewStoryLastTick = Date.now();
+            offersStudioRefreshPreview();
+        }
         function offersStudioObservePreview() {
             offersStudioObserveTemplateAnimations(null);
+            offersStudioStopPreviewStoryTimer();
             if (offersPreviewObserver) { offersPreviewObserver.disconnect(); offersPreviewObserver = null; }
             const stage = el('offersEditorPreviewStage');
             offersPreviewVisible = false;
             if (!stage) return;
-            if (!('IntersectionObserver' in window)) { offersPreviewVisible = true; stage.classList.remove('is-invisible'); return; }
+            const layout = stage.closest('.offers-story-layout');
+            if (!('IntersectionObserver' in window)) { offersPreviewVisible = true; stage.classList.remove('is-invisible'); layout?.classList.remove('is-invisible'); offersStudioStartPreviewStoryTimer(); return; }
             offersPreviewObserver = new IntersectionObserver(entries => {
                 offersPreviewVisible = entries.some(e => e.isIntersecting);
-                stage.classList.toggle('is-invisible', !offersPreviewVisible || !offersStudioAllowedMotion());
+                const invisible = !offersPreviewVisible || !offersStudioAllowedMotion();
+                stage.classList.toggle('is-invisible', invisible);
+                layout?.classList.toggle('is-invisible', invisible);
+                if (offersPreviewVisible) offersStudioStartPreviewStoryTimer(); else offersStudioStopPreviewStoryTimer();
             }, { threshold: .08 });
             offersPreviewObserver.observe(stage);
         }
         function offersStudioObserveDisplay() {
+            offersStudioStopPreviewStoryTimer();
             offersStudioObserveTemplateAnimations(null);
             if (offersDisplayObserver) { offersDisplayObserver.disconnect(); offersDisplayObserver = null; }
             const frame = el('offersScreenStage');
             const stage = frame?.querySelector('.offer-stage');
+            const layout = frame?.querySelector('.offers-story-layout');
             offersDisplayVisible = false;
+            if(offersDisplayTimer){clearInterval(offersDisplayTimer);offersDisplayTimer=null;}
+            offersStudioSetDisplaySuspension('offscreen',true);
             if (!frame || !stage) return;
-            if (!('IntersectionObserver' in window)) { offersDisplayVisible = true; stage.classList.remove('is-invisible'); offersStudioStartDisplayTimer(); return; }
+            if (!('IntersectionObserver' in window)) { offersDisplayVisible = true; offersStudioSetDisplaySuspension('offscreen',false); stage.classList.remove('is-invisible'); layout?.classList.remove('is-invisible'); offersStudioStartDisplayTimer(); return; }
             offersDisplayObserver = new IntersectionObserver(entries => {
                 offersDisplayVisible = entries.some(e => e.isIntersecting);
-                stage.classList.toggle('is-invisible', !offersDisplayVisible || offersDisplayPaused || !offersStudioAllowedMotion());
+                offersStudioSetDisplaySuspension('offscreen',!offersDisplayVisible);
+                const invisible = !offersDisplayVisible || offersDisplayPaused || !offersStudioAllowedMotion();
+                stage.classList.toggle('is-invisible', invisible);
+                layout?.classList.toggle('is-invisible', invisible);
                 if (offersDisplayVisible) offersStudioStartDisplayTimer();
                 else if (offersDisplayTimer) { clearInterval(offersDisplayTimer); offersDisplayTimer = null; }
             }, { threshold: .08 });
@@ -31747,6 +31849,7 @@
         function offersStudioStopObservers() {
             if (offersPreviewObserver) { offersPreviewObserver.disconnect(); offersPreviewObserver = null; }
             if (offersDisplayObserver) { offersDisplayObserver.disconnect(); offersDisplayObserver = null; }
+            offersStudioStopPreviewStoryTimer();
             offersStudioObserveTemplateAnimations(null);
             offersPreviewVisible = false; offersDisplayVisible = false;
         }
@@ -31813,7 +31916,7 @@
             const transition = offersStudioAllowedMotion() ? `os-transition-${['fade','slide','zoom','reveal'].includes(exp.animation.transition)?exp.animation.transition:'fade'}` : '';
             const direction = ['rtl','ltr','up','down'].includes(exp.animation.direction)?exp.animation.direction:'rtl';
             const isUpcoming = offersStudioStatus(offer) === 'upcoming';
-            const showSteps = (exp.steps || []).some(s => s.title) && (isScreen || opts.showSteps);
+            const showSteps = opts.showSteps === false ? false : (exp.steps || []).some(s => s.title) && (isScreen || opts.showSteps);
             const bg = offersStudioHex(theme.bg,'#10100d'), bg2 = offersStudioHex(theme.bg2,'#292015');
             let bgMode = '';
             if(theme.background==='solid')bgMode=`background:${bg};`;
@@ -31844,6 +31947,58 @@
             </div>`;
         }
 
+        function offersStudioStorySteps(offer) {
+            return (offer?.experience?.steps || []).filter(step => offersStudioText(step?.title,120).trim()).slice(0,OFFERS_STUDIO_MAX_STEPS);
+        }
+        function offersStudioStoryTiming(offer) {
+            const duration = Math.max(5,Number(offer?.durationSec)||10);
+            const count = offersStudioStorySteps(offer).length;
+            if (!count) return { total:duration, offer:duration, overview:0, step:0, finale:0 };
+            const base = { offer:3.8, overview:3.5+Math.max(0,count-4)*.65, step:2.75, finale:2.8 };
+            const minimum = base.offer + base.overview + (base.step*count) + base.finale;
+            const scale = Math.max(1,duration/minimum);
+            const timing = { offer:base.offer*scale, overview:base.overview*scale, step:base.step*scale, finale:base.finale*scale };
+            return { ...timing, total:Math.max(duration,minimum) };
+        }
+        function offersStudioStoryState(offer,elapsed=0) {
+            const steps = offersStudioStorySteps(offer), timing = offersStudioStoryTiming(offer);
+            let t = Math.max(0,Number(elapsed)||0);
+            if (!steps.length || t < timing.offer) return { phase:'offer', stepIndex:-1, timing, total:timing.total };
+            t -= timing.offer;
+            if (t < timing.overview) return { phase:'overview', stepIndex:-1, timing, total:timing.total };
+            t -= timing.overview;
+            const index = Math.floor(t/Math.max(.1,timing.step));
+            if (index < steps.length) return { phase:'step', stepIndex:index, timing, total:timing.total };
+            return { phase:'return', stepIndex:-1, timing, total:timing.total };
+        }
+        function offersStudioRenderStoryExperience(offer,opts={}) {
+            const scope = opts.scope==='preview'?'preview':'screen';
+            const steps = offersStudioStorySteps(offer);
+            const elapsed = Math.max(0,Number(opts.elapsed)||0);
+            const computedState = offersStudioStoryState(offer,elapsed);
+            const state = steps.length&&!offersStudioMotionStatus().active?{...computedState,phase:'overview',stepIndex:-1}:computedState;
+            const stage = offersStudioRenderStage(offer,{screen:scope==='screen',preview:scope==='preview',device:opts.device||'desktop',showSteps:false,showTerms:true,stageId:scope==='preview'?'offersEditorPreviewStage':'offersScreenOfferStage'});
+            if (!steps.length) return stage;
+            const exp = offer.experience || {}, theme = { ...offersStudioThemeInfo(exp.theme?.preset), ...(exp.theme||{}) };
+            const accent = offersStudioHex(theme.accent,'#f4c766');
+            const summary = steps.map((step,i)=>`<li class="os-story-summary-item" style="--story-index:${i}"><span class="os-story-summary-number">${String(i+1).padStart(2,'0')}</span><div><b>${esc(offersStudioText(step.title,120))}</b>${step.detail?`<small>${esc(offersStudioText(step.detail,220))}</small>`:''}</div><i class="fa-solid fa-check" aria-hidden="true"></i></li>`).join('');
+            const cards = steps.map((step,i)=>`<article class="os-story-step-card ${state.phase==='step'&&state.stepIndex===i?'is-active':''}" data-step-index="${i}" aria-hidden="${state.phase==='step'&&state.stepIndex===i?'false':'true'}"><div class="os-story-step-visual" aria-hidden="true"><span class="os-story-orbit os-story-orbit-a"></span><span class="os-story-orbit os-story-orbit-b"></span><span class="os-story-spark os-story-spark-a"></span><span class="os-story-spark os-story-spark-b"></span><div class="os-story-step-icon">${offersStudioIcon(step.icon)}</div><span class="os-story-step-number">${String(i+1).padStart(2,'0')}</span><span class="os-story-step-check">${offersStudioIcon('fa-check')}</span></div><div class="os-story-step-copy"><span class="os-story-kicker">الخطوة ${i+1} من ${steps.length} · ${esc(offersStudioCategoryLabel(exp.category))}</span><h3>${esc(offersStudioText(step.title,120))}</h3>${step.detail?`<p>${esc(offersStudioText(step.detail,220))}</p>`:`<p>اتبع هذه الخطوة للاستفادة من العرض.</p>`}<div class="os-story-step-progress"><span style="--story-index:${i}"></span></div></div></article>`).join('');
+            const paused = scope==='screen'?offersDisplayPaused:offersPreviewPaused;
+            return `<div class="offers-story-layout offers-story-${scope} ${paused?'is-paused':''}" data-story-phase="${state.phase}" data-step-index="${state.stepIndex}" style="--story-accent:${accent};--story-progress:${Math.min(100,elapsed/Math.max(1,state.total)*100)}%"><div class="offers-story-offer">${stage}</div><aside class="offers-story-panel" aria-label="طريقة الحصول على العرض" aria-live="polite"><header class="offers-story-panel-head"><span><i class="fa-solid fa-list-check"></i> خطوات الاستفادة</span><h2>طريقة الحصول على العرض</h2><p>${esc(offersStudioText(offer.title||'العرض',100))}</p></header><ol class="offers-story-overview" aria-hidden="${state.phase==='overview'?'false':'true'}">${summary}</ol><div class="offers-story-step-deck" aria-live="polite">${cards}</div><footer class="offers-story-panel-foot"><span class="os-story-state-label">${state.phase==='overview'?'كل الخطوات':state.phase==='step'?`الخطوة ${state.stepIndex+1} من ${steps.length}`:'طريقة الاستفادة'}</span><div class="offers-story-progress"><span></span></div></footer></aside></div>`;
+        }
+        function offersStudioApplyStoryState(root,offer,elapsed=0) {
+            if (!root) return;
+            const state = offersStudioStoryState(offer,elapsed), steps = offersStudioStorySteps(offer);
+            root.dataset.storyPhase = state.phase;
+            root.dataset.stepIndex = String(state.stepIndex);
+            root.style.setProperty('--story-progress',`${Math.min(100,Math.max(0,elapsed)/Math.max(1,state.total)*100)}%`);
+            const paused = root.classList.contains('offers-story-screen')?offersDisplayPaused:offersPreviewPaused;
+            root.classList.toggle('is-paused',paused);
+            const overview=root.querySelector('.offers-story-overview');if(overview)overview.setAttribute('aria-hidden',state.phase==='overview'?'false':'true');
+            const deck=root.querySelector('.offers-story-step-deck');
+            if(deck){deck.setAttribute('aria-hidden',state.phase==='step'?'false':'true');deck.querySelectorAll('.os-story-step-card').forEach((card,i)=>{const active=state.phase==='step'&&i===state.stepIndex;card.classList.toggle('is-active',active);card.setAttribute('aria-hidden',active?'false':'true');});}
+            const label=root.querySelector('.os-story-state-label');if(label)label.textContent=state.phase==='overview'?'كل الخطوات':state.phase==='step'?`الخطوة ${state.stepIndex+1} من ${steps.length}`:state.phase==='return'?'اكتملت الخطوات':'طريقة الاستفادة';
+        }
         function offersStudioBadge(offer) {
             const status = offersStudioStatus(offer);
             const cls = status === 'expired' ? 'is-expired' : status === 'upcoming' ? 'is-upcoming' : status === 'paused' ? '' : '';
@@ -31938,7 +32093,7 @@
                 <div class="os-toolbar"><div class="os-tabs">${tabs}</div><div class="os-actions">${canManage?`<button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioOpenTemplateGallery()"><i class="fa-solid fa-grip"></i> اختر قالبًا</button>`:''}<button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioRefreshLocal()"><i class="fa-solid fa-rotate"></i> تحديث</button></div></div>
                 ${section==='templates'?offersStudioRenderTemplateGallery():section==='graphics'?offersStudioRenderGraphicsGallery():offersStudioRenderOfferLibrary()}
                 <div class="os-hint" style="text-align:center;padding:.35rem">تُحفظ بيانات الحملة فقط داخل <code>showroomOffers/{offerId}</code>. القوالب والإعدادات المحلية والمعاينة لا تنشئ مسارات أو قراءات Firebase إضافية.</div>
-            </div>`, after:()=>offersStudioObserveTemplateAnimations(section==='templates'?el('offersTemplateGallery'):null) };
+            </div>`, after:()=>{offersStudioStopPreviewStoryTimer();offersStudioObserveTemplateAnimations(section==='templates'?el('offersTemplateGallery'):null)} };
         }
         function offersStudioRenderEditorView() {
             if (!offersStudioCanManage()) return { title:'غير مصرح',html:`<div class="os-warning">ليس لديك صلاحية إدارة عروض المعرض.</div>` };
@@ -31956,13 +32111,14 @@
             const title = newOffer?'إنشاء عرض جديد':'تحرير التجربة التسويقية';
             const tabs = [['content','المحتوى','fa-pen-to-square'],['scene','المشهد والجرافيك','fa-palette'],['products','المنتجات','fa-border-all'],['gifts','الهدايا','fa-gift'],['shipping','الشحن','fa-truck-fast'],['steps','خطوات الاستفادة','fa-list-check'],['layers','العناصر','fa-layer-group'],['terms','الشروط','fa-file-lines']].map(([key,label,icon])=>`<button class="os-tab ${offersEditorTab===key?'is-active':''}" onclick="offersStudioSetEditorTab('${key}')">${offersStudioIcon(icon)} ${label}</button>`).join('');
             const previewSource = offersPreviewCompare && offersEditorOriginal ? offersEditorOriginal : draft;
+            const previewMotion = offersStudioMotionStatus();
             const canSave = offersStudioCanManage() && offersExperienceLoaded && !offersExperienceError && !offersSaveBusy;
             return { title, actions:`<button class="${BTN_SECONDARY}" onclick="offersStudioGoBack()"><i class="fa-solid fa-arrow-right"></i> المكتبة</button><button class="${BTN_PRIMARY}" ${canSave?'':'disabled'} onclick="offersStudioSave()"><i class="fa-solid fa-floppy-disk"></i> ${offersSaveBusy?'جارٍ الحفظ…':'حفظ العرض'}</button>`, html:`<div class="offers-studio os-shell">
                 <div class="os-editor-top"><div><div class="os-eyebrow" style="color:#52816e"><i class="fa-solid fa-wand-magic-sparkles"></i> ${newOffer?'NEW CAMPAIGN':'CAMPAIGN EDITOR'}</div><h1 class="os-title" style="color:#17332d;font-size:1.65rem;margin:.35rem 0">${esc(title)}</h1><p class="os-subtitle" style="color:#74837e">حرّر التفاصيل من اللوحة، وشاهد المشهد يتحدث مباشرة. لا تُحفظ التغييرات إلا عند الضغط على «حفظ العرض».</p></div><div class="os-actions"><span id="offersDirtyBadge" class="os-chip">${offersEditorDirty?'تغييرات غير محفوظة':'جاهز للمعاينة'}</span><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioToggleCompare()"><i class="fa-solid fa-code-compare"></i> ${offersPreviewCompare?'عرض التعديلات':'مقارنة قبل / بعد'}</button><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioOpenScreen()"><i class="fa-solid fa-display"></i> شاشة الزوار</button></div></div>
                 ${offersStudioPendingRemote?`<div class="os-warning">تغيّرت بيانات هذا العرض في جلسة أخرى بينما تعديلاتك غير محفوظة. راجع السجل قبل الحفظ. <button class="os-btn os-btn-outline os-btn-mini" style="margin-inline-start:.4rem" onclick="offersStudioReloadRemote()">تحميل آخر نسخة</button></div>`:''}
                 ${offersExperienceError?`<div class="os-warning">لا يمكن حفظ العرض حتى يعود الاتصال بمكتبة showroomOffers. ${esc(offersExperienceError)} <button class="os-btn os-btn-outline os-btn-mini" style="margin-inline-start:.4rem" onclick="offersStudioRetry()">إعادة الاتصال</button></div>`:''}
                 <div class="os-editor-grid"><section class="os-surface os-editor-panel"><div class="os-surface-head"><div><h3>لوحة التصميم</h3><p>اختر المحتوى أو المشهد، وخصص العناصر خطوة بخطوة.</p></div><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioOpenTemplateGallery()"><i class="fa-solid fa-clone"></i> قالب آخر</button></div><div class="os-surface-body"><div class="os-tabs" style="margin-bottom:.9rem">${tabs}</div><div class="os-editor-fields">${offersStudioEditorTabMarkup()}</div></div></section>
-                    <section class="os-surface os-preview-panel"><div class="os-preview-tools"><div class="os-segment" aria-label="حجم المعاينة">${[['desktop','fa-desktop','مكتبي'],['tablet','fa-tablet-screen-button','لوحي'],['mobile','fa-mobile-screen-button','هاتف']].map(([key,icon,label])=>`<button class="${offersPreviewDevice===key?'is-active':''}" onclick="offersStudioSetPreviewDevice('${key}')"><i class="fa-solid ${icon}"></i> ${label}</button>`).join('')}</div><div class="os-actions"><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioTogglePreviewMotion()"><i class="fa-solid fa-${offersPreviewPaused?'play':'pause'}"></i> ${offersPreviewPaused?'تشغيل':'إيقاف الحركة'}</button></div></div><div class="os-preview-canvas"><div class="os-preview-frame" data-device="${offersPreviewDevice}" id="offersPreviewFrame">${offersStudioRenderStage(previewSource,{preview:true,device:offersPreviewDevice,showSteps:true,showTerms:true,stageId:'offersEditorPreviewStage'})}</div></div><div class="os-preview-note" id="offersPreviewCaption">معاينة محلية حية · لا تحفظ ولا تقرأ من Firebase · ${offersPreviewCompare?'تعرض النسخة الأصلية للمقارنة':''}</div></section></div>
+                    <section class="os-surface os-preview-panel"><div class="os-preview-tools"><div class="os-segment" aria-label="حجم المعاينة">${[['desktop','fa-desktop','مكتبي'],['tablet','fa-tablet-screen-button','لوحي'],['mobile','fa-mobile-screen-button','هاتف']].map(([key,icon,label])=>`<button class="${offersPreviewDevice===key?'is-active':''}" onclick="offersStudioSetPreviewDevice('${key}')"><i class="fa-solid ${icon}"></i> ${label}</button>`).join('')}</div><div class="os-actions"><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioRestartPreviewStory()"><i class="fa-solid fa-rotate-right"></i> إعادة التسلسل</button><button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioTogglePreviewMotion()"><i class="fa-solid fa-${offersPreviewPaused?'play':'pause'}"></i> ${offersPreviewPaused?'تشغيل التسلسل':'إيقاف التسلسل'}</button></div></div><div class="os-preview-canvas"><div class="os-preview-frame" data-device="${offersPreviewDevice}" id="offersPreviewFrame">${offersStudioRenderStoryExperience(previewSource,{scope:'preview',device:offersPreviewDevice,elapsed:offersPreviewStoryElapsed})}</div></div>${previewMotion.active?'':`<div class="os-template-motion-note is-paused" role="status"><i class="fa-solid fa-circle-pause"></i><span>${esc(previewMotion.message)}</span>${previewMotion.canEnable?`<button class="os-btn os-btn-outline os-btn-mini" onclick="offersStudioEnableTemplateMotion()">تفعيل الحركة المتوازنة</button>`:''}</div>`}<div class="os-preview-note" id="offersPreviewCaption">عرض كامل → ملخص الخطوات → كل خطوة بجرافيكها → عودة كاملة · معاينة محلية${offersPreviewCompare?' · النسخة الأصلية للمقارنة':''}</div></section></div>
                 <div class="os-hint">ملاحظة الأداء: الحركة تستخدم transform وopacity وتُخفّف تلقائيًا حسب إعدادات الجهاز. هدف 120Hz مشروط بدعم الشاشة والمتصفح ولا يمثل ضمانًا ثابتًا.</div>
             </div>`, after:()=>offersStudioObservePreview() };
         }
@@ -31971,13 +32127,16 @@
             const active = draftPreview ? [offersStudioScreenDraft] : offersStudioSorted().filter(o=>singleId?o.id===singleId:offersStudioStatus(o)==='active');
             const current = draftPreview ? offersStudioScreenDraft : singleId ? active[0] : offersStudioCurrentDisplayOffer(active);
             const empty = !current;
-            const duration = Math.max(5,Number(current?.durationSec)||10);
-            const elapsed = offersDisplayStartedAt ? Math.min(duration,Math.floor((Date.now()-offersDisplayStartedAt)/1000)) : 0;
-            const progress = duration ? (elapsed/duration)*100 : 0;
+            const timing = current ? offersStudioStoryTiming(current) : { total:10 };
+            const duration = timing.total;
+            const elapsed = offersDisplayStartedAt ? Math.min(duration,offersStudioDisplayElapsedSeconds()) : 0;
+            const progress = duration ? Math.min(100,(elapsed/duration)*100) : 0;
             const position = current ? Math.max(0,active.findIndex(o=>o.id===current.id)) : 0;
+            const motion = offersStudioMotionStatus();
+            const motionNote = !motion.active ? `<div class="offers-screen-motion-note"><i class="fa-solid fa-circle-pause"></i><span>${esc(motion.message)}</span>${motion.canEnable?`<button class="os-btn os-btn-light os-btn-mini" onclick="offersStudioEnableTemplateMotion()">تفعيل الحركة المتوازنة</button>`:''}</div>` : '';
             const navBack = offersStudioCanManage()?`<button class="os-btn os-btn-light" onclick="offersStudioExitScreen()"><i class="fa-solid fa-arrow-right"></i><span>المكتبة</span></button>`:`<button class="os-btn os-btn-light" onclick="offersStudioExitScreen()"><i class="fa-solid fa-arrow-right"></i><span>عودة</span></button>`;
-            const stage = current ? `<div id="offersScreenStage" class="offers-screen-frame">${offersStudioRenderStage(current,{screen:true,device:'desktop',showSteps:true,showTerms:true})}</div>` : `<div class="offers-screen-empty"><i class="fa-solid fa-display"></i><h2>${offersExperienceLoaded?'لا يوجد عرض فعّال الآن':'جارٍ تحميل العروض'}</h2><p>${offersExperienceLoaded?'ستظهر هنا العروض المفعّلة ضمن تواريخها. يمكنك مراجعة العروض القادمة أو ضبط تاريخ الحملة من الاستوديو.':'يتم الاتصال بقاعدة العرض الحالية فقط.'}</p></div>`;
-            return { title:'شاشة زوار المعرض',actions:'',html:`<div class="offers-studio offers-screen-root"><div class="offers-screen-header"><div class="offers-screen-brand"><i class="fa-solid fa-sparkles"></i><span>${esc(appData.settings?.systemName||'معرض السيراميك والأدوات الصحية')} · عروض وتجارب</span></div><div class="offers-screen-controls">${navBack}<button class="os-btn os-btn-light" onclick="offersStudioDisplayPause()"><i class="fa-solid fa-${offersDisplayPaused?'play':'pause'}"></i><span>${offersDisplayPaused?'تشغيل العرض':'إيقاف مؤقت'}</span></button><button class="os-btn os-btn-light" onclick="offersStudioDisplayNext(-1)" ${active.length<=1?'disabled':''}><i class="fa-solid fa-chevron-right"></i><span>السابق</span></button><button class="os-btn os-btn-light" onclick="offersStudioDisplayNext(1)" ${active.length<=1?'disabled':''}><span>التالي</span><i class="fa-solid fa-chevron-left"></i></button><button class="os-btn os-btn-light" onclick="offersStudioFullscreen()"><i class="fa-solid fa-expand"></i><span>ملء الشاشة</span></button></div></div><main class="offers-screen-main">${stage}</main><div class="offers-screen-footer"><span>${current?`${position+1} من ${active.length} · ${esc(current.title)}`:'شاشة العروض'}</span><div class="offers-screen-progress" id="offersScreenProgress" style="--progress:${progress}%"><span></span></div><span id="offersScreenCountdown">${current?`التالي خلال ${Math.max(0,duration-elapsed)} ث`:'تشغيل شرائح العروض عند توفر عروض فعّالة'}</span><span>Performance · Quality محلي</span></div></div>`,after:()=>offersStudioObserveDisplay() };
+            const stage = current ? `<div id="offersScreenStage" class="offers-screen-frame">${offersStudioRenderStoryExperience(current,{scope:'screen',elapsed,device:'desktop'})}</div>` : `<div class="offers-screen-empty"><i class="fa-solid fa-display"></i><h2>${offersExperienceLoaded?'لا يوجد عرض فعّال الآن':'جارٍ تحميل العروض'}</h2><p>${offersExperienceLoaded?'ستظهر هنا العروض المفعّلة ضمن تواريخها. يمكنك مراجعة العروض القادمة أو ضبط تاريخ الحملة من الاستوديو.':'يتم الاتصال بقاعدة العرض الحالية فقط.'}</p></div>`;
+            return { title:'شاشة زوار المعرض',actions:'',html:`<div class="offers-studio offers-screen-root"><div class="offers-screen-header"><div class="offers-screen-brand"><i class="fa-solid fa-sparkles"></i><span>${esc(appData.settings?.systemName||'معرض السيراميك والأدوات الصحية')} · عروض وتجارب</span></div>${motionNote}<div class="offers-screen-controls">${navBack}<button class="os-btn os-btn-light" onclick="offersStudioDisplayPause()"><i class="fa-solid fa-${offersDisplayPaused?'play':'pause'}"></i><span>${offersDisplayPaused?'تشغيل العرض':'إيقاف مؤقت'}</span></button><button class="os-btn os-btn-light" onclick="offersStudioDisplayNext(-1)" ${active.length<=1?'disabled':''}><i class="fa-solid fa-chevron-right"></i><span>السابق</span></button><button class="os-btn os-btn-light" onclick="offersStudioDisplayNext(1)" ${active.length<=1?'disabled':''}><span>التالي</span><i class="fa-solid fa-chevron-left"></i></button><button class="os-btn os-btn-light" onclick="offersStudioFullscreen()"><i class="fa-solid fa-expand"></i><span>ملء الشاشة</span></button></div></div><main class="offers-screen-main">${stage}</main><div class="offers-screen-footer"><span>${current?`${position+1} من ${active.length} · ${esc(current.title)}`:'شاشة العروض'}</span><div class="offers-screen-progress" id="offersScreenProgress" style="--progress:${progress}%"><span></span></div><span id="offersScreenCountdown">${current?`اكتملت دورة العرض خلال ${Math.max(0,Math.ceil(duration-elapsed))} ث`:'تشغيل شرائح العروض عند توفر عروض فعّالة'}</span><span>Performance · Quality محلي</span></div></div>`,after:()=>offersStudioObserveDisplay() };
         }
         function offersStudioCurrentDisplayOffer(list = null) {
             const offers = list || offersStudioSorted().filter(o=>offersStudioStatus(o)==='active');
@@ -32056,26 +32215,39 @@
             if(offersDisplayTimer){clearInterval(offersDisplayTimer);offersDisplayTimer=null;}
             if(offersClockTimer){clearInterval(offersClockTimer);offersClockTimer=null;}
             offersStudioStopObservers();
-            offersDisplayStartedAt=0;
+            offersDisplayStartedAt=0;offersDisplayPaused=false;offersDisplaySuspensions.clear();offersDisplaySuspendedAt=0;
             document.body.classList.remove('offers-visitor-screen');
         }
         function offersStudioStartDisplayTimer() {
-            if(offersDisplayTimer||document.hidden||offersDisplayPaused||!offersDisplayVisible||parseRoute().param!=='screen'||offersStudioDeviceTier()==='reduced'||(window.App&&App.Motion&&App.Motion.level==='lite'))return;
+            const routeParam=String(parseRoute().param||''),draftMode=routeParam==='screen/__draft__';
+            const motionActive=offersStudioMotionStatus().active;
+            if(motionActive)offersStudioSetDisplaySuspension('motion',false);else offersStudioSetDisplaySuspension('motion',true);
+            if(offersDisplayTimer||document.hidden||offersDisplayPaused||!offersDisplayVisible||(!draftMode&&routeParam!=='screen')||!motionActive)return;
             if(!offersDisplayStartedAt)offersDisplayStartedAt=Date.now();
             if(offersClockTimer){clearInterval(offersClockTimer);offersClockTimer=null;}
             offersDisplayTimer=setInterval(()=>{
                 if(document.hidden||!offersDisplayVisible||offersDisplayPaused)return;
-                if(offersStudioDeviceTier()==='reduced'||(window.App&&App.Motion&&App.Motion.level==='lite')){clearInterval(offersDisplayTimer);offersDisplayTimer=null;return;}
+                if(!offersStudioMotionStatus().active){offersStudioSetDisplaySuspension('motion',true);clearInterval(offersDisplayTimer);offersDisplayTimer=null;return;}
+                const currentRoute=String(parseRoute().param||''),isDraft=currentRoute==='screen/__draft__';
+                if(isDraft){
+                    const draft=offersStudioScreenDraft;if(!draft)return;
+                    const timing=offersStudioStoryTiming(draft),elapsed=offersStudioDisplayElapsedSeconds(),remaining=Math.max(0,Math.ceil(timing.total-elapsed));
+                    const layout=el('offersScreenStage')?.querySelector('.offers-story-layout');if(layout)offersStudioApplyStoryState(layout,draft,elapsed);
+                    const label=el('offersScreenCountdown');if(label)label.textContent=`اكتملت دورة العرض خلال ${remaining} ث`;
+                    const progress=el('offersScreenProgress');if(progress)progress.style.setProperty('--progress',`${Math.min(100,elapsed/timing.total*100)}%`);
+                    if(elapsed>=timing.total){offersDisplayStartedAt=Date.now();render();}
+                    return;
+                }
                 const list=offersStudioSorted().filter(o=>offersStudioStatus(o)==='active');
                 if(!list.length){offersDisplayCurrentId='';offersStudioAfterVisitor();render();return;}
-                const previousId=offersDisplayCurrentId;
-                const current=offersStudioCurrentDisplayOffer(list);
+                const previousId=offersDisplayCurrentId,current=offersStudioCurrentDisplayOffer(list);
                 if(!current)return;
                 if(previousId&&previousId!==current.id){offersDisplayStartedAt=Date.now();render();return;}
-                const dur=Math.max(5,Number(current.durationSec)||10),elapsed=Math.floor((Date.now()-offersDisplayStartedAt)/1000),remaining=Math.max(0,dur-elapsed);
-                const label=el('offersScreenCountdown');if(label)label.textContent=`التالي خلال ${remaining} ث`;
-                const progress=el('offersScreenProgress');if(progress)progress.style.setProperty('--progress',`${Math.min(100,elapsed/dur*100)}%`);
-                if(elapsed>=dur)offersStudioDisplayNext(1);
+                const timing=offersStudioStoryTiming(current),elapsed=offersStudioDisplayElapsedSeconds(),remaining=Math.max(0,Math.ceil(timing.total-elapsed));
+                const layout=el('offersScreenStage')?.querySelector('.offers-story-layout');if(layout)offersStudioApplyStoryState(layout,current,elapsed);
+                const label=el('offersScreenCountdown');if(label)label.textContent=`اكتملت دورة العرض خلال ${remaining} ث`;
+                const progress=el('offersScreenProgress');if(progress)progress.style.setProperty('--progress',`${Math.min(100,elapsed/timing.total*100)}%`);
+                if(elapsed>=timing.total){if(list.length>1)offersStudioDisplayNext(1);else{offersDisplayStartedAt=Date.now();render();}}
             },500);
         }
         function offersStudioAfterVisitor() {
@@ -32171,9 +32343,9 @@
                 const host=el('offersPreviewFrame');if(!host||!offersEditorDraft)return;
                 const source=offersPreviewCompare&&offersEditorOriginal?offersEditorOriginal:offersEditorDraft;
                 host.setAttribute('data-device',offersPreviewDevice);
-                host.innerHTML=offersStudioRenderStage(source,{preview:true,device:offersPreviewDevice,showSteps:true,showTerms:true,stageId:'offersEditorPreviewStage'});
+                host.innerHTML=offersStudioRenderStoryExperience(source,{scope:'preview',device:offersPreviewDevice,elapsed:offersPreviewStoryElapsed});
                 offersStudioObservePreview();
-                const cap=el('offersPreviewCaption');if(cap)cap.textContent=`معاينة محلية حية · لا تحفظ ولا تقرأ من Firebase · ${offersPreviewCompare?'النسخة الأصلية للمقارنة':'التعديلات الحالية'}`;
+                const cap=el('offersPreviewCaption');if(cap)cap.textContent=`عرض كامل → ملخص الخطوات → كل خطوة بجرافيكها → عودة كاملة · معاينة محلية · ${offersPreviewCompare?'النسخة الأصلية للمقارنة':'التعديلات الحالية'}`;
             });
         }
         function offersStudioSetEditorTab(tab) { if(!['content','scene','products','gifts','shipping','steps','layers','terms'].includes(tab))return;offersEditorTab=tab;render(); }
@@ -32211,7 +32383,7 @@
         function offersStudioStartFromEffect(id) { if(!offersStudioCanManage())return;offersStudioOpenEditor('');if(!offersEditorDraft)return;offersEditorTab='scene';offersEditorDraft.experience.animation.entrance=id;offersEditorDirty=true; }
         function offersStudioGoBack() {
             if(offersEditorDirty&&!confirm('لديك تغييرات غير محفوظة. هل تريد مغادرة المحرر دون حفظها؟'))return;
-            offersEditorId='';offersEditorDraft=null;offersEditorOriginal=null;offersEditorDirty=false;offersStudioPendingRemote=false;navigate('offers');
+            offersStudioStopPreviewStoryTimer();offersPreviewStoryElapsed=0;offersEditorId='';offersEditorDraft=null;offersEditorOriginal=null;offersEditorDirty=false;offersStudioPendingRemote=false;navigate('offers');
         }
         function offersStudioSetMode(mode) { offersStudioLocalSettings.mode=mode==='quality'?'quality':'performance';offersStudioSaveLocalSettings();if(parseRoute().name==='offers')render(); }
         function offersStudioRefreshLocal() {
@@ -32245,6 +32417,7 @@
         function offersStudioApplyTemplate(id) {
             if(!offersEditorDraft)return;
             const t=offersStudioTemplate(id), base=offersStudioCreateExperience(id), exp=offersEditorDraft.experience;
+            offersPreviewStoryElapsed=0;offersPreviewStoryLastTick=0;
             exp.templateId=t.id;exp.category=t.category;exp.scene=t.scene;exp.theme={...exp.theme,...base.theme};exp.animation={...exp.animation,...base.animation};
             if(!exp.steps?.length)exp.steps=base.steps;
             if(t.category==='gifts'&&!exp.gifts.length)exp.gifts=base.gifts;
@@ -32255,26 +32428,27 @@
             if(id){const existing=offersExperienceItems.find(o=>o.id===id);if(!existing)return toast('لم نعثر على هذا العرض','error');offersEditorId=id;offersEditorDraft=offersStudioCopy(existing);offersEditorOriginal=offersStudioCopy(existing);offersEditorDirty=false;offersStudioPendingRemote=false;}
             else {offersEditorId='new';offersEditorDraft=offersStudioCreateOffer();offersEditorOriginal=offersStudioCopy(offersEditorDraft);offersEditorDirty=false;offersStudioPendingRemote=false;offersEditorTab='content';}
             offersStudioReturnRoute=offersEditorId==='new'?'offers/new':'offers/edit/'+offersEditorId;
-            offersPreviewCompare=false;offersPreviewPaused=false;
+            offersPreviewCompare=false;offersPreviewPaused=false;offersPreviewStoryElapsed=0;offersPreviewStoryLastTick=0;
             navigate(offersEditorId==='new'?'offers/new':'offers/edit/'+offersEditorId);
         }
         function offersStudioOpenTemplate(id) {
             if(!offersStudioCanManage())return;
-            offersEditorId='new';offersEditorDraft=offersStudioCreateOffer(id);offersEditorOriginal=offersStudioCopy(offersEditorDraft);offersEditorDirty=false;offersEditorTab='content';offersPreviewCompare=false;offersStudioPendingRemote=false;offersStudioReturnRoute='offers/new';
+            offersEditorId='new';offersEditorDraft=offersStudioCreateOffer(id);offersEditorOriginal=offersStudioCopy(offersEditorDraft);offersEditorDirty=false;offersEditorTab='content';offersPreviewCompare=false;offersPreviewPaused=false;offersPreviewStoryElapsed=0;offersPreviewStoryLastTick=0;offersStudioPendingRemote=false;offersStudioReturnRoute='offers/new';
             navigate('offers/new');
         }
         function offersStudioOpenScreen() {
             const fromEditor=!!offersEditorDraft;
             offersStudioReturnRoute=fromEditor?(offersEditorId==='new'?'offers/new':'offers/edit/'+offersEditorId):'offers';
-            offersDisplayPaused=false;offersPreviewPaused=false;offersDisplayStartedAt=Date.now();
+            offersStudioStopPreviewStoryTimer();offersStudioSetDisplaySuspension('manual',false);if(offersStudioMotionStatus().active)offersStudioSetDisplaySuspension('motion',false);offersDisplayPaused=false;offersPreviewPaused=false;offersDisplayStartedAt=Date.now();
             if(fromEditor){offersStudioScreenDraft=offersStudioCopy(offersEditorDraft);offersDisplayCurrentId='';navigate('offers/screen/__draft__');}
             else {offersStudioScreenDraft=null;navigate('offers/screen');}
         }
         function offersStudioExitScreen() {
             const target=offersStudioReturnRoute||'offers';
+            offersStudioAfterVisitor();offersDisplayStartedAt=0;offersDisplayPaused=false;offersStudioSetDisplaySuspension('manual',false);if(offersStudioMotionStatus().active)offersStudioSetDisplaySuspension('motion',false);
             if(target.startsWith('offers/edit/')||target==='offers/new'){
-                offersDisplayStartedAt=0;offersStudioReturnRoute='offers';navigate(target);
-            }else {offersDisplayStartedAt=0;navigate('offers');}
+                offersStudioReturnRoute='offers';navigate(target);
+            }else navigate('offers');
         }
         function offersStudioFullscreen() {
             const target=el('content')?.querySelector('.offers-screen-root')||document.documentElement;
@@ -32283,7 +32457,11 @@
         }
         function offersStudioDisplayPause() {
             offersDisplayPaused=!offersDisplayPaused;
-            const stage=el('offersScreenStage')?.querySelector('.offer-stage');if(stage)stage.classList.toggle('is-paused',offersDisplayPaused);
+            offersStudioSetDisplaySuspension('manual',offersDisplayPaused);
+            const frame=el('offersScreenStage'),stage=frame?.querySelector('.offer-stage'),layout=frame?.querySelector('.offers-story-layout');
+            const invisible=!offersDisplayVisible||document.hidden||!offersStudioMotionStatus().active;
+            if(stage){stage.classList.toggle('is-paused',offersDisplayPaused);stage.classList.toggle('is-invisible',invisible);}
+            if(layout){layout.classList.toggle('is-paused',offersDisplayPaused);layout.classList.toggle('is-invisible',invisible);}
             if(offersDisplayPaused&&offersDisplayTimer){clearInterval(offersDisplayTimer);offersDisplayTimer=null;}
             else if(!offersDisplayPaused)offersStudioStartDisplayTimer();
             const btn=document.querySelector('.offers-screen-controls button:nth-child(2)');if(btn)btn.innerHTML=`<i class="fa-solid fa-${offersDisplayPaused?'play':'pause'}"></i><span>${offersDisplayPaused?'تشغيل العرض':'إيقاف مؤقت'}</span>`;
@@ -32329,7 +32507,7 @@
         function offersStudioContentTab() {
             const d=offersEditorDraft,exp=d.experience;
             const cats=OFFERS_STUDIO_CATEGORIES.filter(x=>['main','products','gifts','shipping','seasonal','exclusive'].includes(x[0])).map(x=>[x[0],x[1]]);
-            const dates=`<div class="os-field-grid">${offersStudioFieldHtml('تاريخ بداية العرض','legacy.startDate',d.startDate,{type:'date'})}${offersStudioFieldHtml('تاريخ نهاية العرض','legacy.endDate',d.endDate,{type:'date'})}${offersStudioFieldHtml('مدة العرض على شاشة الزوار (ثوانٍ)','legacy.durationSec',d.durationSec,{type:'select',options:[[5,'5 ثوانٍ'],[8,'8 ثوانٍ'],[10,'10 ثوانٍ'],[15,'15 ثانية'],[20,'20 ثانية'],[30,'30 ثانية']]})}${offersStudioFieldHtml('التصنيف','category',exp.category,{type:'select',options:cats})}</div>`;
+            const dates=`<div class="os-field-grid">${offersStudioFieldHtml('تاريخ بداية العرض','legacy.startDate',d.startDate,{type:'date'})}${offersStudioFieldHtml('تاريخ نهاية العرض','legacy.endDate',d.endDate,{type:'date'})}${offersStudioFieldHtml('المدة المستهدفة لدورة الإعلان (ثوانٍ)','legacy.durationSec',d.durationSec,{type:'select',hint:'تُمدّد الدورة تلقائيًا إذا قصرت المدة المختارة؛ ومع 3–4 نقاط تستغرق نحو 18–21 ثانية، وتطول مع خطوات أكثر. يعود الإعلان كاملًا قبل الانتقال.',options:[[5,'5 ثوانٍ'],[8,'8 ثوانٍ'],[10,'10 ثوانٍ'],[15,'15 ثانية'],[20,'20 ثانية'],[30,'30 ثانية']]})}${offersStudioFieldHtml('التصنيف','category',exp.category,{type:'select',options:cats})}</div>`;
             return `<div class="os-subpanel"><h4>رسالة العرض</h4><div class="os-field-grid">${offersStudioFieldHtml('عنوان الحملة *','legacy.title',d.title,{wide:true,placeholder:'مثال: هدية راقية مع اختيارك'})}${offersStudioFieldHtml('وصف البطاقة','legacy.body',d.body,{type:'textarea',wide:true,placeholder:'ما الذي يميز هذا العرض؟'})}${offersStudioFieldHtml('العنوان الفرعي','experience.subtitle',exp.subtitle,{wide:true,placeholder:'سطر مختصر داعم للعنوان'})}${offersStudioFieldHtml('شارة صغيرة','legacy.badge',d.badge,{placeholder:'مثل: لفترة محدودة'})}${offersStudioFieldHtml('دعوة الإجراء','experience.cta',exp.cta,{placeholder:'كيف تستفيد من العرض؟'})}${offersStudioFieldHtml('نص الخصم / القيمة','legacy.discountText',d.discountText,{placeholder:'خصم 20% أو 500 جنيه'})}${offersStudioFieldHtml('نص السعر','legacy.priceText',d.priceText,{placeholder:'السعر بعد الخصم'})}</div></div><div class="os-subpanel"><h4>مواعيد العرض وشاشة الزوار</h4>${dates}<div class="os-field-grid" style="margin-top:.75rem">${offersStudioFieldHtml('الحد الأدنى للشراء (اختياري)','legacy.thresholdAmount',d.thresholdAmount,{type:'number',attrs:'min="1" max="999999999"'})}<div style="display:grid;gap:.55rem;align-content:center">${offersStudioToggleHtml('العرض فعّال ضمن تواريخه','legacy.active',d.active)}${offersStudioToggleHtml('تثبيت كعرض مميز في الشاشة','legacy.pinned',d.pinned)}</div></div><div class="os-hint" style="margin-top:.65rem">التواريخ الفعلية محفوظة في الحقول الحالية startDate وendDate، ولا تتغير إعدادات القالب معها.</div></div><div class="os-subpanel"><h4>الصورة الرئيسية</h4>${offersStudioImageField('صورة رئيسية اختيارية','cover','',d.image)}</div>`;
         }
         function offersStudioSceneTab() {
@@ -38717,5 +38895,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a653770fdfe7406b',t:'MTc5NjQ3ODA1MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a653770fdfe7406b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a654040a98b4c1fb',t:'MTc5NjQ4MzgyNg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a654040a98b4c1fb',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
