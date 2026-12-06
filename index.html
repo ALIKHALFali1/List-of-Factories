@@ -31245,6 +31245,36 @@
             settings: param => viewSettings(param)
         };
 
+        function btn(onclick, label, icon, cls = BTN_PRIMARY) {
+            return `<button type="button" onclick="${onclick}" class="${cls} whitespace-nowrap"><i class="fa-solid ${icon}"></i><span>${label}</span></button>`;
+        }
+
+        function computeStats() {
+            const s = { companies: appData.companies.length, totalLists: 0, active: 0, activeOnly: 0, expiring: 0, expired: 0, avgEff: 0, expItems: [], perCompany: [] };
+            let effSum = 0, effCount = 0;
+            appData.companies.forEach(c => c.lists.forEach(l => {
+                s.totalLists++;
+                const st = listState(l);
+                if (!st.active) s.expired++;
+                else {
+                    s.active++;
+                    effSum += effValue(l);
+                    effCount++;
+                    if (st.expiring) { s.expiring++; s.expItems.push({ c, l, days: st.days }); }
+                    else s.activeOnly++;
+                }
+            }));
+            s.avgEff = effCount ? effSum / effCount : 0;
+            s.expItems.sort((a, b) => a.days - b.days);
+            s.perCompany = appData.companies.map(c => {
+                const total = c.lists.length;
+                const active = c.lists.filter(l => listState(l).active).length;
+                const eff = total ? c.lists.reduce((a, l) => a + effValue(l), 0) / total : 0;
+                return { c, total, active, eff };
+            }).sort((a, b) => b.total - a.total || a.c.name.localeCompare(b.c.name, 'ar'));
+            return s;
+        }
+
         // ============ HOME (landing screen): one big card per section this user may open ============
         const HOME_DESC = {
             dashboard: 'ملخص عام للمصنع والأرقام',
