@@ -4,7 +4,7 @@
    - Static CDN / Fonts / Icons: Stale-While-Revalidate (fast mobile startup)
    - Firebase / Live FX APIs / non-GET: Network-Only (never cached)
    ========================================================================== */
-const CACHE_NAME = 'alrahma-static-v1';
+const CACHE_NAME = 'alrahma-static-v2';
 
 const STATIC_HOSTS = [
     'fonts.googleapis.com',
