@@ -14215,8 +14215,9 @@
         let recPeriod = 'month'; // today | week | month | quarter | all
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
         // Customer queue operations are submitted only to the authenticated Cloudflare Worker API.
-        let queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
+        let queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
         let queueKioskPrivacyTimer = null;
+        let queueKioskLastPrintKey = '';
         let queueKioskRequestToken = 0;
         let queueKioskRepDirectory = [];
         let queueKioskRepsLoaded = false;
@@ -15663,7 +15664,11 @@
                 .cq-panel h1 { margin:14px 0 7px; color:#0f172a; font-size:clamp(25px,4vw,37px); line-height:1.2; font-weight:950; letter-spacing:-.02em; }
                 .cq-panel-lead { margin:0 0 23px; color:#64748b; font-size:14px; line-height:1.8; font-weight:600; }
                 .cq-form-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+                .cq-form-grid-single { grid-template-columns:minmax(0,1fr); width:min(100%,480px); }
                 .cq-field { display:block; min-width:0; }
+                .cq-rep-field { width:min(100%,420px); }
+                .cq-rep-select { min-height:44px; padding:9px 12px; font-size:14px; }
+                .cq-optional-tag { display:inline-flex !important; margin-inline-start:5px; padding:2px 7px; border-radius:999px; color:#0e7490 !important; background:#ecfeff; font-size:10px !important; }
                 .cq-field span { display:block; margin-bottom:7px; color:#334155; font-size:13px; font-weight:900; }
                 .cq-input { display:block; width:100%; min-height:50px; border:1px solid #dbe3ee; border-radius:13px; padding:12px 14px; outline:none; background:#fff; color:#0f172a; font:inherit; font-size:15px; transition:border-color .18s,box-shadow .18s; }
                 .cq-input:focus { border-color:#0891b2; box-shadow:0 0 0 4px rgba(8,145,178,.13); }
@@ -15730,6 +15735,23 @@
                     .cq-actions .cq-btn { width:100%; }
                 }
                 @media (prefers-reduced-motion: reduce) { .cq-kiosk-root, .cq-kiosk-orb { animation:none !important; } }
+                @media print {
+                    @page { margin:4mm; }
+                    html, body { width:100% !important; min-height:0 !important; height:auto !important; margin:0 !important; background:#fff !important; }
+                    body.customer-kiosk-on { overflow:visible !important; background:#fff !important; }
+                    body.customer-kiosk-on #appShell, body.customer-kiosk-on #appShell > div, body.customer-kiosk-on #content,
+                    .cq-kiosk-root, .cq-kiosk-shell, .cq-kiosk-stage { position:static !important; width:auto !important; min-width:0 !important; min-height:0 !important; height:auto !important; margin:0 !important; padding:0 !important; overflow:visible !important; background:#fff !important; box-shadow:none !important; border:0 !important; }
+                    .cq-kiosk-shell, .cq-kiosk-stage { display:block !important; }
+                    .cq-kiosk-header, .cq-kiosk-footer, .cq-kiosk-orb, .cq-progress, .cq-visitor-greeting, .cq-flow-head, .cq-kiosk-root::before { display:none !important; }
+                    .cq-panel { width:auto !important; max-width:none !important; margin:0 !important; padding:0 !important; background:#fff !important; border:0 !important; border-radius:0 !important; box-shadow:none !important; }
+                    body.customer-kiosk-on * { visibility:hidden !important; }
+                    #queueKioskPrintReceipt, #queueKioskPrintReceipt * { visibility:visible !important; }
+                    #queueKioskPrintReceipt { position:fixed !important; inset-block-start:0 !important; inset-inline-start:0 !important; width:72mm !important; max-width:72mm !important; margin:0 !important; padding:3mm !important; border:0 !important; border-radius:0 !important; background:#fff !important; box-shadow:none !important; color:#000 !important; font-family:Arial,sans-serif !important; direction:rtl !important; }
+                    #queueKioskPrintReceipt h3 { color:#000 !important; font-size:15pt !important; }
+                    #queueKioskPrintReceipt .cq-ticket-number { color:#000 !important; font-size:35pt !important; margin:4mm 0 !important; }
+                    #queueKioskPrintReceipt .cq-actions { display:none !important; }
+                    #queueKioskPrintReceipt .text-slate-600, #queueKioskPrintReceipt .text-slate-500 { color:#000 !important; }
+                }
             `;
             document.head.appendChild(st);
         }
@@ -15779,7 +15801,7 @@
         }
 
         function queueKioskProgressHtml(current) {
-            const labels = ['بياناتك', 'القسم', 'التفاصيل'];
+            const labels = ['رقم الهاتف', 'القسم', 'التفاصيل'];
             return `<div class="cq-progress" aria-label="خطوات الاستقبال">${labels.map((label, i) => {
                 const step = i + 1;
                 const cls = step === current ? 'is-current' : (step < current ? 'is-done' : '');
@@ -15801,13 +15823,12 @@
                 return `${queueKioskProgressHtml(1)}
                     <section class="cq-panel cq-panel-narrow">
                         <span class="cq-kicker"><i class="fa-solid fa-handshake-angle"></i> أهلاً وسهلاً بك</span>
-                        <h1>نبدأ ببيانات التواصل</h1>
-                        <p class="cq-panel-lead">اكتب اسمك ورقم هاتفك، ثم اختر الخدمة التي تحتاجها. لا تُرسل البيانات إلا عند تأكيد البحث أو تسجيل الطلب.</p>
+                        <h1>نبدأ برقم الهاتف</h1>
+                        <p class="cq-panel-lead">أدخل رقم هاتفك فقط، ثم اختر الخدمة التي تحتاجها. لا نطلب اسمك.</p>
                         ${note}
                         ${queueKioskNoticeHtml()}
                         <form class="mt-5" onsubmit="queueKioskSubmit(event,'identity')">
-                            <div class="cq-form-grid">
-                                <label class="cq-field"><span>الاسم الكامل</span><input class="cq-input" name="name" required maxlength="80" autocomplete="name" value="${esc(state.name)}" oninput="queueKioskDraft('name',this.value)" placeholder="اكتب اسمك"></label>
+                            <div class="cq-form-grid cq-form-grid-single">
                                 <label class="cq-field"><span>رقم الهاتف</span><input class="cq-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"><small class="cq-help">يُستخدم لمطابقة فاتورتك أو متابعة طلبك.</small></label>
                             </div>
                             <div class="cq-actions"><span class="cq-help">لن تُرسل البيانات عند هذه الخطوة.</span><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
@@ -15816,18 +15837,18 @@
             }
             if (state.step === 'services') {
                 return `${queueKioskProgressHtml(2)}
-                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً ${esc(state.name || 'بك')}</h1><p>كيف يمكننا مساعدتك اليوم؟</p><button type="button" class="cq-btn cq-btn-secondary mt-4" onclick="queueKioskBack()">تعديل بيانات التواصل</button></div>
+                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً بك</h1><p>كيف يمكننا مساعدتك اليوم؟</p><button type="button" class="cq-btn cq-btn-secondary mt-4" onclick="queueKioskBack()">تعديل رقم الهاتف</button></div>
                     ${note}
                     <div class="cq-services-grid">
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم فاتورة واحدة وتحقق منها بهاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
-                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>اختر مندوبًا واحصل على رقم انتظار اليوم.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>احصل على رقم انتظار اليوم، واختر المندوب إن رغبت.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>أرسل شكوى تُحفظ في صندوق العملاء المنفصل.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                     </div>`;
             }
 
             const flowTitles = {
                 invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
-                visitor: ['زائر جديد', 'اختر المندوب الذي ترغب في مقابلته.'],
+                visitor: ['زائر جديد', 'يمكنك اختيار مندوب أو إصدار رقم انتظار دون تحديده.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
             const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-user-plus', complaint: 'fa-comment-dots' };
@@ -15860,25 +15881,22 @@
                 </form>`;
             } else if (state.flow === 'visitor') {
                 const reps = queueKioskReps();
-                let repField = '';
-                if (queueKioskRepsLoading) {
-                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ تحميل قائمة المندوبين الآمنة…</span></div>`;
-                } else if (queueKioskRepsError) {
-                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-triangle-exclamation mt-1"></i><span>${esc(queueKioskRepsError)} <button type="button" class="underline font-black" onclick="queueKioskLoadRepresentatives(true)">إعادة المحاولة</button></span></div>`;
-                } else if (reps.length) {
-                    const options = reps.map(rep => `<option value="${esc(rep.id)}" ${state.repId === rep.id ? 'selected' : ''}>${esc(rep.name)}</option>`).join('');
-                    repField = `<label class="cq-field"><span>اختر المندوب</span><select class="cq-input" name="repId" required onchange="queueKioskDraft('repId',this.value)" ${busyAttr}><option value="">— اختر المندوب —</option>${options}</select></label>`;
-                } else {
-                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-users mt-1"></i><span>لا توجد أسماء مندوبين متاحة حاليًا؛ لا يمكن إصدار تذكرة قبل اختيار مندوب معتمد.</span></div>`;
-                }
+                const options = reps.map(rep => `<option value="${esc(rep.id)}" ${state.repId === rep.id ? 'selected' : ''}>${esc(rep.name)}</option>`).join('');
+                const repStatusNote = queueKioskRepsLoading
+                    ? `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ تحميل المندوبين؛ يمكنك المتابعة دون اختيار مندوب.</span></div>`
+                    : queueKioskRepsError
+                        ? `<div class="cq-demo-note"><i class="fa-solid fa-triangle-exclamation mt-1"></i><span>${esc(queueKioskRepsError)} يمكنك إصدار رقم انتظار دون مندوب. <button type="button" class="underline font-black" onclick="queueKioskLoadRepresentatives(true)">إعادة المحاولة</button></span></div>`
+                        : reps.length ? '' : `<div class="cq-result-note cq-result-info">لا توجد أسماء مندوبين متاحة الآن؛ يمكنك إصدار رقم انتظار دون تحديد مندوب.</div>`;
+                const repField = `<label class="cq-field cq-rep-field"><span>المندوب <small class="cq-optional-tag">اختياري</small></span><select class="cq-input cq-rep-select" name="repId" onchange="queueKioskDraft('repId',this.value)" ${busyAttr}><option value="" ${state.repId ? '' : 'selected'}>بدون تحديد</option>${options}</select><small class="cq-help">اترك الحقل على «بدون تحديد» إذا لم تكن تفضل مندوبًا بعينه.</small></label>${repStatusNote}`;
                 if (state.ticket) {
                     const ticket = state.ticket;
-                    form = `<div class="cq-ticket-receipt"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div><div class="text-center text-sm font-extrabold">المندوب: ${esc(ticket.repName || state.repName || '')}</div><div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">تم <i class="fa-solid fa-check"></i></button></div></div>`;
+                    const repName = ticket.repName || state.repName;
+                    form = `<div id="queueKioskPrintReceipt" class="cq-ticket-receipt"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div>${repName ? `<div class="text-center text-sm font-extrabold">المندوب: ${esc(repName)}</div>` : ''}<div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
                 } else {
                     form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
                         <div class="space-y-4">${repField}</div>
                         ${queueKioskNoticeHtml()}
-                        <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr || !reps.length || queueKioskRepsLoading ? 'disabled' : ''}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
+                        <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
                     </form>`;
                 }
             } else {
@@ -15897,7 +15915,7 @@
                 }
             }
             return `${queueKioskProgressHtml(3)}
-                <div class="cq-visitor-greeting"><div><strong>${esc(state.name || '')}</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
+                <div class="cq-visitor-greeting"><div><strong>أهلاً بك</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
                 <section class="cq-panel cq-panel-narrow">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
                     ${note}
@@ -15929,7 +15947,7 @@
         }
 
         function queueKioskDraft(key, value) {
-            if (!['name','phone','invoiceNo','repId','repName','complaintCategory','complaintText'].includes(key)) return;
+            if (!['phone','invoiceNo','repId','repName','complaintCategory','complaintText'].includes(key)) return;
             queueKioskState[key] = String(value || '');
             if (key === 'invoiceNo') {
                 queueKioskState.invoiceResult = null;
@@ -15984,12 +16002,29 @@
             clearTimeout(queueKioskPrivacyTimer);
             queueKioskPrivacyTimer = null;
             queueKioskRequestToken++;
-            queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
+            queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
         }
 
         function queueKioskReset() {
             queueKioskClearState();
             queueKioskRepaint();
+        }
+
+        function queueKioskPrintTicket() {
+            const ticket = queueKioskState.ticket;
+            if (!ticket) return false;
+            const ticketNo = String(ticket.ticketNo || ticket.number || '').trim();
+            const printKey = `${ticket.createdAt || ''}:${ticketNo}`;
+            if (!ticketNo || queueKioskLastPrintKey === printKey || !el('queueKioskPrintReceipt')) return false;
+            queueKioskLastPrintKey = printKey;
+            try {
+                window.print();
+                return true;
+            } catch (err) {
+                queueKioskLastPrintKey = '';
+                console.warn('customer queue ticket could not start printing:', err);
+                return false;
+            }
         }
 
         async function queueKioskSubmit(event, kind) {
@@ -15999,15 +16034,13 @@
             const form = event.currentTarget;
             const fd = new FormData(form);
             if (kind === 'identity') {
-                const name = String(fd.get('name') || '').trim();
                 const phone = custCleanPhone(fd.get('phone') || '');
-                if (!name || phone.length < 8) {
-                    queueKioskState.notice = 'تأكد من كتابة الاسم ورقم هاتف صحيح.';
+                if (phone.length < 8 || phone.length > 13) {
+                    queueKioskState.notice = 'تأكد من كتابة رقم هاتف صحيح.';
                     queueKioskState.noticeKind = 'warning';
                     queueKioskRepaint();
                     return;
                 }
-                queueKioskState.name = name;
                 queueKioskState.phone = phone;
                 queueKioskState.step = 'services';
                 queueKioskState.notice = '';
@@ -16031,18 +16064,19 @@
                 endpoint = 'lookupCustomerInvoice';
                 payload = { invoiceNo, phone: queueKioskState.phone };
             } else if (kind === 'visitor') {
-                const repId = String(fd.get('repId') || '');
-                const selected = queueKioskReps().find(rep => rep.id === repId);
-                if (!selected) {
-                    queueKioskState.notice = 'اختر مندوبًا من القائمة قبل إصدار رقم الانتظار.';
+                const repId = String(fd.get('repId') || '').trim();
+                const selected = repId ? queueKioskReps().find(rep => rep.id === repId) : null;
+                if (repId && !selected) {
+                    queueKioskState.notice = 'اختيار المندوب لم يعد متاحًا؛ حدّث القائمة أو اترك المندوب دون تحديد.';
                     queueKioskState.noticeKind = 'warning';
                     queueKioskRepaint();
                     return;
                 }
-                queueKioskState.repId = selected.id;
-                queueKioskState.repName = selected.name;
+                queueKioskState.repId = selected ? selected.id : '';
+                queueKioskState.repName = selected ? selected.name : '';
                 endpoint = 'createCustomerQueueTicket';
-                payload = { name: queueKioskState.name, phone: queueKioskState.phone, repId: selected.id };
+                payload = { phone: queueKioskState.phone };
+                if (selected) payload.repId = selected.id;
             } else if (kind === 'complaint') {
                 const category = String(fd.get('complaintCategory') || 'other');
                 const details = String(fd.get('complaintText') || '').trim();
@@ -16055,7 +16089,7 @@
                     return;
                 }
                 endpoint = 'submitCustomerComplaint';
-                payload = { name: queueKioskState.name, phone: queueKioskState.phone, category, details };
+                payload = { phone: queueKioskState.phone, category, details };
             } else return;
 
             queueKioskState.busy = true;
@@ -16111,6 +16145,11 @@
                     queueKioskState.busy = false;
                     queueKioskArmPrivacyTimer();
                     queueKioskRepaint();
+                    if (kind === 'visitor' && queueKioskState.ticket) {
+                        setTimeout(() => {
+                            if (requestToken === queueKioskRequestToken) queueKioskPrintTicket();
+                        }, 300);
+                    }
                 }
             }
         }
@@ -35533,6 +35572,11 @@
                         ${annHomePill}
                     </a>`;
             }).join('');
+            const queueShortcut = recCanOpenKiosk() ? `<a href="#/reception/kiosk" class="home-card" aria-label="فتح استقبال العملاء">
+                        <span class="home-card-icon"><i class="fa-solid fa-ticket"></i></span>
+                        <span class="home-card-title">استقبال العملاء</span>
+                        <span class="home-card-desc">تسجيل زائر جديد وإصدار رقم انتظار اليوم</span>
+                    </a>` : '';
             const period = homeCfg.timeColors ? homePeriod(new Date().getHours()) : '';
             const sky = homeCfg.sunArc ? homeSkyPos() : null;
             setTimeout(() => { debtPopupMaybeShow(); annPopupMaybeShow(); }, 180);
@@ -35603,6 +35647,7 @@
                     </div>
                     ${homeAnnouncementsHtml()}
                     <div class="grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-5">
+                        ${queueShortcut}
                         ${cards || '<p class="col-span-2 xl:col-span-3 text-slate-600 font-bold text-center">مفيش أقسام متاحة لحسابك</p>'}
                     </div>
                 </div>`
@@ -39531,5 +39576,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6966ca65fd3fb6d',t:'MTc5NzE4MDE3MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6966ca65fd3fb6d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6968f2548bbdb88',t:'MTc5NzE4MTU4NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6968f2548bbdb88',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
