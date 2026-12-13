@@ -959,6 +959,9 @@
             messagingSenderId: '116896506140',
             appId: '1:116896506140:web:582f86025b10006a511ad9'
         };
+        // Set this to the deployed Cloudflare Worker base URL after deployment; leave blank until ready.
+        // Example: https://customer-queue-api.<your-account>.workers.dev
+        const CUSTOMER_QUEUE_API_BASE_URL = 'https://silent-mode-b969.gameplay4090.workers.dev';
         // Local emulators, for testing only. Keep null in production.
         const FIREBASE_EMULATORS = null;
         // Keys written by earlier versions in this browser (read once, on first setup, to move the data)
@@ -14211,10 +14214,27 @@
         let recTab = 'list'; // list | followups | losses | reps | sources | executive
         let recPeriod = 'month'; // today | week | month | quarter | all
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
-        // Customer Queue UI is intentionally in-memory only until a trusted backend is approved.
-        let queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', notice: '', noticeKind: 'info' };
+        // Customer queue operations are submitted only to the authenticated Cloudflare Worker API.
+        let queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
         let queueKioskPrivacyTimer = null;
+        let queueKioskRequestToken = 0;
+        let queueKioskRepDirectory = [];
+        let queueKioskRepsLoaded = false;
+        let queueKioskRepsLoading = false;
+        let queueKioskRepsError = '';
+        let queueKioskRepsPromise = null;
+        let queueBackendStatus = 'checking';
+        let queueBackendCheckedUid = '';
+        let queueBackendCheckPromise = null;
         let queueAdminTab = 'queue';
+        let queueAdminQueueItems = [];
+        let queueAdminComplaints = [];
+        let queueAdminDay = '';
+        let queueAdminTotalToday = 0;
+        let queueAdminLoading = false;
+        let queueAdminLoadingTab = '';
+        let queueAdminRequestId = 0;
+        let queueAdminError = '';
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
         const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
@@ -14224,7 +14244,7 @@
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
-        const recCanOpenKiosk = () => isSystemAdmin() || recCanView() || can('reception.kiosk');
+        const recCanOpenKiosk = () => isSystemAdmin() || can('reception.kiosk');
         // Kiosk-only accounts are pinned to the customer screen, even if they also have the legacy
         // reception.create permission needed to read the existing representative name directory.
         const recIsKioskAccount = () => !isSystemAdmin() && can('reception.kiosk') && ![
@@ -15475,7 +15495,127 @@
             return `<div class="space-y-4">${periodBar}${kpiBar}${tabsHtml}${panel}</div>`;
         }
 
-        // ===== Customer Queue Management (front-end shell only; no reads or writes to queue/invoice data) =====
+        // ===== Customer Queue Management =====
+        // All queue, complaint and invoice operations go through an authenticated Cloudflare Worker API.
+        function queueCall(name, payload = {}) {
+            const baseUrl = String(CUSTOMER_QUEUE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+            const user = fbAuth && fbAuth.currentUser;
+            if (!baseUrl) {
+                const err = new Error('Customer queue Worker URL is not configured');
+                err.code = 'functions/unavailable';
+                return Promise.reject(err);
+            }
+            if (!user || typeof user.getIdToken !== 'function') {
+                const err = new Error('Firebase user is not signed in');
+                err.code = 'unauthenticated';
+                return Promise.reject(err);
+            }
+            let parsedUrl;
+            try { parsedUrl = new URL(baseUrl); }
+            catch {
+                const err = new Error('Customer queue Worker URL is invalid');
+                err.code = 'functions/unavailable';
+                return Promise.reject(err);
+            }
+            if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsedUrl.hostname))) {
+                const err = new Error('Customer queue Worker must use HTTPS');
+                err.code = 'functions/unavailable';
+                return Promise.reject(err);
+            }
+            return user.getIdToken().then(idToken => fetch(`${baseUrl}/api/${encodeURIComponent(name)}`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                cache: 'no-store',
+                credentials: 'omit'
+            })).then(async response => {
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    const err = new Error(result && result.error && result.error.message || 'Worker request failed');
+                    err.code = result && result.error && result.error.code || (response.status === 503 ? 'unavailable' : 'internal');
+                    throw err;
+                }
+                return result && typeof result === 'object' ? result : {};
+            }).catch(err => {
+                if (!err.code) err.code = 'functions/unavailable';
+                throw err;
+            });
+        }
+
+        function queueFunctionErrorMessage(err, fallback = 'تعذر تنفيذ الطلب الآن.') {
+            const code = String(err && err.code || '').toLowerCase();
+            if (code.includes('not-found') || code.includes('unavailable') || code.includes('deadline-exceeded') || code.includes('internal'))
+                return 'الخدمة الخلفية غير متاحة حاليًا؛ لم يتم حفظ البيانات أو إجراء البحث. يرجى مراجعة الاستقبال.';
+            if (code.includes('resource-exhausted')) return 'تم تجاوز عدد المحاولات المسموح به مؤقتًا. حاول بعد قليل.';
+            if (code.includes('permission-denied') || code.includes('unauthenticated')) return 'حساب الاستقبال غير مخوّل لهذه العملية. تواصل مع الإدارة.';
+            if (code.includes('invalid-argument')) return 'راجع البيانات المدخلة ثم حاول مرة أخرى.';
+            return fallback;
+        }
+
+        function queueBackendNoticeHtml() {
+            if (queueBackendStatus === 'ready') return `<div class="cq-backend-ok"><i class="fa-solid fa-shield-check"></i><span>الاتصال الآمن جاهز. لا تُرسل بياناتك إلا عند تأكيد العملية.</span></div>`;
+            if (queueBackendStatus === 'checking') return `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ التحقق من خدمة الاستقبال الآمنة…</span></div>`;
+            return `<div class="cq-demo-note"><i class="fa-solid fa-lock mt-1"></i><span>خدمة الاستقبال الآمنة غير متصلة حاليًا. لن يُجرى بحث أو حفظ أو إصدار تذكرة حتى تتصل الخدمة. <button type="button" class="underline font-black" onclick="queueBackendRetry()">إعادة المحاولة</button></span></div>`;
+        }
+
+        function queueBackendCheck() {
+            const uid = (fbUser && fbUser.uid) || sessionUserId || '';
+            if (!uid) {
+                queueBackendStatus = 'unavailable';
+                return Promise.resolve(false);
+            }
+            if (queueBackendCheckedUid !== uid) {
+                queueBackendCheckedUid = uid;
+                queueBackendStatus = 'checking';
+                queueBackendCheckPromise = null;
+                queueKioskClearState();
+                queueKioskRepDirectory = [];
+                queueKioskRepsLoaded = false;
+                queueKioskRepsLoading = false;
+                queueKioskRepsError = '';
+                queueKioskRepsPromise = null;
+                queueAdminQueueItems = [];
+                queueAdminComplaints = [];
+                queueAdminDay = '';
+                queueAdminTotalToday = 0;
+                queueAdminLoading = false;
+                queueAdminLoadingTab = '';
+                queueAdminError = '';
+                queueAdminRequestId++;
+            }
+            if (queueBackendStatus === 'ready') return Promise.resolve(true);
+            if (queueBackendCheckPromise) return queueBackendCheckPromise;
+            queueBackendStatus = 'checking';
+            const checkUid = uid;
+            const promise = queueCall('customerQueueHealth').then(() => {
+                if (queueBackendCheckedUid !== checkUid) return false;
+                queueBackendStatus = 'ready';
+                return true;
+            }).catch(err => {
+                if (queueBackendCheckedUid === checkUid) queueBackendStatus = 'unavailable';
+                console.warn('customer queue backend is not ready:', err && err.code);
+                return false;
+            }).finally(() => {
+                if (queueBackendCheckedUid === checkUid) {
+                    queueBackendCheckPromise = null;
+                    if (parseRoute().name === 'reception' && parseRoute().param === 'kiosk') queueKioskRepaint();
+                    if (parseRoute().name === 'reception' && parseRoute().param === 'queue') queueAdminRepaint();
+                }
+            });
+            queueBackendCheckPromise = promise;
+            return promise;
+        }
+
+        function queueBackendRetry() {
+            return queueBackendCheck().then(ready => {
+                if (!ready) return false;
+                const route = parseRoute();
+                if (route.name === 'reception' && route.param === 'kiosk') return queueKioskLoadRepresentatives(true);
+                if (route.name === 'reception' && route.param === 'queue') return queueAdminLoad(queueAdminTab, true);
+                return true;
+            });
+        }
+
         function queueKioskInjectStyles() {
             if (document.getElementById('customerQueueKioskStyles')) return;
             const st = document.createElement('style');
@@ -15536,6 +15676,15 @@
                 .cq-btn-primary { color:#fff; background:linear-gradient(105deg,#0891b2,#2563eb); box-shadow:0 12px 24px rgba(8,145,178,.22); }
                 .cq-btn-secondary { color:#334155; background:#f1f5f9; border:1px solid #e2e8f0; }
                 .cq-demo-note { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; color:#854d0e; background:#fffbeb; border:1px solid #fde68a; border-radius:14px; font-size:12px; font-weight:750; line-height:1.7; }
+                .cq-backend-ok { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; color:#065f46; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:14px; font-size:12px; font-weight:800; line-height:1.7; }
+                .cq-btn:disabled { opacity:.62; cursor:wait; transform:none; filter:none; }
+                .cq-invoice-preview, .cq-ticket-receipt { margin-top:15px; padding:17px; border-radius:16px; border:1px solid #dbeafe; background:linear-gradient(135deg,#eff6ff,#f0fdfa); color:#0f172a; }
+                .cq-invoice-preview h3, .cq-ticket-receipt h3 { margin:0 0 12px; font-weight:950; font-size:18px; }
+                .cq-invoice-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+                .cq-invoice-cell { border:1px solid #dbeafe; border-radius:11px; background:rgba(255,255,255,.8); padding:10px; }
+                .cq-invoice-cell small { display:block; color:#64748b; font-size:10px; font-weight:800; }
+                .cq-invoice-cell b { display:block; margin-top:4px; color:#0f172a; font-size:14px; font-weight:950; }
+                .cq-ticket-number { font-size:clamp(38px,8vw,64px); line-height:1; font-weight:1000; letter-spacing:.05em; color:#0e7490; text-align:center; margin:10px 0; }
                 .cq-result-note { margin-top:14px; padding:13px 15px; border-radius:13px; font-size:12px; line-height:1.75; font-weight:800; }
                 .cq-result-warning { color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; }
                 .cq-result-info { color:#075985; background:#f0f9ff; border:1px solid #bae6fd; }
@@ -15586,13 +15735,42 @@
         }
 
         function queueKioskReps() {
-            let list = [];
-            if (typeof canCust === 'function' && canCust('view')) list = (appData && appData.custReps) || [];
-            else list = recRepDirectory || [];
-            const seen = new Set();
-            return list.filter(r => r && r.id && r.name).map(r => ({ id: String(r.id), name: String(r.name).trim() }))
-                .filter(r => { const k = r.id; if (!k || seen.has(k)) return false; seen.add(k); return true; })
-                .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+            return queueKioskRepDirectory.slice();
+        }
+
+        function queueKioskLoadRepresentatives(force = false) {
+            if (!force && queueKioskRepsLoaded) return Promise.resolve(queueKioskRepDirectory);
+            if (!force && queueKioskRepsPromise) return queueKioskRepsPromise;
+            queueKioskRepsLoading = true;
+            queueKioskRepsError = '';
+            queueKioskRepaint();
+            const requestUid = queueBackendCheckedUid;
+            const promise = queueCall('getQueueRepresentatives').then(data => {
+                if (requestUid !== queueBackendCheckedUid) return [];
+                const seen = new Set();
+                queueKioskRepDirectory = (Array.isArray(data.items) ? data.items : [])
+                    .filter(rep => rep && rep.id && rep.name)
+                    .map(rep => ({ id: String(rep.id), name: String(rep.name).trim() }))
+                    .filter(rep => { if (seen.has(rep.id)) return false; seen.add(rep.id); return true; })
+                    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+                queueKioskRepsLoaded = true;
+                return queueKioskRepDirectory;
+            }).catch(err => {
+                if (requestUid === queueBackendCheckedUid) {
+                    queueKioskRepsError = queueFunctionErrorMessage(err, 'تعذر تحميل قائمة المندوبين.');
+                    queueKioskRepDirectory = [];
+                    queueKioskRepsLoaded = false;
+                }
+                return [];
+            }).finally(() => {
+                if (requestUid === queueBackendCheckedUid) {
+                    queueKioskRepsLoading = false;
+                    queueKioskRepsPromise = null;
+                    queueKioskRepaint();
+                }
+            });
+            queueKioskRepsPromise = promise;
+            return promise;
         }
 
         function queueKioskMaskedPhone(raw) {
@@ -15612,26 +15790,27 @@
         function queueKioskNoticeHtml() {
             if (!queueKioskState.notice) return '';
             const cls = queueKioskState.noticeKind === 'success' ? 'cq-result-success' : queueKioskState.noticeKind === 'info' ? 'cq-result-info' : 'cq-result-warning';
-            return `<div class="cq-result-note ${cls}" role="status"><i class="fa-solid fa-circle-info me-1"></i> ${esc(queueKioskState.notice)}</div>`;
+            return `<div id="queueKioskNotice" class="cq-result-note ${cls}" role="status"><i class="fa-solid fa-circle-info me-1"></i> ${esc(queueKioskState.notice)}</div>`;
         }
 
         function queueKioskContentHtml() {
             const state = queueKioskState;
-            const note = `<div class="cq-demo-note"><i class="fa-solid fa-lock mt-1"></i><span>هذه واجهة مرحلية فقط. لا يتم حفظ أو إرسال أي بيانات، ولا يتم البحث في الفواتير أو إصدار تذاكر فعلية حتى تفعيل الخدمة الخلفية.</span></div>`;
+            const note = queueBackendNoticeHtml();
+            const busyAttr = state.busy ? 'disabled' : '';
             if (state.step === 'identity') {
                 return `${queueKioskProgressHtml(1)}
                     <section class="cq-panel cq-panel-narrow">
                         <span class="cq-kicker"><i class="fa-solid fa-handshake-angle"></i> أهلاً وسهلاً بك</span>
                         <h1>نبدأ ببيانات التواصل</h1>
-                        <p class="cq-panel-lead">اكتب اسمك ورقم هاتفك، ثم اختر الخدمة التي تحتاجها. هذه البيانات تبقى في هذه الشاشة فقط خلال المعاينة.</p>
+                        <p class="cq-panel-lead">اكتب اسمك ورقم هاتفك، ثم اختر الخدمة التي تحتاجها. لا تُرسل البيانات إلا عند تأكيد البحث أو تسجيل الطلب.</p>
                         ${note}
                         ${queueKioskNoticeHtml()}
                         <form class="mt-5" onsubmit="queueKioskSubmit(event,'identity')">
                             <div class="cq-form-grid">
                                 <label class="cq-field"><span>الاسم الكامل</span><input class="cq-input" name="name" required maxlength="80" autocomplete="name" value="${esc(state.name)}" oninput="queueKioskDraft('name',this.value)" placeholder="اكتب اسمك"></label>
-                                <label class="cq-field"><span>رقم الهاتف</span><input class="cq-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"><small class="cq-help">نستخدمه للتواصل عند الحاجة فقط بعد ربط النظام.</small></label>
+                                <label class="cq-field"><span>رقم الهاتف</span><input class="cq-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"><small class="cq-help">يُستخدم لمطابقة فاتورتك أو متابعة طلبك.</small></label>
                             </div>
-                            <div class="cq-actions"><span class="cq-help">لن تُرسل البيانات في هذه النسخة.</span><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                            <div class="cq-actions"><span class="cq-help">لن تُرسل البيانات عند هذه الخطوة.</span><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
                         </form>
                     </section>`;
             }
@@ -15640,51 +15819,85 @@
                     <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً ${esc(state.name || 'بك')}</h1><p>كيف يمكننا مساعدتك اليوم؟</p><button type="button" class="cq-btn cq-btn-secondary mt-4" onclick="queueKioskBack()">تعديل بيانات التواصل</button></div>
                     ${note}
                     <div class="cq-services-grid">
-                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم الفاتورة لطلب استكمالها.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
-                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>طلب مقابلة مندوب والحصول على رقم انتظار.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
-                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>تسجيل ملاحظة عن مصنع أو مندوب أو سائق.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم فاتورة واحدة وتحقق منها بهاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>اختر مندوبًا واحصل على رقم انتظار اليوم.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>أرسل شكوى تُحفظ في صندوق العملاء المنفصل.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                     </div>`;
             }
 
             const flowTitles = {
-                invoice: ['استكمال فاتورة', 'اكتب رقم الفاتورة الذي تريد الاستفسار عنه.'],
-                visitor: ['زائر جديد', 'اختر المندوب الذي ترغب في مقابلته أو اكتب اسمه.'],
+                invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
+                visitor: ['زائر جديد', 'اختر المندوب الذي ترغب في مقابلته.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
             const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-user-plus', complaint: 'fa-comment-dots' };
             const [title, subtitle] = flowTitles[state.flow] || flowTitles.invoice;
             let form = '';
             if (state.flow === 'invoice') {
+                let preview = '';
+                if (state.invoiceResult) {
+                    const invoice = state.invoiceResult;
+                    const cells = [
+                        ['رقم الفاتورة', invoice.invoiceNo || '—'],
+                        ['العميل', invoice.customer || '—'],
+                        ['التاريخ', invoice.date || '—'],
+                        ['الصنف / التصنيف', invoice.category || '—'],
+                        ['اكتمال الفاتورة', invoice.completeness || '—'],
+                        ['حالة التسليم', invoice.delivery || '—'],
+                        ['الإجمالي', fmtMoney(Number(invoice.amount) || 0)],
+                        ['المدفوع', fmtMoney(Number(invoice.paid) || 0)],
+                        ['المتبقي', fmtMoney(Number(invoice.remaining) || 0)],
+                        ['صالحة حتى', invoice.validUntil || '—']
+                    ];
+                    preview = `<div id="queueKioskInvoiceResult" class="cq-invoice-preview"><h3><i class="fa-solid fa-shield-check text-emerald-600 me-1"></i>تم التحقق من فاتورة واحدة</h3><div class="cq-invoice-grid">${cells.map(([label, value]) => `<div class="cq-invoice-cell"><small>${esc(label)}</small><b>${esc(value)}</b></div>`).join('')}</div></div>`;
+                }
                 form = `<form onsubmit="queueKioskSubmit(event,'invoice')">
-                    <label class="cq-field"><span>رقم الفاتورة</span><input class="cq-input" name="invoiceNo" required maxlength="40" dir="ltr" inputmode="numeric" autocomplete="off" value="${esc(state.invoiceNo)}" oninput="queueKioskDraft('invoiceNo',this.value)" placeholder="اكتب رقم الفاتورة"></label>
-                    <small class="cq-help">رقم الفاتورة هو مفتاح البحث. لا توجد حالياً خدمة آمنة للبحث أو عرض الفاتورة.</small>
+                    <label class="cq-field"><span>رقم الفاتورة</span><input class="cq-input" name="invoiceNo" required maxlength="40" dir="ltr" inputmode="numeric" autocomplete="off" value="${esc(state.invoiceNo)}" oninput="queueKioskDraft('invoiceNo',this.value)" placeholder="اكتب رقم الفاتورة" ${busyAttr}></label>
+                    <small class="cq-help">لن تُعرض قائمة فواتير. تتم مطابقة الرقم الذي أدخلته مع هاتفك لدى الخادم فقط.</small>
                     ${queueKioskNoticeHtml()}
-                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التحقق…' : 'التحقق الآمن <i class="fa-solid fa-shield-check"></i>'}</button></div>
+                    ${preview}
                 </form>`;
             } else if (state.flow === 'visitor') {
                 const reps = queueKioskReps();
-                const options = reps.map(r => `<option value="${esc(r.id)}" ${state.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
-                form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
-                    <div class="space-y-4">
-                        ${reps.length ? `<label class="cq-field"><span>اختر المندوب</span><select class="cq-input" name="repId"><option value="">— اختر المندوب —</option>${options}</select></label>` : `<div class="cq-demo-note"><i class="fa-solid fa-users mt-1"></i><span>قائمة المندوبين غير متاحة لهذا الحساب في المعاينة؛ يمكنك كتابة الاسم يدويًا.</span></div>`}
-                        ${reps.length ? '<label class="cq-field"><span>أو اكتب اسم مندوب آخر (اختياري)</span>' : '<label class="cq-field"><span>اسم المندوب المطلوب</span>'}<input class="cq-input" name="repNameManual" maxlength="80" value="${esc(state.repName)}" ${reps.length ? '' : 'required'} placeholder="اسم المندوب" oninput="queueKioskDraft('repName',this.value)"></label>
-                    </div>
-                    ${queueKioskNoticeHtml()}
-                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i></button></div>
-                </form>`;
+                let repField = '';
+                if (queueKioskRepsLoading) {
+                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ تحميل قائمة المندوبين الآمنة…</span></div>`;
+                } else if (queueKioskRepsError) {
+                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-triangle-exclamation mt-1"></i><span>${esc(queueKioskRepsError)} <button type="button" class="underline font-black" onclick="queueKioskLoadRepresentatives(true)">إعادة المحاولة</button></span></div>`;
+                } else if (reps.length) {
+                    const options = reps.map(rep => `<option value="${esc(rep.id)}" ${state.repId === rep.id ? 'selected' : ''}>${esc(rep.name)}</option>`).join('');
+                    repField = `<label class="cq-field"><span>اختر المندوب</span><select class="cq-input" name="repId" required onchange="queueKioskDraft('repId',this.value)" ${busyAttr}><option value="">— اختر المندوب —</option>${options}</select></label>`;
+                } else {
+                    repField = `<div class="cq-demo-note"><i class="fa-solid fa-users mt-1"></i><span>لا توجد أسماء مندوبين متاحة حاليًا؛ لا يمكن إصدار تذكرة قبل اختيار مندوب معتمد.</span></div>`;
+                }
+                if (state.ticket) {
+                    const ticket = state.ticket;
+                    form = `<div class="cq-ticket-receipt"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div><div class="text-center text-sm font-extrabold">المندوب: ${esc(ticket.repName || state.repName || '')}</div><div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">تم <i class="fa-solid fa-check"></i></button></div></div>`;
+                } else {
+                    form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
+                        <div class="space-y-4">${repField}</div>
+                        ${queueKioskNoticeHtml()}
+                        <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr || !reps.length || queueKioskRepsLoading ? 'disabled' : ''}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
+                    </form>`;
+                }
             } else {
                 const cats = [['factory','مصنع'],['rep','مندوب'],['driver','سائق'],['other','أخرى']];
-                form = `<form onsubmit="queueKioskSubmit(event,'complaint')">
-                    <div class="space-y-4">
-                        <label class="cq-field"><span>تصنيف الشكوى</span><select class="cq-input" name="complaintCategory" onchange="queueKioskDraft('complaintCategory',this.value)">${cats.map(([k, v]) => `<option value="${k}" ${state.complaintCategory === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-                        <label class="cq-field"><span>تفاصيل الشكوى</span><textarea class="cq-input" name="complaintText" required maxlength="1500" rows="5" oninput="queueKioskDraft('complaintText',this.value)" placeholder="اشرح ما حدث باختصار">${esc(state.complaintText)}</textarea></label>
-                    </div>
-                    ${queueKioskNoticeHtml()}
-                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">إرسال الشكوى <i class="fa-solid fa-paper-plane"></i></button></div>
-                </form>`;
+                if (state.complaintResult) {
+                    form = `<div class="cq-ticket-receipt"><h3 class="text-center"><i class="fa-solid fa-circle-check text-emerald-600 me-1"></i>تم استلام شكواك</h3><div class="text-center text-sm text-slate-600">رقم المتابعة</div><div class="cq-ticket-number" dir="ltr">${esc(state.complaintResult.complaintNo || '')}</div><p class="text-center text-xs text-slate-600">حُفظت في صندوق شكاوى العملاء المنفصل.</p><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">تم <i class="fa-solid fa-check"></i></button></div></div>`;
+                } else {
+                    form = `<form onsubmit="queueKioskSubmit(event,'complaint')">
+                        <div class="space-y-4">
+                            <label class="cq-field"><span>تصنيف الشكوى</span><select class="cq-input" name="complaintCategory" onchange="queueKioskDraft('complaintCategory',this.value)" ${busyAttr}>${cats.map(([key, label]) => `<option value="${key}" ${state.complaintCategory === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+                            <label class="cq-field"><span>تفاصيل الشكوى</span><textarea class="cq-input" name="complaintText" required maxlength="1500" rows="5" oninput="queueKioskDraft('complaintText',this.value)" placeholder="اشرح ما حدث باختصار" ${busyAttr}>${esc(state.complaintText)}</textarea></label>
+                        </div>
+                        ${queueKioskNoticeHtml()}
+                        <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ الإرسال…' : 'إرسال الشكوى <i class="fa-solid fa-paper-plane"></i>'}</button></div>
+                    </form>`;
+                }
             }
             return `${queueKioskProgressHtml(3)}
-                <div class="cq-visitor-greeting"><div><strong>${esc(state.name || '')}</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()">بدء من جديد</button></div>
+                <div class="cq-visitor-greeting"><div><strong>${esc(state.name || '')}</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
                 <section class="cq-panel cq-panel-narrow">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
                     ${note}
@@ -15707,7 +15920,7 @@
         function queueKioskView() {
             queueKioskInjectStyles();
             document.body.classList.add('customer-kiosk-on');
-            return { title: 'استقبال العملاء', actions: '', html: queueKioskPageHtml() };
+            return { title: 'استقبال العملاء', actions: '', html: queueKioskPageHtml(), after: () => { queueBackendCheck().then(ready => { if (ready) queueKioskLoadRepresentatives(); }); } };
         }
 
         function queueKioskRepaint() {
@@ -15718,6 +15931,19 @@
         function queueKioskDraft(key, value) {
             if (!['name','phone','invoiceNo','repId','repName','complaintCategory','complaintText'].includes(key)) return;
             queueKioskState[key] = String(value || '');
+            if (key === 'invoiceNo') {
+                queueKioskState.invoiceResult = null;
+                queueKioskState.invoiceChecked = false;
+                const preview = el('queueKioskInvoiceResult');
+                if (preview) preview.remove();
+            }
+            if (key === 'repId') queueKioskState.ticket = null;
+            if (key === 'complaintCategory' || key === 'complaintText') queueKioskState.complaintResult = null;
+            if (queueKioskState.noticeKind !== 'info') {
+                queueKioskState.notice = '';
+                const notice = el('queueKioskNotice');
+                if (notice) notice.remove();
+            }
             queueKioskArmPrivacyTimer();
         }
 
@@ -15727,6 +15953,11 @@
             queueKioskState.step = 'flow';
             queueKioskState.notice = '';
             queueKioskState.noticeKind = 'info';
+            queueKioskState.invoiceResult = null;
+            queueKioskState.invoiceChecked = false;
+            queueKioskState.ticket = null;
+            queueKioskState.complaintResult = null;
+            queueKioskState.busy = false;
             queueKioskArmPrivacyTimer();
             queueKioskRepaint();
         }
@@ -15752,7 +15983,8 @@
         function queueKioskClearState() {
             clearTimeout(queueKioskPrivacyTimer);
             queueKioskPrivacyTimer = null;
-            queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', notice: '', noticeKind: 'info' };
+            queueKioskRequestToken++;
+            queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
         }
 
         function queueKioskReset() {
@@ -15760,8 +15992,9 @@
             queueKioskRepaint();
         }
 
-        function queueKioskSubmit(event, kind) {
+        async function queueKioskSubmit(event, kind) {
             event.preventDefault();
+            if (queueKioskState.busy) return;
             queueKioskArmPrivacyTimer();
             const form = event.currentTarget;
             const fd = new FormData(form);
@@ -15781,79 +16014,260 @@
                 queueKioskRepaint();
                 return;
             }
+
+            let endpoint = '';
+            let payload = {};
             if (kind === 'invoice') {
                 const invoiceNo = String(fd.get('invoiceNo') || '').trim();
-                queueKioskState.invoiceNo = invoiceNo;
                 if (!invoiceNo) {
                     queueKioskState.notice = 'اكتب رقم الفاتورة أولاً.';
                     queueKioskState.noticeKind = 'warning';
-                } else {
-                    // Deliberately no custOrders query, local filtering, or invoice reveal in this UI-only phase.
-                    queueKioskState.notice = 'لم يتم البحث عن الفاتورة أو عرض أي بيانات. خدمة التحقق الآمن غير مفعّلة بعد؛ يرجى مراجعة موظف الاستقبال.';
-                    queueKioskState.noticeKind = 'warning';
+                    queueKioskRepaint();
+                    return;
                 }
-                queueKioskRepaint();
-                return;
-            }
-            if (kind === 'visitor') {
+                queueKioskState.invoiceNo = invoiceNo;
+                queueKioskState.invoiceResult = null;
+                queueKioskState.invoiceChecked = false;
+                endpoint = 'lookupCustomerInvoice';
+                payload = { invoiceNo, phone: queueKioskState.phone };
+            } else if (kind === 'visitor') {
                 const repId = String(fd.get('repId') || '');
-                const manualName = String(fd.get('repNameManual') || '').trim();
-                const reps = queueKioskReps();
-                const selected = reps.find(r => r.id === repId);
-                const repName = selected ? selected.name : manualName;
-                queueKioskState.repId = selected ? selected.id : '';
-                queueKioskState.repName = repName;
-                if (!repName) {
-                    queueKioskState.notice = 'اختر المندوب أو اكتب اسمه قبل المتابعة.';
+                const selected = queueKioskReps().find(rep => rep.id === repId);
+                if (!selected) {
+                    queueKioskState.notice = 'اختر مندوبًا من القائمة قبل إصدار رقم الانتظار.';
                     queueKioskState.noticeKind = 'warning';
-                } else {
-                    queueKioskState.repId = selected ? selected.id : '';
-                    queueKioskState.repName = repName;
-                    // No queue write, daily counter, ticket number, or print job is created here.
-                    queueKioskState.notice = 'لم يتم حفظ بياناتك أو إنشاء رقم انتظار أو طباعة تذكرة. إصدار التذاكر سيعمل بعد ربط الخدمة الخلفية.';
-                    queueKioskState.noticeKind = 'warning';
+                    queueKioskRepaint();
+                    return;
                 }
-                queueKioskRepaint();
+                queueKioskState.repId = selected.id;
+                queueKioskState.repName = selected.name;
+                endpoint = 'createCustomerQueueTicket';
+                payload = { name: queueKioskState.name, phone: queueKioskState.phone, repId: selected.id };
+            } else if (kind === 'complaint') {
+                const category = String(fd.get('complaintCategory') || 'other');
+                const details = String(fd.get('complaintText') || '').trim();
+                queueKioskState.complaintCategory = category;
+                queueKioskState.complaintText = details;
+                if (details.length < 8) {
+                    queueKioskState.notice = 'اكتب تفاصيل الشكوى بوضوح (ثمانية أحرف على الأقل).';
+                    queueKioskState.noticeKind = 'warning';
+                    queueKioskRepaint();
+                    return;
+                }
+                endpoint = 'submitCustomerComplaint';
+                payload = { name: queueKioskState.name, phone: queueKioskState.phone, category, details };
+            } else return;
+
+            queueKioskState.busy = true;
+            queueKioskState.notice = '';
+            queueKioskState.noticeKind = 'info';
+            const requestToken = ++queueKioskRequestToken;
+            queueKioskRepaint();
+            try {
+                const backendReady = await queueBackendCheck();
+                if (requestToken !== queueKioskRequestToken) return;
+                if (!backendReady) {
+                    const unavailable = new Error('Customer queue backend unavailable');
+                    unavailable.code = 'functions/unavailable';
+                    throw unavailable;
+                }
+                const result = await queueCall(endpoint, payload);
+                if (requestToken !== queueKioskRequestToken) return;
+                if (kind === 'invoice') {
+                    queueKioskState.invoiceChecked = true;
+                    if (result.found && result.invoice) {
+                        queueKioskState.invoiceResult = result.invoice;
+                        queueKioskState.notice = 'تمت مطابقة رقم الفاتورة مع رقم الهاتف المسجل.';
+                        queueKioskState.noticeKind = 'success';
+                    } else {
+                        queueKioskState.invoiceResult = null;
+                        queueKioskState.notice = 'لم نتمكن من مطابقة الفاتورة مع رقم الهاتف. راجع الرقمين مع موظف الاستقبال.';
+                        queueKioskState.noticeKind = 'warning';
+                    }
+                } else if (kind === 'visitor') {
+                    queueKioskState.ticket = result.ticket || null;
+                    queueKioskState.notice = queueKioskState.ticket
+                        ? `تم إصدار رقم الانتظار ${queueKioskState.ticket.ticketNo || queueKioskState.ticket.number}.`
+                        : 'تعذر تأكيد رقم الانتظار. راجع موظف الاستقبال.';
+                    queueKioskState.noticeKind = queueKioskState.ticket ? 'success' : 'warning';
+                } else if (kind === 'complaint') {
+                    queueKioskState.complaintResult = result.complaintNo ? result : null;
+                    queueKioskState.notice = queueKioskState.complaintResult
+                        ? `تم استلام الشكوى. رقم المتابعة ${result.complaintNo}.`
+                        : 'تعذر تأكيد استلام الشكوى. راجع موظف الاستقبال.';
+                    queueKioskState.noticeKind = queueKioskState.complaintResult ? 'success' : 'warning';
+                }
+            } catch (err) {
+                if (requestToken === queueKioskRequestToken) {
+                    queueKioskState.notice = queueFunctionErrorMessage(err, 'تعذر إكمال الطلب. لم يتم تأكيد حفظه؛ يرجى مراجعة الاستقبال قبل إعادة المحاولة.');
+                    queueKioskState.noticeKind = 'warning';
+                    if (kind === 'invoice') {
+                        queueKioskState.invoiceChecked = false;
+                        queueKioskState.invoiceResult = null;
+                    }
+                }
+            } finally {
+                if (requestToken === queueKioskRequestToken) {
+                    queueKioskState.busy = false;
+                    queueKioskArmPrivacyTimer();
+                    queueKioskRepaint();
+                }
+            }
+        }
+
+        function queueAdminTicketStatus(status) {
+            const labels = { waiting: 'بانتظار المندوب', called: 'تم النداء', in_service: 'قيد الخدمة', completed: 'مكتملة', cancelled: 'ملغاة' };
+            const styles = { waiting: 'bg-amber-100 text-amber-800', called: 'bg-sky-100 text-sky-800', in_service: 'bg-violet-100 text-violet-800', completed: 'bg-emerald-100 text-emerald-800', cancelled: 'bg-slate-100 text-slate-600' };
+            return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${styles[status] || 'bg-slate-100 text-slate-600'}">${labels[status] || 'غير معروف'}</span>`;
+        }
+
+        function queueAdminComplaintStatus(status) {
+            const labels = { new: 'جديدة', in_progress: 'قيد المتابعة', resolved: 'تم الحل', rejected: 'مغلقة' };
+            const styles = { new: 'bg-rose-100 text-rose-800', in_progress: 'bg-amber-100 text-amber-800', resolved: 'bg-emerald-100 text-emerald-800', rejected: 'bg-slate-100 text-slate-600' };
+            return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${styles[status] || 'bg-slate-100 text-slate-600'}">${labels[status] || 'غير معروفة'}</span>`;
+        }
+
+        function queueAdminTime(value) {
+            const date = new Date(value || '');
+            return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+        }
+
+        function queueAdminCategory(value) {
+            return ({ factory: 'مصنع', rep: 'مندوب', driver: 'سائق', other: 'أخرى' })[value] || 'أخرى';
+        }
+
+        function queueAdminLoad(tab = queueAdminTab, force = false) {
+            if (!['queue', 'complaints'].includes(tab)) return Promise.resolve(false);
+            if (queueBackendStatus !== 'ready') {
+                return queueBackendCheck().then(ready => ready ? queueAdminLoad(tab, true) : false);
+            }
+            const requestId = ++queueAdminRequestId;
+            const endpoint = tab === 'queue' ? 'getCustomerQueueToday' : 'getCustomerComplaints';
+            queueAdminLoading = true;
+            queueAdminLoadingTab = tab;
+            queueAdminError = '';
+            queueAdminRepaint();
+            return queueCall(endpoint).then(data => {
+                if (requestId !== queueAdminRequestId) return false;
+                if (tab === 'queue') {
+                    queueAdminDay = String(data.day || '');
+                    queueAdminTotalToday = Number(data.totalToday) || 0;
+                    queueAdminQueueItems = Array.isArray(data.items) ? data.items : [];
+                } else {
+                    queueAdminComplaints = Array.isArray(data.items) ? data.items : [];
+                }
+                return true;
+            }).catch(err => {
+                if (requestId === queueAdminRequestId) queueAdminError = queueFunctionErrorMessage(err, 'تعذر تحميل بيانات لوحة الإدارة.');
+                return false;
+            }).finally(() => {
+                if (requestId === queueAdminRequestId) {
+                    queueAdminLoading = false;
+                    queueAdminLoadingTab = '';
+                    queueAdminRepaint();
+                }
+            });
+        }
+
+        function queueAdminUpdateTicket(ticketId, status) {
+            if (!ticketId || !['called', 'in_service', 'completed', 'cancelled', 'waiting'].includes(status)) return;
+            queueCall('updateCustomerQueueTicket', { day: queueAdminDay, ticketId, status }).then(() => {
+                if (typeof toast === 'function') toast('تم تحديث حالة التذكرة.', 'success');
+                return queueAdminLoad('queue', true);
+            }).catch(err => {
+                if (typeof toast === 'function') toast(queueFunctionErrorMessage(err, 'تعذر تحديث التذكرة؛ حدّث القائمة وحاول مجددًا.'), 'error', null, 6000);
+            });
+        }
+
+        function queueAdminUpdateComplaint(complaintId, status, noteId) {
+            const noteInput = el(noteId);
+            const followUpNote = noteInput ? String(noteInput.value || '').trim() : '';
+            if (!complaintId || !['new', 'in_progress', 'resolved', 'rejected'].includes(status)) return;
+            if (status === 'in_progress' && !followUpNote) {
+                if (typeof toast === 'function') toast('اكتب ملاحظة المتابعة قبل حفظ الحالة.', 'error');
                 return;
             }
-            if (kind === 'complaint') {
-                const category = String(fd.get('complaintCategory') || 'other');
-                const text = String(fd.get('complaintText') || '').trim();
-                queueKioskState.complaintCategory = category;
-                queueKioskState.complaintText = text;
-                if (!text) {
-                    queueKioskState.notice = 'اكتب تفاصيل الشكوى أولاً.';
-                    queueKioskState.noticeKind = 'warning';
-                } else {
-                    // Complaints are not written to the existing internal complaints route or any database path.
-                    queueKioskState.notice = 'لم يتم إرسال الشكوى أو تخزينها. صندوق شكاوى العملاء سيُفعّل بعد ربط الخدمة الخلفية.';
-                    queueKioskState.noticeKind = 'warning';
-                }
-                queueKioskRepaint();
-            }
+            queueCall('updateCustomerComplaint', { complaintId, status, followUpNote }).then(() => {
+                if (typeof toast === 'function') toast('تم تحديث الشكوى وسجل المتابعة.', 'success');
+                return queueAdminLoad('complaints', true);
+            }).catch(err => {
+                if (typeof toast === 'function') toast(queueFunctionErrorMessage(err, 'تعذر تحديث الشكوى؛ حدّث القائمة وحاول مجددًا.'), 'error', null, 6000);
+            });
         }
 
         function queueAdminBodyHtml() {
             const queueOn = queueAdminTab === 'queue';
             const tabs = `<div class="cq-admin-tabs"><button type="button" onclick="queueAdminSetTab('queue')" class="px-4 py-2 rounded-xl text-sm font-extrabold ${queueOn ? 'bg-brand-600 text-white shadow' : 'bg-slate-100 text-slate-700'}"><i class="fa-solid fa-list-ol me-1.5"></i>الطابور اليومي</button><button type="button" onclick="queueAdminSetTab('complaints')" class="px-4 py-2 rounded-xl text-sm font-extrabold ${!queueOn ? 'bg-brand-600 text-white shadow' : 'bg-slate-100 text-slate-700'}"><i class="fa-solid fa-inbox me-1.5"></i>شكاوى العملاء</button></div>`;
+            const backendNotice = queueBackendStatus === 'ready'
+                ? ''
+                : `<div class="cq-demo-note mb-4"><i class="fa-solid fa-lock mt-1"></i><span>${queueBackendStatus === 'checking' ? 'جارٍ التحقق من الخدمة الخلفية…' : 'الخدمة الخلفية غير متاحة أو لم تُنشر بعد. لم يتم تحميل أي بيانات.'} <button type="button" class="underline font-black" onclick="queueAdminLoad(queueAdminTab,true)">إعادة المحاولة</button></span></div>`;
+            const isLoading = queueAdminLoading && queueAdminLoadingTab === queueAdminTab;
+            const error = queueAdminError ? `<div class="cq-result-note cq-result-warning" role="alert">${esc(queueAdminError)}</div>` : '';
+            const refresh = `<button type="button" onclick="queueAdminLoad('${queueOn ? 'queue' : 'complaints'}',true)" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-extrabold hover:bg-slate-50" ${isLoading ? 'disabled' : ''}><i class="fa-solid ${isLoading ? 'fa-spinner fa-spin' : 'fa-rotate'} me-1"></i>تحديث</button>`;
             if (queueOn) {
-                return `${tabs}<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">تذاكر اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">—</b></div>
-                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">بانتظار المندوب</span><b class="block text-2xl font-black text-amber-700 mt-1">—</b></div>
-                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">تمت الخدمة</span><b class="block text-2xl font-black text-emerald-700 mt-1">—</b></div>
-                </div>
-                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم الانتظار</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">الهاتف</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">الوقت</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody><tr><td colspan="7" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 text-xl mb-3"><i class="fa-solid fa-ticket"></i></span><b class="block text-slate-700">لا توجد بيانات طابور محمّلة في هذه النسخة</b><span class="text-xs text-slate-500">سيظهر الطابور الحقيقي بعد ربط التخزين الآمن على الخادم.</span></td></tr></tbody></table></div></div>`;
+                const waiting = queueAdminQueueItems.filter(item => ['waiting', 'called', 'in_service'].includes(item.status)).length;
+                const completed = queueAdminQueueItems.filter(item => item.status === 'completed').length;
+                const rows = queueAdminQueueItems.map(item => {
+                    const ticketNo = item.ticketNo || String(Number(item.number) || 0).padStart(3, '0');
+                    const actions = item.status === 'waiting'
+                        ? `<button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','called')" class="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-[10px] font-black">نداء</button><button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','cancelled')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-black">إلغاء</button>`
+                        : item.status === 'called'
+                            ? `<button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','in_service')" class="px-2.5 py-1.5 rounded-lg bg-violet-600 text-white text-[10px] font-black">بدء الخدمة</button><button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','waiting')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-black">إرجاع</button>`
+                            : item.status === 'in_service'
+                                ? `<button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','completed')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black">إنهاء</button><button type="button" onclick="queueAdminUpdateTicket('${esc(item.id)}','waiting')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-black">إرجاع</button>`
+                                : '<span class="text-slate-400 text-[10px]">—</span>';
+                    return `<tr class="border-t border-slate-100"><td class="px-4 py-3 font-black text-cyan-800" dir="ltr">${esc(ticketNo)}</td><td class="px-4 py-3 font-bold">${esc(item.name || '—')}</td><td class="px-4 py-3 font-mono text-xs" dir="ltr">${esc(item.phone || '—')}</td><td class="px-4 py-3">${esc(item.repName || '—')}</td><td class="px-4 py-3">${queueAdminTicketStatus(item.status)}</td><td class="px-4 py-3 text-xs text-slate-500">${esc(queueAdminTime(item.createdAt))}</td><td class="px-4 py-3"><div class="flex flex-wrap gap-1.5">${actions}</div></td></tr>`;
+                }).join('');
+                const tableBody = isLoading
+                    ? `<tr><td colspan="7" class="px-4 py-12 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل طابور اليوم…</td></tr>`
+                    : error
+                        ? `<tr><td colspan="7" class="px-4 py-12 text-center text-slate-500">تعذر عرض الطابور. راجع رسالة الخطأ أعلاه.</td></tr>`
+                        : rows || `<tr><td colspan="7" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 text-xl mb-3"><i class="fa-solid fa-ticket"></i></span><b class="block text-slate-700">لا توجد تذاكر اليوم</b><span class="text-xs text-slate-500">يبدأ العداد من جديد تلقائيًا حسب تاريخ القاهرة.</span></td></tr>`;
+                return `${tabs}${backendNotice}${error}<div class="flex items-center justify-between flex-wrap gap-3 mb-4"><div><h3 class="font-black text-lg text-slate-900">طابور العملاء · ${esc(queueAdminDay || 'اليوم')}</h3><p class="text-xs text-slate-500 mt-1">رقم موحد لكل أجهزة الاستقبال؛ لا يعتمد على عداد المتصفح.</p></div>${refresh}</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">أرقام صادرة اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">${queueAdminTotalToday}</b></div>
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">قيد الانتظار / الخدمة</span><b class="block text-2xl font-black text-amber-700 mt-1">${waiting}</b></div>
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">تمت الخدمة</span><b class="block text-2xl font-black text-emerald-700 mt-1">${completed}</b></div>
+                    </div>
+                    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم الانتظار</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">الهاتف</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">الوقت</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody>${tableBody}</tbody></table></div></div>`;
             }
-            return `${tabs}<div class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 mb-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-black text-lg text-slate-900"><i class="fa-solid fa-inbox text-rose-600 me-2"></i>صندوق شكاوى العملاء</h3><p class="text-xs text-slate-500 mt-1">قسم منفصل عن الشكاوى والتقييم الداخلي الموجود في النظام.</p></div><span class="px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">البيانات: غير متصلة</span></div>
-                <div class="flex flex-wrap gap-2 mt-4">${[['مصنع','fa-industry'],['مندوب','fa-user-tie'],['سائق','fa-truck'],['أخرى','fa-ellipsis']].map(([label, icon]) => `<span class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600"><i class="fa-solid ${icon} me-1.5"></i>${label} · —</span>`).join('')}</div></div>
-                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">التصنيف</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">الهاتف</th><th class="px-4 py-3">تاريخ الشكوى</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">آخر متابعة</th></tr></thead><tbody><tr><td colspan="6" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 text-xl mb-3"><i class="fa-solid fa-comment-dots"></i></span><b class="block text-slate-700">لا توجد شكاوى محمّلة</b><span class="text-xs text-slate-500">ستظهر هنا الشكاوى ومتابعات الإدارة بعد ربط التخزين الآمن. صندوق الشكاوى الداخلية لا يُقرأ أو يُعدّل من هذه الشاشة.</span></td></tr></tbody></table></div></div>`;
+
+            const complaints = queueAdminComplaints;
+            const categories = ['factory', 'rep', 'driver', 'other'];
+            const categoryCounts = categories.map(category => {
+                const count = complaints.filter(item => item.category === category).length;
+                return `<span class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600"><i class="fa-solid ${({ factory: 'fa-industry', rep: 'fa-user-tie', driver: 'fa-truck', other: 'fa-ellipsis' })[category]} me-1.5"></i>${queueAdminCategory(category)} · ${count}</span>`;
+            }).join('');
+            const complaintRows = complaints.map(item => {
+                const noteId = `cq-followup-${String(item.id || '').replace(/[^A-Za-z0-9_-]/g, '')}`;
+                const lastFollowup = Array.isArray(item.followUps) && item.followUps.length ? item.followUps[item.followUps.length - 1] : null;
+                const statusOptions = [['new','جديدة'],['in_progress','قيد المتابعة'],['resolved','تم الحل'],['rejected','مغلقة']]
+                    .map(([status, label]) => `<option value="${status}" ${item.status === status ? 'selected' : ''}>${label}</option>`).join('');
+                const lastText = lastFollowup
+                    ? `<div class="font-bold">${esc(lastFollowup.by || 'الإدارة')} · ${esc(queueAdminTime(lastFollowup.at))}</div><div class="text-slate-500 whitespace-pre-wrap break-words">${esc(lastFollowup.note || '—')}</div>`
+                    : '<span class="text-slate-400">لا توجد متابعة بعد</span>';
+                return `<tr class="border-t border-slate-100 align-top"><td class="px-4 py-3"><span class="font-black">${queueAdminCategory(item.category)}</span><div class="text-[10px] text-slate-400 mt-1" dir="ltr">${esc(item.complaintNo || '')}</div></td><td class="px-4 py-3"><b>${esc(item.name || '—')}</b><div class="text-xs text-slate-500 mt-1" dir="ltr">${esc(item.phone || '—')}</div></td><td class="px-4 py-3 text-xs text-slate-500">${esc(queueAdminTime(item.createdAt))}</td><td class="px-4 py-3"><div class="max-w-sm whitespace-pre-wrap break-words leading-6">${esc(item.details || '')}</div></td><td class="px-4 py-3">${queueAdminComplaintStatus(item.status)}<div class="mt-2 min-w-40"><select id="${esc(noteId)}-status" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs">${statusOptions}</select><textarea id="${esc(noteId)}" rows="2" maxlength="1000" class="w-full mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs" placeholder="ملاحظة متابعة (مطلوبة عند بدء المتابعة)"></textarea><button type="button" onclick="queueAdminUpdateComplaint('${esc(item.id)}',el('${esc(noteId)}-status').value,'${esc(noteId)}')" class="mt-1 px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-[10px] font-black">حفظ الحالة</button></div></td><td class="px-4 py-3 text-xs min-w-48">${lastText}</td></tr>`;
+            }).join('');
+            const complaintBody = isLoading
+                ? `<tr><td colspan="6" class="px-4 py-12 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل شكاوى العملاء…</td></tr>`
+                : error
+                    ? `<tr><td colspan="6" class="px-4 py-12 text-center text-slate-500">تعذر عرض الشكاوى. راجع رسالة الخطأ أعلاه.</td></tr>`
+                    : complaintRows || `<tr><td colspan="6" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 text-xl mb-3"><i class="fa-solid fa-comment-dots"></i></span><b class="block text-slate-700">لا توجد شكاوى عملاء محمّلة</b><span class="text-xs text-slate-500">تُحفظ هذه الشكاوى في customerComplaints، منفصلة عن الشكاوى الداخلية.</span></td></tr>`;
+            return `${tabs}${backendNotice}${error}<div class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 mb-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-black text-lg text-slate-900"><i class="fa-solid fa-inbox text-rose-600 me-2"></i>صندوق شكاوى العملاء</h3><p class="text-xs text-slate-500 mt-1">هذا الصندوق منفصل عن مسار الشكاوى والتقييم الداخلي.</p></div>${refresh}</div><div class="flex flex-wrap gap-2 mt-4">${categoryCounts}</div></div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">التصنيف / الرقم</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">التاريخ</th><th class="px-4 py-3">التفاصيل</th><th class="px-4 py-3">الحالة / متابعة</th><th class="px-4 py-3">آخر متابعة</th></tr></thead><tbody>${complaintBody}</tbody></table></div></div>`;
+        }
+
+        function queueAdminRepaint() {
+            const host = el('queueAdminHost');
+            if (host) host.innerHTML = queueAdminBodyHtml();
         }
 
         function queueAdminSetTab(tab) {
             if (!['queue','complaints'].includes(tab)) return;
             queueAdminTab = tab;
-            const host = el('queueAdminHost');
-            if (host) host.innerHTML = queueAdminBodyHtml();
+            queueAdminError = '';
+            queueAdminRepaint();
+            queueAdminLoad(tab, true);
         }
 
         function queueAdminView() {
@@ -15861,12 +16275,12 @@
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             return {
                 title: 'إدارة طابور العملاء',
-                actions: `<div class="flex flex-wrap gap-2">${canOpenKiosk ? btn("navigate('reception/kiosk')", 'فتح شاشة العميل', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${canReturnLegacy ? btn("navigate('reception')", 'الاستقبال الحالي', 'fa-arrow-right', BTN_SECONDARY) : ''}</div>`, 
+                actions: `<div class="flex flex-wrap gap-2">${canOpenKiosk ? btn("navigate('reception/kiosk')", 'فتح شاشة العميل', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${canReturnLegacy ? btn("navigate('reception')", 'الاستقبال الحالي', 'fa-arrow-right', BTN_SECONDARY) : ''}</div>`,
                 html: `<div class="space-y-4">
-                    <section class="rounded-3xl bg-gradient-to-l from-slate-900 via-slate-800 to-brand-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-center justify-between gap-4"><div><span class="text-xs font-extrabold text-cyan-200">CUSTOMER QUEUE MANAGEMENT</span><h1 class="text-2xl sm:text-3xl font-black mt-1">إدارة الطابور وصندوق الشكاوى</h1><p class="text-sm text-slate-300 mt-2">لوحة الإدارة منفصلة عن شاشة العميل، ومحمية بتسجيل الدخول وصلاحية الإدارة.</p></div><span class="px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-200/20 text-amber-100 text-xs font-black"><i class="fa-solid fa-flask me-1"></i>واجهة مرحلية</span></div></section>
-                    <div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 text-xs font-bold leading-relaxed"><i class="fa-solid fa-circle-info me-1"></i> لا يتم تحميل أو حفظ تذاكر أو شكاوى في هذه المرحلة؛ الأرقام المعروضة شرطات وليست أصفارًا.</div>
+                    <section class="rounded-3xl bg-gradient-to-l from-slate-900 via-slate-800 to-brand-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-center justify-between gap-4"><div><span class="text-xs font-extrabold text-cyan-200">CUSTOMER QUEUE MANAGEMENT</span><h1 class="text-2xl sm:text-3xl font-black mt-1">إدارة الطابور وصندوق الشكاوى</h1><p class="text-sm text-slate-300 mt-2">لوحة إدارة مستقلة؛ كل طلب محمي بصلاحية خادمية وحفظ منفصل.</p></div><span class="px-3 py-2 rounded-xl bg-cyan-400/15 border border-cyan-200/20 text-cyan-100 text-xs font-black"><i class="fa-solid fa-shield-halved me-1"></i>إدارة آمنة</span></div></section>
                     <section class="bg-slate-50 rounded-2xl border border-slate-200 p-3 sm:p-4"><div id="queueAdminHost">${queueAdminBodyHtml()}</div></section>
-                </div>`
+                </div>`,
+                after: () => { queueBackendCheck().then(ready => { if (ready) queueAdminLoad(queueAdminTab, true); }); }
             };
         }
 
@@ -15877,7 +16291,7 @@
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
-                <div class="mt-3 text-[11px] font-bold text-amber-800"><i class="fa-solid fa-lock me-1"></i>واجهة مرحلية: البحث عن الفواتير، الحفظ، التذاكر والطباعة غير مفعّلة حتى ربط خدمة خلفية آمنة.</div>
+                <div class="mt-3 text-[11px] font-bold text-amber-800"><i class="fa-solid fa-shield-halved me-1"></i>التحقق من الفاتورة وإنشاء التذاكر والشكاوى يمران عبر خدمة خادمية بصلاحيات منفصلة؛ إذا لم تكن الخدمة متاحة فلن يتم البحث أو الحفظ.</div>
             </section>`;
         }
 
@@ -39117,5 +39531,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a695383b4d459d99',t:'MTc5NzE2NzUzOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a695383b4d459d99',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6966ca65fd3fb6d',t:'MTc5NzE4MDE3MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6966ca65fd3fb6d',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
