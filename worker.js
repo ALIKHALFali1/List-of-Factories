@@ -539,13 +539,16 @@ async function executeCall(name, data, actor, db, now) {
     case "createCustomerQueueTicket": {
       const name2 = asText(data.name, 80);
       const phone = normalizePhone(data.phone);
-      const repId = safeKey(data.repId);
-      if (!name2) throw new ApiError("invalid-argument", "\u0627\u0633\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0645\u0637\u0644\u0648\u0628.", 400);
+      const repId = asText(data.repId, 128);
+      if (repId && !isSafeKey(repId)) throw new ApiError("invalid-argument", "\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
       if (phone.length < 8 || phone.length > 13) throw new ApiError("invalid-argument", "\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
       await consumeRateLimit(db, actor, "queueTicket", 60, 10 * 60 * 1e3, now);
-      const rep = await db.get(`custReps/${repId}`);
-      const repName = asText(rep && rep.name, 80);
-      if (!repName) throw new ApiError("invalid-argument", "\u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u0627\u0644\u0645\u062E\u062A\u0627\u0631 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D.", 400);
+      let repName = "";
+      if (repId) {
+        const rep = await db.get(`custReps/${repId}`);
+        repName = asText(rep && rep.name, 80);
+        if (!repName) throw new ApiError("invalid-argument", "\u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u0627\u0644\u0645\u062E\u062A\u0627\u0631 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D.", 400);
+      }
       const day = cairoDayKey(new Date(now));
       const number = await nextDailyNumber(db, "customerQueueCounters", day);
       const createdAt = new Date(now).toISOString();
@@ -553,24 +556,27 @@ async function executeCall(name, data, actor, db, now) {
         day,
         number,
         ticketNo: String(number).padStart(3, "0"),
-        name: name2,
         phone,
-        repId,
-        repName,
         service: "new_visitor",
         status: "waiting",
         createdAt,
         createdByUid: actor.uid
       };
+      if (name2) ticket.name = name2;
+      if (repId) {
+        ticket.repId = repId;
+        ticket.repName = repName;
+      }
       await db.post(`customerQueue/${day}`, ticket);
-      return { ticket: { ticketNo: ticket.ticketNo, repName: ticket.repName, createdAt: ticket.createdAt } };
+      const publicTicket = { ticketNo: ticket.ticketNo, createdAt: ticket.createdAt };
+      if (repName) publicTicket.repName = repName;
+      return { ticket: publicTicket };
     }
     case "submitCustomerComplaint": {
       const name2 = asText(data.name, 80);
       const phone = normalizePhone(data.phone);
       const category = complaintCategory(data.category);
       const details = asText(data.details, 1500);
-      if (!name2) throw new ApiError("invalid-argument", "\u0627\u0633\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0645\u0637\u0644\u0648\u0628.", 400);
       if (phone.length < 8 || phone.length > 13) throw new ApiError("invalid-argument", "\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
       if (details.length < 8) throw new ApiError("invalid-argument", "\u062A\u0641\u0627\u0635\u064A\u0644 \u0627\u0644\u0634\u0643\u0648\u0649 \u0642\u0635\u064A\u0631\u0629 \u062C\u062F\u064B\u0627.", 400);
       await consumeRateLimit(db, actor, "customerComplaint", 12, 10 * 60 * 1e3, now);
@@ -578,17 +584,18 @@ async function executeCall(name, data, actor, db, now) {
       const sequence = await nextDailyNumber(db, "customerComplaintCounters", day);
       const complaintNo = `C-${day.replace(/-/g, "")}-${String(sequence).padStart(3, "0")}`;
       const createdAt = new Date(now).toISOString();
-      await db.post("customerComplaints", {
+      const complaint = {
         complaintNo,
         day,
-        name: name2,
         phone,
         category,
         details,
         status: "new",
         createdAt,
         createdByUid: actor.uid
-      });
+      };
+      if (name2) complaint.name = name2;
+      await db.post("customerComplaints", complaint);
       return { complaintNo, createdAt };
     }
     case "getCustomerQueueToday": {
@@ -783,3 +790,4 @@ export {
   resetCachesForTests,
   verifyFirebaseIdToken
 };
+//# sourceMappingURL=index.js.map
