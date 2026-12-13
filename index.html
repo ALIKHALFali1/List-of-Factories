@@ -15734,23 +15734,20 @@
                     .cq-visitor-greeting { align-items:flex-start; }
                     .cq-actions .cq-btn { width:100%; }
                 }
-                @media (prefers-reduced-motion: reduce) { .cq-kiosk-root, .cq-kiosk-orb { animation:none !important; } }
+                #queueKioskPrintRoot { display:none; }
                 @media print {
                     @page { margin:4mm; }
-                    html, body { width:100% !important; min-height:0 !important; height:auto !important; margin:0 !important; background:#fff !important; }
+                    html, body { width:100% !important; min-width:0 !important; min-height:0 !important; height:auto !important; margin:0 !important; overflow:visible !important; background:#fff !important; }
                     body.customer-kiosk-on { overflow:visible !important; background:#fff !important; }
-                    body.customer-kiosk-on #appShell, body.customer-kiosk-on #appShell > div, body.customer-kiosk-on #content,
-                    .cq-kiosk-root, .cq-kiosk-shell, .cq-kiosk-stage { position:static !important; width:auto !important; min-width:0 !important; min-height:0 !important; height:auto !important; margin:0 !important; padding:0 !important; overflow:visible !important; background:#fff !important; box-shadow:none !important; border:0 !important; }
-                    .cq-kiosk-shell, .cq-kiosk-stage { display:block !important; }
-                    .cq-kiosk-header, .cq-kiosk-footer, .cq-kiosk-orb, .cq-progress, .cq-visitor-greeting, .cq-flow-head, .cq-kiosk-root::before { display:none !important; }
-                    .cq-panel { width:auto !important; max-width:none !important; margin:0 !important; padding:0 !important; background:#fff !important; border:0 !important; border-radius:0 !important; box-shadow:none !important; }
-                    body.customer-kiosk-on * { visibility:hidden !important; }
-                    #queueKioskPrintReceipt, #queueKioskPrintReceipt * { visibility:visible !important; }
-                    #queueKioskPrintReceipt { position:fixed !important; inset-block-start:0 !important; inset-inline-start:0 !important; width:72mm !important; max-width:72mm !important; margin:0 !important; padding:3mm !important; border:0 !important; border-radius:0 !important; background:#fff !important; box-shadow:none !important; color:#000 !important; font-family:Arial,sans-serif !important; direction:rtl !important; }
-                    #queueKioskPrintReceipt h3 { color:#000 !important; font-size:15pt !important; }
-                    #queueKioskPrintReceipt .cq-ticket-number { color:#000 !important; font-size:35pt !important; margin:4mm 0 !important; }
-                    #queueKioskPrintReceipt .cq-actions { display:none !important; }
-                    #queueKioskPrintReceipt .text-slate-600, #queueKioskPrintReceipt .text-slate-500 { color:#000 !important; }
+                    body.customer-kiosk-on > *:not(#queueKioskPrintRoot) { display:none !important; }
+                    body.customer-kiosk-on > #queueKioskPrintRoot { display:block !important; visibility:visible !important; position:static !important; width:72mm !important; min-width:72mm !important; max-width:72mm !important; height:auto !important; margin:0 !important; padding:0 !important; overflow:visible !important; color:#000 !important; background:#fff !important; font-family:Arial,sans-serif !important; direction:rtl !important; }
+                    #queueKioskPrintRoot * { display:block !important; visibility:visible !important; box-sizing:border-box !important; color:#000 !important; }
+                    #queueKioskPrintRoot .cq-queue-print-receipt { width:100% !important; margin:0 !important; padding:3mm !important; border:0 !important; background:#fff !important; text-align:center !important; }
+                    #queueKioskPrintRoot .cq-queue-print-title { margin:0 0 3mm !important; font-size:15pt !important; font-weight:800 !important; }
+                    #queueKioskPrintRoot .cq-queue-print-label { font-size:11pt !important; font-weight:700 !important; }
+                    #queueKioskPrintRoot .cq-queue-print-number { margin:4mm 0 !important; font-size:35pt !important; line-height:1 !important; font-weight:900 !important; direction:ltr !important; }
+                    #queueKioskPrintRoot .cq-queue-print-rep { margin-top:2mm !important; font-size:11pt !important; font-weight:700 !important; }
+                    #queueKioskPrintRoot .cq-queue-print-note { margin-top:3mm !important; font-size:9pt !important; }
                 }
             `;
             document.head.appendChild(st);
@@ -15891,7 +15888,7 @@
                 if (state.ticket) {
                     const ticket = state.ticket;
                     const repName = ticket.repName || state.repName;
-                    form = `<div id="queueKioskPrintReceipt" class="cq-ticket-receipt"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div>${repName ? `<div class="text-center text-sm font-extrabold">المندوب: ${esc(repName)}</div>` : ''}<div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
+                    form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div>${repName ? `<div class="text-center text-sm font-extrabold">المندوب: ${esc(repName)}</div>` : ''}<div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
                 } else {
                     form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
                         <div class="space-y-4">${repField}</div>
@@ -16002,6 +15999,8 @@
             clearTimeout(queueKioskPrivacyTimer);
             queueKioskPrivacyTimer = null;
             queueKioskRequestToken++;
+            const printRoot = el('queueKioskPrintRoot');
+            if (printRoot) printRoot.replaceChildren();
             queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
         }
 
@@ -16010,18 +16009,33 @@
             queueKioskRepaint();
         }
 
+        function queueKioskEnsurePrintRoot() {
+            let root = el('queueKioskPrintRoot');
+            if (!root) {
+                root = document.createElement('div');
+                root.id = 'queueKioskPrintRoot';
+                root.setAttribute('aria-hidden', 'true');
+                document.body.appendChild(root);
+            }
+            return root;
+        }
+
         function queueKioskPrintTicket() {
             const ticket = queueKioskState.ticket;
-            if (!ticket) return false;
+            if (!ticket || !document.body.classList.contains('customer-kiosk-on')) return false;
             const ticketNo = String(ticket.ticketNo || ticket.number || '').trim();
             const printKey = `${ticket.createdAt || ''}:${ticketNo}`;
-            if (!ticketNo || queueKioskLastPrintKey === printKey || !el('queueKioskPrintReceipt')) return false;
+            if (!ticketNo || queueKioskLastPrintKey === printKey) return false;
+            const repName = String(ticket.repName || queueKioskState.repName || '').trim();
+            const printRoot = queueKioskEnsurePrintRoot();
+            printRoot.innerHTML = `<article class="cq-queue-print-receipt" dir="rtl"><div class="cq-queue-print-title">تم تسجيل طلبك</div><div class="cq-queue-print-label">رقم انتظار اليوم</div><div class="cq-queue-print-number" dir="ltr">${esc(ticketNo)}</div>${repName ? `<div class="cq-queue-print-rep">المندوب: ${esc(repName)}</div>` : ''}<div class="cq-queue-print-note">احتفظ برقمك وانتظر نداء الاستقبال.</div></article>`;
             queueKioskLastPrintKey = printKey;
             try {
                 window.print();
                 return true;
             } catch (err) {
                 queueKioskLastPrintKey = '';
+                printRoot.replaceChildren();
                 console.warn('customer queue ticket could not start printing:', err);
                 return false;
             }
@@ -16133,7 +16147,10 @@
                 }
             } catch (err) {
                 if (requestToken === queueKioskRequestToken) {
-                    queueKioskState.notice = queueFunctionErrorMessage(err, 'تعذر إكمال الطلب. لم يتم تأكيد حفظه؛ يرجى مراجعة الاستقبال قبل إعادة المحاولة.');
+                    const errorCode = String(err && err.code || '').toLowerCase();
+                    queueKioskState.notice = kind === 'visitor' && errorCode.includes('invalid-argument')
+                        ? 'لم يتم إصدار رقم الانتظار. راجع رقم الهاتف أو اختيار المندوب، وحاول دون تحديده إن استمر الخطأ. إذا تكرر، راجع موظف الاستقبال.'
+                        : queueFunctionErrorMessage(err, 'تعذر إكمال الطلب. لم يتم تأكيد حفظه؛ يرجى مراجعة الاستقبال قبل إعادة المحاولة.');
                     queueKioskState.noticeKind = 'warning';
                     if (kind === 'invoice') {
                         queueKioskState.invoiceChecked = false;
@@ -39576,5 +39593,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6968f2548bbdb88',t:'MTc5NzE4MTU4NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6968f2548bbdb88',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a69696bcea21ac32',t:'MTc5NzE4MTg5NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a69696bcea21ac32',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
