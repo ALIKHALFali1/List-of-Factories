@@ -15563,12 +15563,6 @@
             return 'لم يتم إصدار رقم الانتظار. راجع رقم الهاتف أو اختيار المندوب، وحاول دون تحديده إن استمر الخطأ. إذا تكرر، راجع موظف الاستقبال.';
         }
 
-        function queueBackendNoticeHtml() {
-            if (queueBackendStatus === 'ready') return `<div class="cq-backend-ok"><i class="fa-solid fa-shield-check"></i><span>الاتصال الآمن جاهز. لا تُرسل بياناتك إلا عند تأكيد العملية.</span></div>`;
-            if (queueBackendStatus === 'checking') return `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ التحقق من خدمة الاستقبال الآمنة…</span></div>`;
-            return `<div class="cq-demo-note"><i class="fa-solid fa-lock mt-1"></i><span>خدمة الاستقبال الآمنة غير متصلة حاليًا. لن يُجرى بحث أو حفظ أو إصدار تذكرة حتى تتصل الخدمة. <button type="button" class="underline font-black" onclick="queueBackendRetry()">إعادة المحاولة</button></span></div>`;
-        }
-
         function queueBackendCheck() {
             const uid = (fbUser && fbUser.uid) || sessionUserId || '';
             if (!uid) {
@@ -15617,16 +15611,6 @@
             return promise;
         }
 
-        function queueBackendRetry() {
-            return queueBackendCheck().then(ready => {
-                if (!ready) return false;
-                const route = parseRoute();
-                if (route.name === 'reception' && route.param === 'kiosk') return queueKioskLoadRepresentatives(true);
-                if (route.name === 'reception' && route.param === 'queue') return queueAdminLoad(queueAdminTab, true);
-                return true;
-            });
-        }
-
         function queueKioskInjectStyles() {
             if (document.getElementById('customerQueueKioskStyles')) return;
             const st = document.createElement('style');
@@ -15647,12 +15631,9 @@
                 body.customer-kiosk-on #appShell > div { display:block !important; width:100%; height:100dvh; min-height:100dvh; overflow:hidden; }
                 body.customer-kiosk-on #content { display:block; position:relative; width:100%; height:100dvh; min-height:100dvh; max-width:none; margin:0; padding:0 !important; overflow:hidden; }
                 .cq-kiosk-root, .cq-kiosk-root * { box-sizing:border-box; }
-                .cq-kiosk-root { position:fixed; inset:0; z-index:55; overflow:auto; overscroll-behavior:contain; color:#f8fafc; font-family:inherit;
-                    background:linear-gradient(125deg,#081b33 0%,#123b62 34%,#334084 68%,#116b77 100%); background-size:240% 240%; animation:cqGradient 28s ease-in-out infinite alternate; }
-                .cq-kiosk-root::before { content:''; position:fixed; inset:0; pointer-events:none; background:radial-gradient(circle at 12% 12%,rgba(56,189,248,.22),transparent 31%),radial-gradient(circle at 87% 80%,rgba(45,212,191,.20),transparent 28%),linear-gradient(180deg,rgba(2,6,23,.08),rgba(2,6,23,.30)); }
-                .cq-kiosk-orb { position:fixed; border-radius:50%; filter:blur(2px); opacity:.22; pointer-events:none; animation:cqFloat 18s ease-in-out infinite alternate; }
-                .cq-orb-one { width:30vw; height:30vw; min-width:240px; min-height:240px; top:-14vw; inset-inline-end:4vw; background:radial-gradient(circle at 35% 35%,#67e8f9,transparent 68%); }
-                .cq-orb-two { width:36vw; height:36vw; min-width:280px; min-height:280px; bottom:-22vw; inset-inline-start:-8vw; background:radial-gradient(circle at 50% 50%,#818cf8,transparent 70%); animation-delay:-7s; }
+                .cq-kiosk-root { position:fixed; inset:0; z-index:55; overflow:auto; overscroll-behavior:contain; isolation:isolate; color:#f8fafc; font-family:inherit; background:linear-gradient(135deg,#07162e,#0b2548 52%,#12163d); }
+                .cq-kiosk-root::before { content:''; position:fixed; inset:-24%; z-index:-1; pointer-events:none; background-image:radial-gradient(ellipse 42% 38% at 18% 25%,rgba(34,211,238,.70),transparent 72%),radial-gradient(ellipse 46% 42% at 82% 20%,rgba(129,140,248,.70),transparent 72%),radial-gradient(ellipse 44% 48% at 66% 82%,rgba(16,185,129,.55),transparent 72%),radial-gradient(ellipse 38% 42% at 20% 78%,rgba(236,72,153,.48),transparent 74%); filter:blur(38px) saturate(1.25); opacity:.92; animation:cqAuroraFlow 24s ease-in-out infinite alternate; will-change:transform,filter; }
+                .cq-kiosk-root::after { content:''; position:fixed; inset:0; z-index:0; pointer-events:none; background:linear-gradient(180deg,rgba(2,6,23,.10),rgba(2,6,23,.30)); }
                 .cq-kiosk-shell { position:relative; z-index:1; width:min(1180px,100%); min-height:100%; margin:0 auto; padding:clamp(18px,3vh,34px) clamp(16px,4vw,56px); display:flex; flex-direction:column; gap:clamp(18px,3vh,30px); }
                 .cq-kiosk-header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
                 .cq-brand { display:flex; align-items:center; gap:13px; min-width:0; }
@@ -15670,6 +15651,14 @@
                 .cq-progress-line { height:1px; width:clamp(24px,7vw,72px); background:rgba(255,255,255,.25); }
                 .cq-panel { width:min(820px,100%); margin:0 auto; padding:clamp(22px,4vw,42px); color:#0f172a; background:rgba(255,255,255,.96); border:1px solid rgba(255,255,255,.75); border-radius:clamp(22px,3vw,32px); box-shadow:0 28px 90px rgba(2,6,23,.28); backdrop-filter:blur(18px); }
                 .cq-panel-narrow { max-width:700px; }
+                .cq-identity-panel { width:min(820px,100%); max-width:820px; min-height:420px; padding:clamp(34px,6vw,68px); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:22px; }
+                .cq-identity-logo { display:block; width:clamp(128px,20vw,176px); height:clamp(128px,20vw,176px); object-fit:contain; background:#fff; border:1px solid #e2e8f0; border-radius:22px; box-shadow:0 10px 28px rgba(15,23,42,.12); }
+                .cq-identity-form { width:min(100%,560px); }
+                .cq-identity-input { min-height:70px; border-radius:18px; padding:16px 20px; text-align:center; font-size:22px; letter-spacing:.04em; }
+                .cq-identity-input::placeholder { letter-spacing:.02em; }
+                .cq-identity-actions { justify-content:center; margin-top:20px; }
+                .cq-identity-actions .cq-btn { min-width:220px; min-height:58px; border-radius:16px; font-size:16px; }
+                .cq-identity-panel .cq-result-note { width:min(100%,560px); margin:0; text-align:center; }
                 .cq-kicker { display:inline-flex; align-items:center; gap:8px; padding:7px 11px; color:#0e7490; background:#ecfeff; border:1px solid #cffafe; border-radius:999px; font-size:11px; font-weight:900; }
                 .cq-panel h1 { margin:14px 0 7px; color:#0f172a; font-size:clamp(25px,4vw,37px); line-height:1.2; font-weight:950; letter-spacing:-.02em; }
                 .cq-panel-lead { margin:0 0 23px; color:#64748b; font-size:14px; line-height:1.8; font-weight:600; }
@@ -15725,10 +15714,13 @@
                 .cq-flow-icon { flex:0 0 auto; width:52px; height:52px; display:grid; place-items:center; border-radius:17px; color:#fff; font-size:21px; background:linear-gradient(135deg,#0891b2,#2563eb); }
                 .cq-flow-head h1 { margin:0 0 5px; color:#0f172a; font-size:clamp(23px,3vw,30px); font-weight:950; }
                 .cq-flow-head p { margin:0; color:#64748b; font-size:12px; line-height:1.7; font-weight:650; }
-                .cq-kiosk-footer { margin-top:auto; display:flex; align-items:center; justify-content:center; gap:8px; color:rgba(255,255,255,.66); font-size:11px; font-weight:700; text-align:center; }
                 .cq-admin-tabs { display:flex; flex-wrap:wrap; gap:8px; border-bottom:1px solid #e2e8f0; padding-bottom:12px; margin-bottom:16px; }
-                @keyframes cqGradient { 0% { background-position:0% 50%; } 100% { background-position:100% 50%; } }
-                @keyframes cqFloat { 0% { transform:translate3d(0,0,0) scale(1); } 100% { transform:translate3d(3vw,-2vh,0) scale(1.08); } }
+                @keyframes cqAuroraFlow {
+                    0% { transform:translate3d(-4%,-2%,0) scale(1); filter:blur(38px) saturate(1.2) hue-rotate(0deg); }
+                    50% { transform:translate3d(3%,2%,0) scale(1.08); filter:blur(44px) saturate(1.55) hue-rotate(18deg); }
+                    100% { transform:translate3d(-2%,4%,0) scale(1.04); filter:blur(38px) saturate(1.25) hue-rotate(-15deg); }
+                }
+                @media (prefers-reduced-motion: reduce) { .cq-kiosk-root::before { animation:none !important; transform:none !important; } }
                 @media (max-width:760px) {
                     .cq-kiosk-shell { gap:18px; padding:16px 14px; }
                     .cq-brand-icon { width:44px; height:44px; border-radius:15px; font-size:18px; }
@@ -15736,6 +15728,9 @@
                     .cq-progress-step { font-size:10px; gap:5px; }
                     .cq-progress-line { width:20px; }
                     .cq-panel { padding:22px 18px; border-radius:22px; }
+                    .cq-identity-panel { min-height:350px; padding:30px 20px; gap:18px; }
+                    .cq-identity-logo { width:116px; height:116px; }
+                    .cq-identity-input { min-height:64px; font-size:20px; }
                     .cq-form-grid { grid-template-columns:1fr; gap:13px; }
                     .cq-services-grid { grid-template-columns:1fr; gap:11px; }
                     .cq-service-card { min-height:0; flex-direction:row; align-items:center; padding:16px; }
@@ -15826,28 +15821,20 @@
 
         function queueKioskContentHtml() {
             const state = queueKioskState;
-            const note = queueBackendNoticeHtml();
             const busyAttr = state.busy ? 'disabled' : '';
             if (state.step === 'identity') {
-                return `${queueKioskProgressHtml(1)}
-                    <section class="cq-panel cq-panel-narrow">
-                        <span class="cq-kicker"><i class="fa-solid fa-handshake-angle"></i> أهلاً وسهلاً بك</span>
-                        <h1>نبدأ برقم الهاتف</h1>
-                        <p class="cq-panel-lead">أدخل رقم هاتفك فقط، ثم اختر الخدمة التي تحتاجها. لا نطلب اسمك.</p>
-                        ${note}
+                return `<section class="cq-panel cq-identity-panel">
+                        <img class="cq-identity-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة">
                         ${queueKioskNoticeHtml()}
-                        <form class="mt-5" onsubmit="queueKioskSubmit(event,'identity')">
-                            <div class="cq-form-grid cq-form-grid-single">
-                                <label class="cq-field"><span>رقم الهاتف</span><input class="cq-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"><small class="cq-help">يُستخدم لمطابقة فاتورتك أو متابعة طلبك.</small></label>
-                            </div>
-                            <div class="cq-actions"><span class="cq-help">لن تُرسل البيانات عند هذه الخطوة.</span><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                        <form class="cq-identity-form" onsubmit="queueKioskSubmit(event,'identity')">
+                            <label class="cq-field"><input class="cq-input cq-identity-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" aria-label="رقم الموبايل" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"></label>
+                            <div class="cq-actions cq-identity-actions"><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
                         </form>
                     </section>`;
             }
             if (state.step === 'services') {
                 return `${queueKioskProgressHtml(2)}
                     <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً بك</h1><p>كيف يمكننا مساعدتك اليوم؟</p><button type="button" class="cq-btn cq-btn-secondary mt-4" onclick="queueKioskBack()">تعديل رقم الهاتف</button></div>
-                    ${note}
                     <div class="cq-services-grid">
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم فاتورة واحدة وتحقق منها بهاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>احصل على رقم انتظار اليوم، واختر المندوب إن رغبت.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
@@ -15927,7 +15914,6 @@
                 <div class="cq-visitor-greeting"><div><strong>أهلاً بك</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
                 <section class="cq-panel cq-panel-narrow">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
-                    ${note}
                     <div class="mt-4">${form}</div>
                 </section>`;
         }
@@ -15935,11 +15921,9 @@
         function queueKioskPageHtml() {
             const systemName = (appData && appData.settings && appData.settings.systemName) || 'منظومة الرحمة';
             return `<div class="cq-kiosk-root" dir="rtl">
-                <div class="cq-kiosk-orb cq-orb-one" aria-hidden="true"></div><div class="cq-kiosk-orb cq-orb-two" aria-hidden="true"></div>
                 <div class="cq-kiosk-shell">
                     <header class="cq-kiosk-header"><div class="cq-brand"><span class="cq-brand-icon"><i class="fa-solid fa-door-open"></i></span><span class="cq-brand-copy"><small>مرحباً بك في</small><strong>${esc(systemName)}</strong></span></div><span class="cq-terminal"><i class="cq-terminal-dot"></i> استقبال العملاء</span></header>
                     <main id="queueKioskStage" class="cq-kiosk-stage" aria-live="polite">${queueKioskContentHtml()}</main>
-                    <footer class="cq-kiosk-footer"><i class="fa-solid fa-lock"></i><span>هذه الشاشة مخصصة للاستقبال بعد تسجيل الدخول — لا يوجد رابط عام. تُمسح المدخلات تلقائيًا بعد دقيقتين من عدم النشاط.</span></footer>
                 </div>
             </div>`;
         }
@@ -39605,5 +39589,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a696a63e8efae22f',t:'MTc5NzE4MjUzMA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a696a63e8efae22f',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a696b5299d748473',t:'MTc5NzE4MzE0MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a696b5299d748473',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
