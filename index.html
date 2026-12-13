@@ -1066,7 +1066,9 @@
                 ['reception.manage', 'تعديل بيانات الزائر وتسجيل محاولات المتابعة'],
                 ['reception.outcome', 'تحديث نتيجة الزائر (إظهار أزرار «اشترى ✓» و «لم يشترِ» وتحديد السبب)'],
                 ['reception.analytics', 'عرض تحليلات أسباب عدم الشراء وأداء المندوبين ومصادر الزيارة والتصدير والطباعة'],
-                ['reception.delete', 'حذف سجلات الزوار']
+                ['reception.delete', 'حذف سجلات الزوار'],
+                ['reception.kiosk', 'فتح شاشة كشك استقبال العملاء بعد تسجيل الدخول بحساب مخصص'],
+                ['reception.queue.manage', 'عرض لوحة طابور العملاء وصندوق شكاوى العملاء وإدارتهما']
             ] },
             { title: 'الموارد البشرية والرواتب (HR)', items: [
                 ['hr.self', 'عرض مرتبي ومستحقاتي فقط (الراتب، الحضور، التأخيرات، الغيابات، الإجازات، الطلبات الخاصة بي وحدي 🔒)'],
@@ -2675,7 +2677,8 @@
             expStop(); expStart();
             debtStop(); debtStart();
             if (typeof claimsStop === 'function') { claimsStop(); claimsStart(); }
-            if (typeof recStop === 'function') { recStop(); recStart(); }
+            if (typeof recStop === 'function') recStop();
+            if (typeof recCanView === 'function' && recCanView() && !(typeof recIsKioskAccount === 'function' && recIsKioskAccount())) recStart();
             // Load only the directory used by the visitor's accompanying-rep selector.
             if (typeof syncReceptionRepDirectoryListener === 'function') syncReceptionRepDirectoryListener();
             if (typeof hrStop === 'function') { hrStop(); hrStart(); }
@@ -2902,7 +2905,7 @@
             setTimeout(syncCustListener, 0);
             setTimeout(syncOrdersListener, 0);
             if (typeof recCanView === 'function') {
-                if (recCanView()) recStart();
+                if (recCanView() && !(typeof recIsKioskAccount === 'function' && recIsKioskAccount())) recStart();
                 else if (typeof recStop === 'function') recStop();
             }
             if (typeof claimsCanView === 'function') {
@@ -2930,6 +2933,8 @@
 
         async function handleFbUser(user) {
             if (!user) {
+                document.body.classList.remove('customer-kiosk-on');
+                if (typeof queueKioskClearState === 'function') queueKioskClearState();
                 stopSync();
                 fbUser = null;
                 sessionUserId = null;
@@ -2963,7 +2968,10 @@
             } catch (e) {}
             const currentRoute = parseRoute();
             const preserveRoute = !!(preserveCurrentRouteOnEntry && location.hash && ROUTES[currentRoute.name] && canAccessRoute(currentRoute.name));
-            const startHash = preserveRoute ? location.hash : '#/home';
+            const pinnedReceptionRoute = typeof recIsKioskAccount === 'function' && recIsKioskAccount()
+                ? '#/reception/kiosk'
+                : (typeof recIsQueueOnly === 'function' && recIsQueueOnly() ? '#/reception/queue' : '');
+            const startHash = pinnedReceptionRoute || (preserveRoute ? location.hash : '#/home');
             lastAnimatedRoute = '';
             if (!keepScreen && location.hash !== startHash) { suppressEnterHashRender = true; location.hash = startHash; }
             render();
@@ -4920,7 +4928,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'));
+            if (name === 'reception') return (typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'))) || can('reception.kiosk') || can('reception.queue.manage');
             if (name === 'hr') return typeof hrCanAccess === 'function' ? hrCanAccess() : (can('hr.self') || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
@@ -5245,12 +5253,28 @@
             }
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
+            if (document.body.classList.contains('customer-kiosk-on') && !(name === 'reception' && param === 'kiosk') && typeof queueKioskClearState === 'function') queueKioskClearState();
 
             if (name === 'offers') {
                 name = 'dashboard'; param = null;
                 try { history.replaceState(null, '', '#/dashboard'); } catch (e) { /* keep the fallback view */ }
             }
             if (!ROUTES[name]) name = 'dashboard';
+            if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && (name !== 'reception' || param !== 'queue')) return navigate('reception/queue');
+            if (name === 'reception') {
+                const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
+                const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
+                const canKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
+                if (!param && !canReceptionAdmin) {
+                    if (canQueueAdmin) return navigate('reception/queue');
+                    if (canKiosk) return navigate('reception/kiosk');
+                }
+                if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : 'home');
+                if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : 'home');
+                if (param && !['kiosk', 'queue'].includes(param)) return navigate('reception');
+            }
+            document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
             if (!canAccessRoute(name)) {
                 const first = firstAllowedRoute();
                 if (first) return navigate(first);
@@ -5272,7 +5296,7 @@
             const animatePage = routeKey !== lastAnimatedRoute;
             lastAnimatedRoute = routeKey;
             const dir = navDirection; navDirection = 'forward';
-            const skipPageMotion = (name === 'finance') || (name === 'shipping' && param === 'screen');
+            const skipPageMotion = (name === 'finance') || (name === 'shipping' && param === 'screen') || (name === 'reception' && param === 'kiosk');
             const applyView = () => {
                 el('pageTitle').textContent = view.title;
                 const subEl = el('pageSub');
@@ -5281,7 +5305,7 @@
                 const contentEl = el('content');
                 contentEl.classList.remove('motion-stagger', 'page-slide-in');
                 contentEl.innerHTML = view.html;
-                if (name !== 'finance') contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
+                if (name !== 'finance' && !(name === 'reception' && param === 'kiosk')) contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
                 renderChrome(name);
                 if (view.after) view.after();
                 if (window.App && App.Motion && !skipPageMotion) {
@@ -8726,6 +8750,7 @@
                 }).filter(r => r.id && r.name)
                     .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
                 recRepDirectoryLoaded = true;
+                if (parseRoute().name === 'reception' && parseRoute().param === 'kiosk' && typeof queueKioskRepaint === 'function') queueKioskRepaint();
             };
             const applyOwnRep = (repId, snap) => {
                 const data = snap && snap.exists && typeof snap.data === 'function' ? snap.data() : null;
@@ -8733,6 +8758,7 @@
                     ? [{ id: String(repId), name: String(data.name).trim() }]
                     : [];
                 recRepDirectoryLoaded = true;
+                if (parseRoute().name === 'reception' && parseRoute().param === 'kiosk' && typeof queueKioskRepaint === 'function') queueKioskRepaint();
             };
             const onErr = err => {
                 recRepDirectory = [];
@@ -14185,6 +14211,10 @@
         let recTab = 'list'; // list | followups | losses | reps | sources | executive
         let recPeriod = 'month'; // today | week | month | quarter | all
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
+        // Customer Queue UI is intentionally in-memory only until a trusted backend is approved.
+        let queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', notice: '', noticeKind: 'info' };
+        let queueKioskPrivacyTimer = null;
+        let queueAdminTab = 'queue';
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
         const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
@@ -14193,6 +14223,15 @@
         const recCanOutcome   = () => isSystemAdmin() || can('reception.outcome');
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
+        const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
+        const recCanOpenKiosk = () => isSystemAdmin() || recCanView() || can('reception.kiosk');
+        // Kiosk-only accounts are pinned to the customer screen, even if they also have the legacy
+        // reception.create permission needed to read the existing representative name directory.
+        const recIsKioskAccount = () => !isSystemAdmin() && can('reception.kiosk') && ![
+            'reception.viewAll', 'reception.view', 'reception.manage', 'reception.outcome',
+            'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage'
+        ].some(can);
+        const recIsQueueOnly = () => !isSystemAdmin() && recCanQueueManage() && !recCanView();
         const recOwnRepOnly   = () => !isSystemAdmin() && !recCanViewAll() && can('reception.ownRep');
         function recIsMyVisit(v) {
             if (!v) return false;
@@ -15436,14 +15475,424 @@
             return `<div class="space-y-4">${periodBar}${kpiBar}${tabsHtml}${panel}</div>`;
         }
 
+        // ===== Customer Queue Management (front-end shell only; no reads or writes to queue/invoice data) =====
+        function queueKioskInjectStyles() {
+            if (document.getElementById('customerQueueKioskStyles')) return;
+            const st = document.createElement('style');
+            st.id = 'customerQueueKioskStyles';
+            st.textContent = `
+                body.customer-kiosk-on { overflow:hidden !important; background:#071426 !important; }
+                body.customer-kiosk-on::before, body.customer-kiosk-on::after { display:none !important; content:none !important; }
+                body.customer-kiosk-on #sidebar,
+                body.customer-kiosk-on #drawerBackdrop,
+                body.customer-kiosk-on #appShell > div > header,
+                body.customer-kiosk-on #offlineBanner,
+                body.customer-kiosk-on #appShell > div > footer,
+                body.customer-kiosk-on #modalHost,
+                body.customer-kiosk-on #rowMenu,
+                body.customer-kiosk-on #paletteHost,
+                body.customer-kiosk-on #toastHost { display:none !important; }
+                body.customer-kiosk-on #appShell { display:block !important; width:100vw; height:100dvh; min-height:100dvh; overflow:hidden; }
+                body.customer-kiosk-on #appShell > div { display:block !important; width:100%; height:100dvh; min-height:100dvh; overflow:hidden; }
+                body.customer-kiosk-on #content { display:block; position:relative; width:100%; height:100dvh; min-height:100dvh; max-width:none; margin:0; padding:0 !important; overflow:hidden; }
+                .cq-kiosk-root, .cq-kiosk-root * { box-sizing:border-box; }
+                .cq-kiosk-root { position:fixed; inset:0; z-index:55; overflow:auto; overscroll-behavior:contain; color:#f8fafc; font-family:inherit;
+                    background:linear-gradient(125deg,#081b33 0%,#123b62 34%,#334084 68%,#116b77 100%); background-size:240% 240%; animation:cqGradient 28s ease-in-out infinite alternate; }
+                .cq-kiosk-root::before { content:''; position:fixed; inset:0; pointer-events:none; background:radial-gradient(circle at 12% 12%,rgba(56,189,248,.22),transparent 31%),radial-gradient(circle at 87% 80%,rgba(45,212,191,.20),transparent 28%),linear-gradient(180deg,rgba(2,6,23,.08),rgba(2,6,23,.30)); }
+                .cq-kiosk-orb { position:fixed; border-radius:50%; filter:blur(2px); opacity:.22; pointer-events:none; animation:cqFloat 18s ease-in-out infinite alternate; }
+                .cq-orb-one { width:30vw; height:30vw; min-width:240px; min-height:240px; top:-14vw; inset-inline-end:4vw; background:radial-gradient(circle at 35% 35%,#67e8f9,transparent 68%); }
+                .cq-orb-two { width:36vw; height:36vw; min-width:280px; min-height:280px; bottom:-22vw; inset-inline-start:-8vw; background:radial-gradient(circle at 50% 50%,#818cf8,transparent 70%); animation-delay:-7s; }
+                .cq-kiosk-shell { position:relative; z-index:1; width:min(1180px,100%); min-height:100%; margin:0 auto; padding:clamp(18px,3vh,34px) clamp(16px,4vw,56px); display:flex; flex-direction:column; gap:clamp(18px,3vh,30px); }
+                .cq-kiosk-header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+                .cq-brand { display:flex; align-items:center; gap:13px; min-width:0; }
+                .cq-brand-icon { width:52px; height:52px; border-radius:18px; display:grid; place-items:center; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.27); box-shadow:0 12px 30px rgba(2,6,23,.18); font-size:22px; }
+                .cq-brand-copy small { display:block; font-size:12px; opacity:.76; font-weight:700; }
+                .cq-brand-copy strong { display:block; font-size:16px; line-height:1.35; font-weight:900; }
+                .cq-terminal { display:flex; align-items:center; gap:9px; padding:9px 13px; border:1px solid rgba(255,255,255,.22); border-radius:999px; background:rgba(255,255,255,.09); font-size:12px; font-weight:800; white-space:nowrap; }
+                .cq-terminal-dot { width:8px; height:8px; border-radius:50%; background:#5eead4; box-shadow:0 0 0 5px rgba(94,234,212,.15); }
+                .cq-kiosk-stage { flex:1; display:flex; flex-direction:column; justify-content:center; gap:clamp(18px,3vh,28px); }
+                .cq-progress { width:min(690px,100%); margin:0 auto; display:flex; align-items:center; justify-content:center; gap:10px; }
+                .cq-progress-step { display:flex; align-items:center; gap:8px; color:rgba(255,255,255,.62); font-size:12px; font-weight:800; }
+                .cq-progress-step b { width:27px; height:27px; border-radius:50%; display:grid; place-items:center; background:rgba(255,255,255,.13); border:1px solid rgba(255,255,255,.18); font-size:12px; }
+                .cq-progress-step.is-current { color:#fff; }
+                .cq-progress-step.is-current b, .cq-progress-step.is-done b { background:#5eead4; color:#073344; border-color:#5eead4; }
+                .cq-progress-line { height:1px; width:clamp(24px,7vw,72px); background:rgba(255,255,255,.25); }
+                .cq-panel { width:min(820px,100%); margin:0 auto; padding:clamp(22px,4vw,42px); color:#0f172a; background:rgba(255,255,255,.96); border:1px solid rgba(255,255,255,.75); border-radius:clamp(22px,3vw,32px); box-shadow:0 28px 90px rgba(2,6,23,.28); backdrop-filter:blur(18px); }
+                .cq-panel-narrow { max-width:700px; }
+                .cq-kicker { display:inline-flex; align-items:center; gap:8px; padding:7px 11px; color:#0e7490; background:#ecfeff; border:1px solid #cffafe; border-radius:999px; font-size:11px; font-weight:900; }
+                .cq-panel h1 { margin:14px 0 7px; color:#0f172a; font-size:clamp(25px,4vw,37px); line-height:1.2; font-weight:950; letter-spacing:-.02em; }
+                .cq-panel-lead { margin:0 0 23px; color:#64748b; font-size:14px; line-height:1.8; font-weight:600; }
+                .cq-form-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+                .cq-field { display:block; min-width:0; }
+                .cq-field span { display:block; margin-bottom:7px; color:#334155; font-size:13px; font-weight:900; }
+                .cq-input { display:block; width:100%; min-height:50px; border:1px solid #dbe3ee; border-radius:13px; padding:12px 14px; outline:none; background:#fff; color:#0f172a; font:inherit; font-size:15px; transition:border-color .18s,box-shadow .18s; }
+                .cq-input:focus { border-color:#0891b2; box-shadow:0 0 0 4px rgba(8,145,178,.13); }
+                .cq-input::placeholder { color:#94a3b8; }
+                .cq-help { display:block; margin-top:7px; color:#64748b; font-size:11px; line-height:1.65; }
+                .cq-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:11px; margin-top:22px; }
+                .cq-btn { min-height:48px; display:inline-flex; align-items:center; justify-content:center; gap:9px; border:0; border-radius:13px; padding:12px 19px; font:inherit; font-size:14px; font-weight:900; cursor:pointer; transition:transform .16s,filter .16s,box-shadow .16s; }
+                .cq-btn:hover { transform:translateY(-1px); filter:brightness(1.03); }
+                .cq-btn:focus-visible, .cq-service-card:focus-visible { outline:3px solid #22d3ee; outline-offset:3px; }
+                .cq-btn-primary { color:#fff; background:linear-gradient(105deg,#0891b2,#2563eb); box-shadow:0 12px 24px rgba(8,145,178,.22); }
+                .cq-btn-secondary { color:#334155; background:#f1f5f9; border:1px solid #e2e8f0; }
+                .cq-demo-note { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; color:#854d0e; background:#fffbeb; border:1px solid #fde68a; border-radius:14px; font-size:12px; font-weight:750; line-height:1.7; }
+                .cq-result-note { margin-top:14px; padding:13px 15px; border-radius:13px; font-size:12px; line-height:1.75; font-weight:800; }
+                .cq-result-warning { color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; }
+                .cq-result-info { color:#075985; background:#f0f9ff; border:1px solid #bae6fd; }
+                .cq-result-success { color:#166534; background:#f0fdf4; border:1px solid #bbf7d0; }
+                .cq-services-heading { width:min(920px,100%); margin:0 auto; text-align:center; }
+                .cq-services-heading .cq-kicker { color:#e0f2fe; background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.24); }
+                .cq-services-heading h1 { margin:11px 0 7px; font-size:clamp(27px,4vw,40px); font-weight:950; }
+                .cq-services-heading p { margin:0; color:rgba(255,255,255,.78); font-size:14px; font-weight:650; }
+                .cq-services-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; width:min(1000px,100%); margin:0 auto; }
+                .cq-service-card { min-height:210px; display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:18px; text-align:start; border:1px solid rgba(255,255,255,.68); border-radius:24px; padding:23px; color:#0f172a; background:rgba(255,255,255,.96); box-shadow:0 18px 44px rgba(2,6,23,.16); cursor:pointer; transition:transform .2s,box-shadow .2s,background .2s; }
+                .cq-service-card:hover { transform:translateY(-5px); box-shadow:0 26px 55px rgba(2,6,23,.26); background:#fff; }
+                .cq-service-icon { width:54px; height:54px; display:grid; place-items:center; border-radius:17px; color:#fff; font-size:22px; background:linear-gradient(135deg,#06b6d4,#2563eb); }
+                .cq-service-card:nth-child(2) .cq-service-icon { background:linear-gradient(135deg,#10b981,#0e7490); }
+                .cq-service-card:nth-child(3) .cq-service-icon { background:linear-gradient(135deg,#f97316,#e11d48); }
+                .cq-service-card strong { display:block; margin-bottom:7px; font-size:19px; font-weight:950; }
+                .cq-service-card p { margin:0; color:#64748b; font-size:12px; line-height:1.7; font-weight:650; }
+                .cq-service-arrow { align-self:flex-end; color:#0891b2; font-size:19px; }
+                .cq-visitor-greeting { width:min(1000px,100%); margin:0 auto -4px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+                .cq-visitor-greeting strong { display:block; font-size:clamp(20px,3vw,27px); font-weight:950; }
+                .cq-visitor-greeting span { display:block; margin-top:4px; color:rgba(255,255,255,.76); font-size:12px; font-weight:700; }
+                .cq-flow-head { display:flex; align-items:flex-start; gap:14px; margin-bottom:19px; }
+                .cq-flow-icon { flex:0 0 auto; width:52px; height:52px; display:grid; place-items:center; border-radius:17px; color:#fff; font-size:21px; background:linear-gradient(135deg,#0891b2,#2563eb); }
+                .cq-flow-head h1 { margin:0 0 5px; color:#0f172a; font-size:clamp(23px,3vw,30px); font-weight:950; }
+                .cq-flow-head p { margin:0; color:#64748b; font-size:12px; line-height:1.7; font-weight:650; }
+                .cq-kiosk-footer { margin-top:auto; display:flex; align-items:center; justify-content:center; gap:8px; color:rgba(255,255,255,.66); font-size:11px; font-weight:700; text-align:center; }
+                .cq-admin-tabs { display:flex; flex-wrap:wrap; gap:8px; border-bottom:1px solid #e2e8f0; padding-bottom:12px; margin-bottom:16px; }
+                @keyframes cqGradient { 0% { background-position:0% 50%; } 100% { background-position:100% 50%; } }
+                @keyframes cqFloat { 0% { transform:translate3d(0,0,0) scale(1); } 100% { transform:translate3d(3vw,-2vh,0) scale(1.08); } }
+                @media (max-width:760px) {
+                    .cq-kiosk-shell { gap:18px; padding:16px 14px; }
+                    .cq-brand-icon { width:44px; height:44px; border-radius:15px; font-size:18px; }
+                    .cq-terminal { padding:8px 10px; font-size:10px; }
+                    .cq-progress-step { font-size:10px; gap:5px; }
+                    .cq-progress-line { width:20px; }
+                    .cq-panel { padding:22px 18px; border-radius:22px; }
+                    .cq-form-grid { grid-template-columns:1fr; gap:13px; }
+                    .cq-services-grid { grid-template-columns:1fr; gap:11px; }
+                    .cq-service-card { min-height:0; flex-direction:row; align-items:center; padding:16px; }
+                    .cq-service-card .cq-service-main { flex:1; }
+                    .cq-service-card strong { font-size:16px; }
+                    .cq-service-icon { width:48px; height:48px; flex:0 0 48px; }
+                    .cq-visitor-greeting { align-items:flex-start; }
+                    .cq-actions .cq-btn { width:100%; }
+                }
+                @media (prefers-reduced-motion: reduce) { .cq-kiosk-root, .cq-kiosk-orb { animation:none !important; } }
+            `;
+            document.head.appendChild(st);
+        }
+
+        function queueKioskReps() {
+            let list = [];
+            if (typeof canCust === 'function' && canCust('view')) list = (appData && appData.custReps) || [];
+            else list = recRepDirectory || [];
+            const seen = new Set();
+            return list.filter(r => r && r.id && r.name).map(r => ({ id: String(r.id), name: String(r.name).trim() }))
+                .filter(r => { const k = r.id; if (!k || seen.has(k)) return false; seen.add(k); return true; })
+                .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+        }
+
+        function queueKioskMaskedPhone(raw) {
+            const phone = custCleanPhone(raw || '');
+            return phone ? `•••• ${phone.slice(-3)}` : '';
+        }
+
+        function queueKioskProgressHtml(current) {
+            const labels = ['بياناتك', 'القسم', 'التفاصيل'];
+            return `<div class="cq-progress" aria-label="خطوات الاستقبال">${labels.map((label, i) => {
+                const step = i + 1;
+                const cls = step === current ? 'is-current' : (step < current ? 'is-done' : '');
+                return `${i ? '<span class="cq-progress-line" aria-hidden="true"></span>' : ''}<span class="cq-progress-step ${cls}" ${step === current ? 'aria-current="step"' : ''}><b>${step < current ? '<i class="fa-solid fa-check"></i>' : step}</b><span>${label}</span></span>`;
+            }).join('')}</div>`;
+        }
+
+        function queueKioskNoticeHtml() {
+            if (!queueKioskState.notice) return '';
+            const cls = queueKioskState.noticeKind === 'success' ? 'cq-result-success' : queueKioskState.noticeKind === 'info' ? 'cq-result-info' : 'cq-result-warning';
+            return `<div class="cq-result-note ${cls}" role="status"><i class="fa-solid fa-circle-info me-1"></i> ${esc(queueKioskState.notice)}</div>`;
+        }
+
+        function queueKioskContentHtml() {
+            const state = queueKioskState;
+            const note = `<div class="cq-demo-note"><i class="fa-solid fa-lock mt-1"></i><span>هذه واجهة مرحلية فقط. لا يتم حفظ أو إرسال أي بيانات، ولا يتم البحث في الفواتير أو إصدار تذاكر فعلية حتى تفعيل الخدمة الخلفية.</span></div>`;
+            if (state.step === 'identity') {
+                return `${queueKioskProgressHtml(1)}
+                    <section class="cq-panel cq-panel-narrow">
+                        <span class="cq-kicker"><i class="fa-solid fa-handshake-angle"></i> أهلاً وسهلاً بك</span>
+                        <h1>نبدأ ببيانات التواصل</h1>
+                        <p class="cq-panel-lead">اكتب اسمك ورقم هاتفك، ثم اختر الخدمة التي تحتاجها. هذه البيانات تبقى في هذه الشاشة فقط خلال المعاينة.</p>
+                        ${note}
+                        ${queueKioskNoticeHtml()}
+                        <form class="mt-5" onsubmit="queueKioskSubmit(event,'identity')">
+                            <div class="cq-form-grid">
+                                <label class="cq-field"><span>الاسم الكامل</span><input class="cq-input" name="name" required maxlength="80" autocomplete="name" value="${esc(state.name)}" oninput="queueKioskDraft('name',this.value)" placeholder="اكتب اسمك"></label>
+                                <label class="cq-field"><span>رقم الهاتف</span><input class="cq-input" name="phone" type="tel" inputmode="tel" required maxlength="18" autocomplete="tel" dir="ltr" value="${esc(state.phone)}" oninput="queueKioskDraft('phone',this.value)" placeholder="01xxxxxxxxx"><small class="cq-help">نستخدمه للتواصل عند الحاجة فقط بعد ربط النظام.</small></label>
+                            </div>
+                            <div class="cq-actions"><span class="cq-help">لن تُرسل البيانات في هذه النسخة.</span><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                        </form>
+                    </section>`;
+            }
+            if (state.step === 'services') {
+                return `${queueKioskProgressHtml(2)}
+                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً ${esc(state.name || 'بك')}</h1><p>كيف يمكننا مساعدتك اليوم؟</p><button type="button" class="cq-btn cq-btn-secondary mt-4" onclick="queueKioskBack()">تعديل بيانات التواصل</button></div>
+                    ${note}
+                    <div class="cq-services-grid">
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم الفاتورة لطلب استكمالها.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>طلب مقابلة مندوب والحصول على رقم انتظار.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>تسجيل ملاحظة عن مصنع أو مندوب أو سائق.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                    </div>`;
+            }
+
+            const flowTitles = {
+                invoice: ['استكمال فاتورة', 'اكتب رقم الفاتورة الذي تريد الاستفسار عنه.'],
+                visitor: ['زائر جديد', 'اختر المندوب الذي ترغب في مقابلته أو اكتب اسمه.'],
+                complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
+            };
+            const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-user-plus', complaint: 'fa-comment-dots' };
+            const [title, subtitle] = flowTitles[state.flow] || flowTitles.invoice;
+            let form = '';
+            if (state.flow === 'invoice') {
+                form = `<form onsubmit="queueKioskSubmit(event,'invoice')">
+                    <label class="cq-field"><span>رقم الفاتورة</span><input class="cq-input" name="invoiceNo" required maxlength="40" dir="ltr" inputmode="numeric" autocomplete="off" value="${esc(state.invoiceNo)}" oninput="queueKioskDraft('invoiceNo',this.value)" placeholder="اكتب رقم الفاتورة"></label>
+                    <small class="cq-help">رقم الفاتورة هو مفتاح البحث. لا توجد حالياً خدمة آمنة للبحث أو عرض الفاتورة.</small>
+                    ${queueKioskNoticeHtml()}
+                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                </form>`;
+            } else if (state.flow === 'visitor') {
+                const reps = queueKioskReps();
+                const options = reps.map(r => `<option value="${esc(r.id)}" ${state.repId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
+                form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
+                    <div class="space-y-4">
+                        ${reps.length ? `<label class="cq-field"><span>اختر المندوب</span><select class="cq-input" name="repId"><option value="">— اختر المندوب —</option>${options}</select></label>` : `<div class="cq-demo-note"><i class="fa-solid fa-users mt-1"></i><span>قائمة المندوبين غير متاحة لهذا الحساب في المعاينة؛ يمكنك كتابة الاسم يدويًا.</span></div>`}
+                        ${reps.length ? '<label class="cq-field"><span>أو اكتب اسم مندوب آخر (اختياري)</span>' : '<label class="cq-field"><span>اسم المندوب المطلوب</span>'}<input class="cq-input" name="repNameManual" maxlength="80" value="${esc(state.repName)}" ${reps.length ? '' : 'required'} placeholder="اسم المندوب" oninput="queueKioskDraft('repName',this.value)"></label>
+                    </div>
+                    ${queueKioskNoticeHtml()}
+                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i></button></div>
+                </form>`;
+            } else {
+                const cats = [['factory','مصنع'],['rep','مندوب'],['driver','سائق'],['other','أخرى']];
+                form = `<form onsubmit="queueKioskSubmit(event,'complaint')">
+                    <div class="space-y-4">
+                        <label class="cq-field"><span>تصنيف الشكوى</span><select class="cq-input" name="complaintCategory" onchange="queueKioskDraft('complaintCategory',this.value)">${cats.map(([k, v]) => `<option value="${k}" ${state.complaintCategory === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+                        <label class="cq-field"><span>تفاصيل الشكوى</span><textarea class="cq-input" name="complaintText" required maxlength="1500" rows="5" oninput="queueKioskDraft('complaintText',this.value)" placeholder="اشرح ما حدث باختصار">${esc(state.complaintText)}</textarea></label>
+                    </div>
+                    ${queueKioskNoticeHtml()}
+                    <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit">إرسال الشكوى <i class="fa-solid fa-paper-plane"></i></button></div>
+                </form>`;
+            }
+            return `${queueKioskProgressHtml(3)}
+                <div class="cq-visitor-greeting"><div><strong>${esc(state.name || '')}</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()">بدء من جديد</button></div>
+                <section class="cq-panel cq-panel-narrow">
+                    <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
+                    ${note}
+                    <div class="mt-4">${form}</div>
+                </section>`;
+        }
+
+        function queueKioskPageHtml() {
+            const systemName = (appData && appData.settings && appData.settings.systemName) || 'منظومة الرحمة';
+            return `<div class="cq-kiosk-root" dir="rtl">
+                <div class="cq-kiosk-orb cq-orb-one" aria-hidden="true"></div><div class="cq-kiosk-orb cq-orb-two" aria-hidden="true"></div>
+                <div class="cq-kiosk-shell">
+                    <header class="cq-kiosk-header"><div class="cq-brand"><span class="cq-brand-icon"><i class="fa-solid fa-door-open"></i></span><span class="cq-brand-copy"><small>مرحباً بك في</small><strong>${esc(systemName)}</strong></span></div><span class="cq-terminal"><i class="cq-terminal-dot"></i> استقبال العملاء</span></header>
+                    <main id="queueKioskStage" class="cq-kiosk-stage" aria-live="polite">${queueKioskContentHtml()}</main>
+                    <footer class="cq-kiosk-footer"><i class="fa-solid fa-lock"></i><span>هذه الشاشة مخصصة للاستقبال بعد تسجيل الدخول — لا يوجد رابط عام. تُمسح المدخلات تلقائيًا بعد دقيقتين من عدم النشاط.</span></footer>
+                </div>
+            </div>`;
+        }
+
+        function queueKioskView() {
+            queueKioskInjectStyles();
+            document.body.classList.add('customer-kiosk-on');
+            return { title: 'استقبال العملاء', actions: '', html: queueKioskPageHtml() };
+        }
+
+        function queueKioskRepaint() {
+            const host = el('queueKioskStage');
+            if (host) host.innerHTML = queueKioskContentHtml();
+        }
+
+        function queueKioskDraft(key, value) {
+            if (!['name','phone','invoiceNo','repId','repName','complaintCategory','complaintText'].includes(key)) return;
+            queueKioskState[key] = String(value || '');
+            queueKioskArmPrivacyTimer();
+        }
+
+        function queueKioskChooseFlow(flow) {
+            if (!['invoice','visitor','complaint'].includes(flow)) return;
+            queueKioskState.flow = flow;
+            queueKioskState.step = 'flow';
+            queueKioskState.notice = '';
+            queueKioskState.noticeKind = 'info';
+            queueKioskArmPrivacyTimer();
+            queueKioskRepaint();
+        }
+
+        function queueKioskBack() {
+            queueKioskState.notice = '';
+            queueKioskArmPrivacyTimer();
+            if (queueKioskState.step === 'flow') {
+                queueKioskState.step = 'services';
+                queueKioskState.flow = '';
+            } else if (queueKioskState.step === 'services') queueKioskState.step = 'identity';
+            queueKioskRepaint();
+        }
+
+        function queueKioskArmPrivacyTimer() {
+            clearTimeout(queueKioskPrivacyTimer);
+            queueKioskPrivacyTimer = setTimeout(() => {
+                queueKioskClearState();
+                queueKioskRepaint();
+            }, 2 * 60 * 1000);
+        }
+
+        function queueKioskClearState() {
+            clearTimeout(queueKioskPrivacyTimer);
+            queueKioskPrivacyTimer = null;
+            queueKioskState = { step: 'identity', flow: '', name: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', notice: '', noticeKind: 'info' };
+        }
+
+        function queueKioskReset() {
+            queueKioskClearState();
+            queueKioskRepaint();
+        }
+
+        function queueKioskSubmit(event, kind) {
+            event.preventDefault();
+            queueKioskArmPrivacyTimer();
+            const form = event.currentTarget;
+            const fd = new FormData(form);
+            if (kind === 'identity') {
+                const name = String(fd.get('name') || '').trim();
+                const phone = custCleanPhone(fd.get('phone') || '');
+                if (!name || phone.length < 8) {
+                    queueKioskState.notice = 'تأكد من كتابة الاسم ورقم هاتف صحيح.';
+                    queueKioskState.noticeKind = 'warning';
+                    queueKioskRepaint();
+                    return;
+                }
+                queueKioskState.name = name;
+                queueKioskState.phone = phone;
+                queueKioskState.step = 'services';
+                queueKioskState.notice = '';
+                queueKioskRepaint();
+                return;
+            }
+            if (kind === 'invoice') {
+                const invoiceNo = String(fd.get('invoiceNo') || '').trim();
+                queueKioskState.invoiceNo = invoiceNo;
+                if (!invoiceNo) {
+                    queueKioskState.notice = 'اكتب رقم الفاتورة أولاً.';
+                    queueKioskState.noticeKind = 'warning';
+                } else {
+                    // Deliberately no custOrders query, local filtering, or invoice reveal in this UI-only phase.
+                    queueKioskState.notice = 'لم يتم البحث عن الفاتورة أو عرض أي بيانات. خدمة التحقق الآمن غير مفعّلة بعد؛ يرجى مراجعة موظف الاستقبال.';
+                    queueKioskState.noticeKind = 'warning';
+                }
+                queueKioskRepaint();
+                return;
+            }
+            if (kind === 'visitor') {
+                const repId = String(fd.get('repId') || '');
+                const manualName = String(fd.get('repNameManual') || '').trim();
+                const reps = queueKioskReps();
+                const selected = reps.find(r => r.id === repId);
+                const repName = selected ? selected.name : manualName;
+                queueKioskState.repId = selected ? selected.id : '';
+                queueKioskState.repName = repName;
+                if (!repName) {
+                    queueKioskState.notice = 'اختر المندوب أو اكتب اسمه قبل المتابعة.';
+                    queueKioskState.noticeKind = 'warning';
+                } else {
+                    queueKioskState.repId = selected ? selected.id : '';
+                    queueKioskState.repName = repName;
+                    // No queue write, daily counter, ticket number, or print job is created here.
+                    queueKioskState.notice = 'لم يتم حفظ بياناتك أو إنشاء رقم انتظار أو طباعة تذكرة. إصدار التذاكر سيعمل بعد ربط الخدمة الخلفية.';
+                    queueKioskState.noticeKind = 'warning';
+                }
+                queueKioskRepaint();
+                return;
+            }
+            if (kind === 'complaint') {
+                const category = String(fd.get('complaintCategory') || 'other');
+                const text = String(fd.get('complaintText') || '').trim();
+                queueKioskState.complaintCategory = category;
+                queueKioskState.complaintText = text;
+                if (!text) {
+                    queueKioskState.notice = 'اكتب تفاصيل الشكوى أولاً.';
+                    queueKioskState.noticeKind = 'warning';
+                } else {
+                    // Complaints are not written to the existing internal complaints route or any database path.
+                    queueKioskState.notice = 'لم يتم إرسال الشكوى أو تخزينها. صندوق شكاوى العملاء سيُفعّل بعد ربط الخدمة الخلفية.';
+                    queueKioskState.noticeKind = 'warning';
+                }
+                queueKioskRepaint();
+            }
+        }
+
+        function queueAdminBodyHtml() {
+            const queueOn = queueAdminTab === 'queue';
+            const tabs = `<div class="cq-admin-tabs"><button type="button" onclick="queueAdminSetTab('queue')" class="px-4 py-2 rounded-xl text-sm font-extrabold ${queueOn ? 'bg-brand-600 text-white shadow' : 'bg-slate-100 text-slate-700'}"><i class="fa-solid fa-list-ol me-1.5"></i>الطابور اليومي</button><button type="button" onclick="queueAdminSetTab('complaints')" class="px-4 py-2 rounded-xl text-sm font-extrabold ${!queueOn ? 'bg-brand-600 text-white shadow' : 'bg-slate-100 text-slate-700'}"><i class="fa-solid fa-inbox me-1.5"></i>شكاوى العملاء</button></div>`;
+            if (queueOn) {
+                return `${tabs}<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">تذاكر اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">—</b></div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">بانتظار المندوب</span><b class="block text-2xl font-black text-amber-700 mt-1">—</b></div>
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">تمت الخدمة</span><b class="block text-2xl font-black text-emerald-700 mt-1">—</b></div>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم الانتظار</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">الهاتف</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">الوقت</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody><tr><td colspan="7" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 text-xl mb-3"><i class="fa-solid fa-ticket"></i></span><b class="block text-slate-700">لا توجد بيانات طابور محمّلة في هذه النسخة</b><span class="text-xs text-slate-500">سيظهر الطابور الحقيقي بعد ربط التخزين الآمن على الخادم.</span></td></tr></tbody></table></div></div>`;
+            }
+            return `${tabs}<div class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 mb-4"><div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-black text-lg text-slate-900"><i class="fa-solid fa-inbox text-rose-600 me-2"></i>صندوق شكاوى العملاء</h3><p class="text-xs text-slate-500 mt-1">قسم منفصل عن الشكاوى والتقييم الداخلي الموجود في النظام.</p></div><span class="px-3 py-1.5 rounded-full bg-slate-100 text-slate-600 text-xs font-extrabold">البيانات: غير متصلة</span></div>
+                <div class="flex flex-wrap gap-2 mt-4">${[['مصنع','fa-industry'],['مندوب','fa-user-tie'],['سائق','fa-truck'],['أخرى','fa-ellipsis']].map(([label, icon]) => `<span class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600"><i class="fa-solid ${icon} me-1.5"></i>${label} · —</span>`).join('')}</div></div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">التصنيف</th><th class="px-4 py-3">العميل</th><th class="px-4 py-3">الهاتف</th><th class="px-4 py-3">تاريخ الشكوى</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">آخر متابعة</th></tr></thead><tbody><tr><td colspan="6" class="px-4 py-14 text-center"><span class="inline-grid place-items-center w-14 h-14 rounded-2xl bg-rose-50 text-rose-500 text-xl mb-3"><i class="fa-solid fa-comment-dots"></i></span><b class="block text-slate-700">لا توجد شكاوى محمّلة</b><span class="text-xs text-slate-500">ستظهر هنا الشكاوى ومتابعات الإدارة بعد ربط التخزين الآمن. صندوق الشكاوى الداخلية لا يُقرأ أو يُعدّل من هذه الشاشة.</span></td></tr></tbody></table></div></div>`;
+        }
+
+        function queueAdminSetTab(tab) {
+            if (!['queue','complaints'].includes(tab)) return;
+            queueAdminTab = tab;
+            const host = el('queueAdminHost');
+            if (host) host.innerHTML = queueAdminBodyHtml();
+        }
+
+        function queueAdminView() {
+            const canReturnLegacy = typeof recCanView === 'function' && recCanView();
+            const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
+            return {
+                title: 'إدارة طابور العملاء',
+                actions: `<div class="flex flex-wrap gap-2">${canOpenKiosk ? btn("navigate('reception/kiosk')", 'فتح شاشة العميل', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${canReturnLegacy ? btn("navigate('reception')", 'الاستقبال الحالي', 'fa-arrow-right', BTN_SECONDARY) : ''}</div>`, 
+                html: `<div class="space-y-4">
+                    <section class="rounded-3xl bg-gradient-to-l from-slate-900 via-slate-800 to-brand-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-center justify-between gap-4"><div><span class="text-xs font-extrabold text-cyan-200">CUSTOMER QUEUE MANAGEMENT</span><h1 class="text-2xl sm:text-3xl font-black mt-1">إدارة الطابور وصندوق الشكاوى</h1><p class="text-sm text-slate-300 mt-2">لوحة الإدارة منفصلة عن شاشة العميل، ومحمية بتسجيل الدخول وصلاحية الإدارة.</p></div><span class="px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-200/20 text-amber-100 text-xs font-black"><i class="fa-solid fa-flask me-1"></i>واجهة مرحلية</span></div></section>
+                    <div class="rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 text-xs font-bold leading-relaxed"><i class="fa-solid fa-circle-info me-1"></i> لا يتم تحميل أو حفظ تذاكر أو شكاوى في هذه المرحلة؛ الأرقام المعروضة شرطات وليست أصفارًا.</div>
+                    <section class="bg-slate-50 rounded-2xl border border-slate-200 p-3 sm:p-4"><div id="queueAdminHost">${queueAdminBodyHtml()}</div></section>
+                </div>`
+            };
+        }
+
+        function queueReceptionLauncherHtml() {
+            const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
+            const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
+            const links = `${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
+            return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
+                <div class="flex flex-wrap gap-2">${links}</div></div>
+                <div class="mt-3 text-[11px] font-bold text-amber-800"><i class="fa-solid fa-lock me-1"></i>واجهة مرحلية: البحث عن الفواتير، الحفظ، التذاكر والطباعة غير مفعّلة حتى ربط خدمة خلفية آمنة.</div>
+            </section>`;
+        }
+
         function recRepaint() {
             const host = el('recHost');
             if (host) host.innerHTML = recBodyHtml();
         }
 
-        function viewReception() {
-            recStart();
+        function viewReception(param = '') {
+            if (param === 'kiosk') return queueKioskView();
+            if (param === 'queue') return queueAdminView();
+            if (!recIsKioskAccount()) recStart();
             const actions = `<div class="flex flex-wrap gap-2 justify-end">
+                ${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}
+                ${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور والشكاوى', 'fa-list-check', BTN_SECONDARY) : ''}
                 ${recCanCreate() ? btn('openRecVisitModal()', 'تسجيل زائر جديد', 'fa-user-plus') : ''}
                 ${recCanAnalytics() ? btn('exportReceptionXlsx()', 'تصدير Excel', 'fa-file-excel', BTN_SECONDARY) : ''}
                 ${recCanAnalytics() ? btn('printReceptionExecutiveReport()', 'تقرير المعرض A4', 'fa-print', BTN_SECONDARY) : ''}
@@ -15451,7 +15900,7 @@
             return {
                 title: 'خدمة العملاء / استقبال الزوار',
                 actions,
-                html: `<div id="recHost">${recBodyHtml()}</div>`
+                html: `${queueReceptionLauncherHtml()}<div id="recHost">${recBodyHtml()}</div>`
             };
         }
 
@@ -32470,7 +32919,7 @@
             customers: param => viewCustomerOrders(param),
             debts: param => param === 'log' ? viewDebtLog() : viewDebts(param),
             claims: () => viewClaims(),
-            reception: () => viewReception(),
+            reception: param => viewReception(param),
             hr: () => viewHr(),
             announcements: () => viewAnnouncements(),
             chat: param => viewChat(param),
@@ -38668,5 +39117,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6946c6dd915e276',t:'MTc5NzE1OTE5MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6946c6dd915e276',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a695383b4d459d99',t:'MTc5NzE2NzUzOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a695383b4d459d99',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
