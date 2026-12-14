@@ -5,6 +5,7 @@
    - Firebase / Live FX APIs / non-GET: Network-Only (never cached)
    ========================================================================== */
 const CACHE_NAME = 'alrahma-static-v2';
+const APP_CACHE_PREFIX = 'alrahma-static-';
 
 const STATIC_HOSTS = [
     'fonts.googleapis.com',
@@ -31,7 +32,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys()
-            .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+            .then(keys => Promise.all(keys.filter(k => k.startsWith(APP_CACHE_PREFIX) && k !== CACHE_NAME).map(k => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });
@@ -42,7 +43,7 @@ self.addEventListener('push', event => {
     catch { payload = { body: event.data ? event.data.text() : '' }; }
     const title = String(payload.title || 'تنبيه وصول جديد');
     const body = String(payload.body || 'وصل زائر جديد إلى المعرض.');
-    const icon = new URL('assets/alrahma-logo-bw.png', self.registration.scope).toString();
+    const icon = new URL('./assets/alrahma-logo-bw.png', self.registration.scope).toString();
     event.waitUntil(self.registration.showNotification(title, {
         body,
         icon,
@@ -57,11 +58,23 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
     event.notification.close();
-    const target = new URL(String(event.notification.data && event.notification.data.url || '#/reception/arrivals'), self.registration.scope).toString();
+    const scopeUrl = new URL(self.registration.scope);
+    const scopePath = scopeUrl.pathname.endsWith('/') ? scopeUrl.pathname : `${scopeUrl.pathname}/`;
+    const basePath = scopeUrl.pathname.replace(/\/$/, '');
+    const isInAppPath = pathname => pathname === basePath || pathname.startsWith(scopePath);
+    const fallbackTarget = new URL('#/reception/arrivals', scopeUrl);
+    let targetUrl;
+    try {
+        targetUrl = new URL(String(event.notification.data && event.notification.data.url || '#/reception/arrivals'), scopeUrl);
+        if (targetUrl.origin !== scopeUrl.origin || !isInAppPath(targetUrl.pathname)) targetUrl = fallbackTarget;
+    } catch (_) { targetUrl = fallbackTarget; }
+    const target = targetUrl.toString();
     event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
         const existing = clientList.find(client => {
-            try { return new URL(client.url).origin === new URL(self.registration.scope).origin; }
-            catch { return false; }
+            try {
+                const clientUrl = new URL(client.url);
+                return clientUrl.origin === scopeUrl.origin && isInAppPath(clientUrl.pathname);
+            } catch (_) { return false; }
         });
         if (existing) {
             if (typeof existing.navigate === 'function') return existing.navigate(target).then(() => existing.focus());
