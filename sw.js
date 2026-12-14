@@ -36,6 +36,41 @@ self.addEventListener('activate', event => {
     );
 });
 
+self.addEventListener('push', event => {
+    let payload = {};
+    try { payload = event.data ? event.data.json() : {}; }
+    catch { payload = { body: event.data ? event.data.text() : '' }; }
+    const title = String(payload.title || 'تنبيه وصول جديد');
+    const body = String(payload.body || 'وصل زائر جديد إلى المعرض.');
+    const icon = new URL('assets/alrahma-logo-bw.png', self.registration.scope).toString();
+    event.waitUntil(self.registration.showNotification(title, {
+        body,
+        icon,
+        badge: icon,
+        tag: String(payload.tag || 'visitor-arrival'),
+        renotify: true,
+        dir: 'rtl',
+        lang: 'ar',
+        data: { url: String(payload.url || '#/reception/arrivals') }
+    }));
+});
+
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    const target = new URL(String(event.notification.data && event.notification.data.url || '#/reception/arrivals'), self.registration.scope).toString();
+    event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+        const existing = clientList.find(client => {
+            try { return new URL(client.url).origin === new URL(self.registration.scope).origin; }
+            catch { return false; }
+        });
+        if (existing) {
+            if (typeof existing.navigate === 'function') return existing.navigate(target).then(() => existing.focus());
+            return existing.focus();
+        }
+        return self.clients.openWindow(target);
+    }));
+});
+
 self.addEventListener('fetch', event => {
     const req = event.request;
     if (req.method !== 'GET') return;
