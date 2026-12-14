@@ -962,6 +962,9 @@
         // Set this to the deployed Cloudflare Worker base URL after deployment; leave blank until ready.
         // Example: https://customer-queue-api.<your-account>.workers.dev
         const CUSTOMER_QUEUE_API_BASE_URL = 'https://silent-mode-b969.gameplay4090.workers.dev';
+        // Public half of the Web Push VAPID key pair; set after generating keys with cloudflare-worker/scripts/generate-vapid-keys.mjs.
+        // The private half belongs only in Cloudflare as the VAPID_PRIVATE_JWK secret.
+        const VISITOR_PUSH_VAPID_PUBLIC_KEY = '';
         // Local emulators, for testing only. Keep null in production.
         const FIREBASE_EMULATORS = null;
         // Keys written by earlier versions in this browser (read once, on first setup, to move the data)
@@ -4932,7 +4935,7 @@
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return (typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'))) || can('reception.kiosk') || can('reception.queue.manage');
+            if (name === 'reception') return (typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'))) || can('reception.kiosk') || can('reception.queue.manage') || (typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals());
             if (name === 'hr') return typeof hrCanAccess === 'function' ? hrCanAccess() : (can('hr.self') || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
@@ -5257,6 +5260,7 @@
             }
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
+            if (!(name === 'reception' && param === 'arrivals') && typeof visitorArrivalStop === 'function') visitorArrivalStop();
             if (document.body.classList.contains('customer-kiosk-on') && !(name === 'reception' && param === 'kiosk')) {
                 if (typeof queueKioskIdleStop === 'function') queueKioskIdleStop();
                 if (typeof queueKioskClearState === 'function') queueKioskClearState();
@@ -5268,18 +5272,21 @@
             }
             if (!ROUTES[name]) name = 'dashboard';
             if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
-            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && (name !== 'reception' || param !== 'queue')) return navigate('reception/queue');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals'].includes(param))) return navigate('reception/queue');
             if (name === 'reception') {
                 const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
                 const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
                 const canKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
+                const canVisitorArrivals = typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals();
                 if (!param && !canReceptionAdmin) {
                     if (canQueueAdmin) return navigate('reception/queue');
                     if (canKiosk) return navigate('reception/kiosk');
+                    if (canVisitorArrivals) return navigate('reception/arrivals');
                 }
-                if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : 'home');
-                if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : 'home');
-                if (param && !['kiosk', 'queue'].includes(param)) return navigate('reception');
+                if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
+                if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
+                if (param === 'arrivals' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : 'home');
+                if (param && !['kiosk', 'queue', 'arrivals'].includes(param)) return navigate('reception');
             }
             document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
             if (!canAccessRoute(name)) {
@@ -14220,7 +14227,7 @@
         let recFilter = { q: '', status: 'all', temp: 'all', repId: '', source: '', lossReason: '' };
         // Customer queue operations are submitted only to the authenticated Cloudflare Worker API.
         const CUSTOMER_QUEUE_PRINT_LOGO = 'data:image/png;base64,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';
-        let queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
+        let queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
         let queueKioskPrivacyTimer = null;
         let queueKioskIdleTimer = null;
         let queueKioskIdleRotateTimer = null;
@@ -14310,6 +14317,23 @@
         let queueAdminLoadingTab = '';
         let queueAdminRequestId = 0;
         let queueAdminError = '';
+        let visitorArrivalItems = [];
+        let visitorArrivalDay = '';
+        let visitorArrivalTotal = 0;
+        let visitorArrivalLoading = false;
+        let visitorArrivalError = '';
+        let visitorArrivalRequestId = 0;
+        let visitorArrivalSessionId = 0;
+        let visitorArrivalStartedUid = '';
+        let visitorArrivalLiveMode = 'connecting';
+        let visitorArrivalRealtimeReady = false;
+        let visitorArrivalRealtimeRef = null;
+        let visitorArrivalRealtimeCallback = null;
+        let visitorArrivalPollTimer = null;
+        let visitorArrivalFallbackTimer = null;
+        let visitorArrivalPushState = 'unknown';
+        let visitorArrivalPushBusy = false;
+        let visitorArrivalActionBusyId = '';
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
         const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
@@ -14319,6 +14343,7 @@
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
+        const recCanUseVisitorArrivals = () => isSystemAdmin() || recCanQueueManage() || !!currentRepId();
         const recCanOpenKiosk = () => isSystemAdmin() || can('reception.kiosk');
         // Kiosk-only accounts are pinned to the customer screen, even if they also have the legacy
         // reception.create permission needed to read the existing representative name directory.
@@ -15633,7 +15658,7 @@
             if (message.includes('رقم الهاتف غير صالح')) return 'لم يصدر رقم الانتظار؛ تحقق من صحة رقم الهاتف.';
             if (message.includes('المندوب المختار غير متاح') || message.includes('معرّف المندوب غير صالح'))
                 return 'المندوب المختار غير متاح. أعد اختياره أو اترك الحقل دون تحديد.';
-            return 'لم يتم إصدار رقم الانتظار. راجع رقم الهاتف أو اختيار المندوب، وحاول دون تحديده إن استمر الخطأ. إذا تكرر، راجع موظف الاستقبال.';
+            return 'لم يتم إصدار رقم الانتظار. تحقق من رقم الهاتف وحاول مرة أخرى؛ وإذا تكرر الخطأ فراجع موظف الاستقبال.';
         }
 
         function queueBackendCheck() {
@@ -15972,7 +15997,7 @@
                             ${queueKioskNoticeHtml()}
                             <form class="cq-identity-form" onsubmit="queueKioskSubmit(event,'identity')">
                                 <label class="cq-field"><input id="queueKioskPhoneInput" class="cq-input cq-identity-input" name="phone" type="tel" inputmode="none" required maxlength="18" autocomplete="tel" dir="ltr" aria-label="رقم الموبايل" value="${esc(state.phone)}" oninput="queueKioskPhoneInput(this)" placeholder="01xxxxxxxxx"></label>
-                                <div class="cq-actions cq-identity-actions"><button class="cq-btn cq-btn-primary" type="submit">متابعة <i class="fa-solid fa-arrow-left"></i></button></div>
+                                <div class="cq-actions cq-identity-actions"><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ تسجيل الوصول…' : 'متابعة <i class="fa-solid fa-arrow-left"></i>'}</button></div>
                             </form>
                         </div>
                         <div class="cq-keypad" role="group" aria-label="لوحة أرقام الهاتف">
@@ -15996,17 +16021,18 @@
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
                     </div>
+                    ${state.arrival && state.arrival.entryNo ? `<div class="cq-result-note cq-result-success"><i class="fa-solid fa-door-open me-1"></i>تم تسجيل وصولك — رقم الدخول <b dir="ltr">${esc(state.arrival.entryNo)}</b></div>` : ''}
                     <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً بك</h1><p>كيف يمكننا مساعدتك اليوم؟</p></div>
                     <div class="cq-services-grid">
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم فاتورة واحدة وتحقق منها بهاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
-                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>احصل على رقم انتظار اليوم، واختر المندوب إن رغبت.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                        <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('visitor')"><span class="cq-service-icon"><i class="fa-solid fa-ticket"></i></span><span class="cq-service-main"><strong>زائر جديد</strong><p>احصل على رقم انتظار اليوم؛ يستلمك المندوب من قائمة الوصول الحية.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>أرسل شكوى تُحفظ في صندوق العملاء المنفصل.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
                     </div>`;
             }
 
             const flowTitles = {
                 invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
-                visitor: ['زائر جديد', 'يمكنك اختيار مندوب أو إصدار رقم انتظار دون تحديده.'],
+                visitor: ['زائر جديد', 'تم تسجيل وصولك؛ انتظر استلام المندوب من القائمة الحية.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
             const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-user-plus', complaint: 'fa-comment-dots' };
@@ -16038,21 +16064,13 @@
                     ${preview}
                 </form>`;
             } else if (state.flow === 'visitor') {
-                const reps = queueKioskReps();
-                const options = reps.map(rep => `<option value="${esc(rep.id)}" ${state.repId === rep.id ? 'selected' : ''}>${esc(rep.name)}</option>`).join('');
-                const repStatusNote = queueKioskRepsLoading
-                    ? `<div class="cq-demo-note"><i class="fa-solid fa-spinner fa-spin mt-1"></i><span>جارٍ تحميل المندوبين؛ يمكنك المتابعة دون اختيار مندوب.</span></div>`
-                    : queueKioskRepsError
-                        ? `<div class="cq-demo-note"><i class="fa-solid fa-triangle-exclamation mt-1"></i><span>${esc(queueKioskRepsError)} يمكنك إصدار رقم انتظار دون مندوب. <button type="button" class="underline font-black" onclick="queueKioskLoadRepresentatives(true)">إعادة المحاولة</button></span></div>`
-                        : reps.length ? '' : `<div class="cq-result-note cq-result-info">لا توجد أسماء مندوبين متاحة الآن؛ يمكنك إصدار رقم انتظار دون تحديد مندوب.</div>`;
-                const repField = `<label class="cq-field cq-rep-field"><span>المندوب <small class="cq-optional-tag">اختياري</small></span><select class="cq-input cq-rep-select" name="repId" onchange="queueKioskDraft('repId',this.value)" ${busyAttr}><option value="" ${state.repId ? '' : 'selected'}>بدون تحديد</option>${options}</select><small class="cq-help">اترك الحقل على «بدون تحديد» إذا لم تكن تفضل مندوبًا بعينه.</small></label>${repStatusNote}`;
                 if (state.ticket) {
                     const ticket = state.ticket;
                     const repName = ticket.repName || state.repName;
                     form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><img class="cq-ticket-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><h3 class="text-center">تم تسجيل طلبك</h3><div class="text-center text-sm font-bold text-slate-600">رقم انتظار اليوم</div><div class="cq-ticket-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div>${repName ? `<div class="text-center text-sm font-extrabold">المندوب: ${esc(repName)}</div>` : ''}<div class="text-center text-xs text-slate-500 mt-2">احتفظ برقمك وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
                 } else {
                     form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
-                        <div class="space-y-4">${repField}</div>
+                        <div class="cq-result-note cq-result-info"><i class="fa-solid fa-bell-concierge me-1"></i>قائمة الوصول ترسل تنبيهًا للمناديب؛ أول مندوب يستلم الزائر يرتبط به حتى إكمال الخدمة.</div>
                         ${queueKioskNoticeHtml()}
                         <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
                     </form>`;
@@ -16216,9 +16234,8 @@
             return { title: 'استقبال العملاء', actions: '', html: queueKioskPageHtml(), after: () => {
                 queueKioskIdleHide();
                 queueKioskIdleInstallListeners();
-                const backendReady = queueBackendCheck();
+                queueBackendCheck();
                 queueKioskIdleRefresh();
-                backendReady.then(ready => { if (ready) queueKioskLoadRepresentatives(); });
             } };
         }
 
@@ -16339,7 +16356,7 @@
             queueKioskRequestToken++;
             const printRoot = el('queueKioskPrintRoot');
             if (printRoot) printRoot.replaceChildren();
-            queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, busy: false, notice: '', noticeKind: 'info' };
+            queueKioskState = { step: 'identity', flow: '', phone: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
         }
 
         function queueKioskReset() {
@@ -16394,9 +16411,45 @@
                     return;
                 }
                 queueKioskState.phone = phone;
-                queueKioskState.step = 'services';
+                if (!queueKioskState.arrivalKey) {
+                    queueKioskState.arrivalKey = (window.crypto && typeof window.crypto.randomUUID === 'function')
+                        ? window.crypto.randomUUID()
+                        : `ARR-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+                }
+                queueKioskState.busy = true;
                 queueKioskState.notice = '';
+                queueKioskState.noticeKind = 'info';
+                const requestToken = ++queueKioskRequestToken;
                 queueKioskRepaint();
+                try {
+                    const backendReady = await queueBackendCheck();
+                    if (requestToken !== queueKioskRequestToken) return;
+                    if (!backendReady) {
+                        const unavailable = new Error('Customer queue backend unavailable');
+                        unavailable.code = 'functions/unavailable';
+                        throw unavailable;
+                    }
+                    const result = await queueCall('createVisitorArrival', {
+                        phone: queueKioskState.phone,
+                        idempotencyKey: queueKioskState.arrivalKey
+                    });
+                    if (requestToken !== queueKioskRequestToken) return;
+                    queueKioskState.arrival = result.arrival || null;
+                    if (!queueKioskState.arrival || !queueKioskState.arrival.entryNo) throw new Error('Arrival response was incomplete');
+                    queueKioskState.step = 'services';
+                    queueKioskState.notice = '';
+                } catch (err) {
+                    if (requestToken === queueKioskRequestToken) {
+                        queueKioskState.notice = queueFunctionErrorMessage(err, 'تعذر تسجيل الوصول؛ تحقق من رقم الهاتف وحاول مرة أخرى.');
+                        queueKioskState.noticeKind = 'warning';
+                    }
+                } finally {
+                    if (requestToken === queueKioskRequestToken) {
+                        queueKioskState.busy = false;
+                        queueKioskArmPrivacyTimer();
+                        queueKioskRepaint();
+                    }
+                }
                 return;
             }
 
@@ -16416,19 +16469,8 @@
                 endpoint = 'lookupCustomerInvoice';
                 payload = { invoiceNo, phone: queueKioskState.phone };
             } else if (kind === 'visitor') {
-                const repId = String(fd.get('repId') || '').trim();
-                const selected = repId ? queueKioskReps().find(rep => rep.id === repId) : null;
-                if (repId && !selected) {
-                    queueKioskState.notice = 'اختيار المندوب لم يعد متاحًا؛ حدّث القائمة أو اترك المندوب دون تحديد.';
-                    queueKioskState.noticeKind = 'warning';
-                    queueKioskRepaint();
-                    return;
-                }
-                queueKioskState.repId = selected ? selected.id : '';
-                queueKioskState.repName = selected ? selected.name : '';
                 endpoint = 'createCustomerQueueTicket';
                 payload = { phone: queueKioskState.phone };
-                if (selected) payload.repId = selected.id;
             } else if (kind === 'complaint') {
                 const category = String(fd.get('complaintCategory') || 'other');
                 const details = String(fd.get('complaintText') || '').trim();
@@ -16524,6 +16566,346 @@
         function queueAdminTime(value) {
             const date = new Date(value || '');
             return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+        }
+
+        function visitorArrivalNormalizeItems(raw) {
+            const entries = Array.isArray(raw)
+                ? raw.filter(Boolean).map((value, index) => [String(value && value.id || index), value])
+                : Object.entries(raw && typeof raw === 'object' ? raw : {});
+            return entries.map(([id, value]) => {
+                const item = value && typeof value === 'object' ? value : {};
+                const status = ['waiting', 'claimed', 'completed'].includes(item.status) ? item.status : 'waiting';
+                return {
+                    id: String(id),
+                    number: Number(item.number) || 0,
+                    entryNo: String(item.entryNo || String(Number(item.number) || 0).padStart(3, '0')),
+                    phoneLast3: String(item.phoneLast3 || '').replace(/\D/g, '').slice(-3),
+                    arrivedAt: String(item.createdAt || item.arrivedAt || ''),
+                    status,
+                    assignedRepId: String(item.assignedRepId || ''),
+                    assignedRepName: String(item.assignedRepName || ''),
+                    assignedAt: String(item.assignedAt || ''),
+                    completedAt: String(item.completedAt || '')
+                };
+            }).filter(item => item.id && item.entryNo).sort((a, b) => a.number - b.number || a.entryNo.localeCompare(b.entryNo, 'en', { numeric: true }));
+        }
+
+        function visitorArrivalStatus(item) {
+            const labels = { waiting: 'بانتظار الاستلام', claimed: 'قيد الخدمة', completed: 'اكتملت الخدمة' };
+            const styles = { waiting: 'bg-amber-100 text-amber-800', claimed: 'bg-sky-100 text-sky-800', completed: 'bg-emerald-100 text-emerald-800' };
+            return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${styles[item.status] || 'bg-slate-100 text-slate-600'}">${labels[item.status] || 'غير معروفة'}</span>`;
+        }
+
+        function visitorArrivalPushPanelHtml() {
+            if (!currentRepId()) return '';
+            if (!VISITOR_PUSH_VAPID_PUBLIC_KEY) return `<section class="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex items-start gap-3"><i class="fa-solid fa-bell-slash text-amber-600 mt-1"></i><div><b class="block text-sm text-amber-900">تنبيه Push يحتاج إعدادًا مرة واحدة</b><p class="text-xs text-amber-800 mt-1">يجب ضبط مفتاح VAPID العام في الواجهة والخاص كـ Secret في Cloudflare قبل تفعيل التنبيه بالخلفية.</p></div></section>`;
+            if (visitorArrivalPushState === 'unsupported') return `<section class="rounded-2xl border border-slate-200 bg-white p-4 text-xs text-slate-600">هذا المتصفح لا يدعم إشعارات Push؛ استخدم نسخة مثبتة من المتصفح على HTTPS.</section>`;
+            if (visitorArrivalPushState === 'denied') return `<section class="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 text-sm text-rose-800"><i class="fa-solid fa-bell-slash me-1"></i>إذن الإشعارات مرفوض من المتصفح؛ غيّره من إعدادات الموقع ثم أعد المحاولة.</section>`;
+            const enabled = visitorArrivalPushState === 'enabled';
+            const button = `<button type="button" onclick="${enabled ? 'visitorArrivalDisablePush()' : 'visitorArrivalEnablePush()'}" class="px-4 py-2 rounded-xl ${enabled ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-brand-600 text-white'} text-xs font-black" ${visitorArrivalPushBusy ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalPushBusy ? 'fa-spinner fa-spin' : enabled ? 'fa-bell' : 'fa-bell'} me-1"></i>${visitorArrivalPushBusy ? 'جارٍ الإعداد…' : enabled ? 'إيقاف تنبيهات هذا الجهاز' : 'تفعيل تنبيه الوصول على هذا الجهاز'}</button>`;
+            return `<section class="rounded-2xl border ${enabled ? 'border-emerald-200 bg-emerald-50/60' : 'border-sky-200 bg-sky-50/70'} p-4 flex flex-wrap items-center justify-between gap-3"><div><b class="block text-sm ${enabled ? 'text-emerald-900' : 'text-sky-900'}">${enabled ? 'التنبيه بالخلفية مفعّل على هذا الجهاز' : 'استقبل تنبيهًا عند وصول زائر حتى لو أُغلقت الصفحة'}</b><p class="text-xs text-slate-600 mt-1">لا يظهر في الإشعار إلا رقم الدخول وآخر 3 أرقام من الهاتف.</p></div>${button}</section>`;
+        }
+
+        function visitorArrivalBoardHtml() {
+            const items = visitorArrivalItems;
+            const waiting = items.filter(item => item.status !== 'completed').length;
+            const unassigned = items.filter(item => item.status === 'waiting').length;
+            const claimed = items.filter(item => item.status === 'claimed').length;
+            const completed = items.filter(item => item.status === 'completed').length;
+            const myRepId = currentRepId();
+            const canManage = recCanQueueManage();
+            const rows = items.slice().reverse().map(item => {
+                const mine = !!myRepId && item.assignedRepId === myRepId;
+                const actions = item.status === 'waiting' && myRepId
+                    ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام الزائر</button>`
+                    : item.status === 'claimed' && (mine || canManage)
+                        ? `<button type="button" onclick="visitorArrivalComplete('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-check'} me-1"></i>إنهاء الخدمة</button>`
+                        : '<span class="text-xs text-slate-400">—</span>';
+                return `<tr class="border-t border-slate-100"><td class="px-4 py-3 font-black text-cyan-800" dir="ltr">${esc(item.entryNo)}</td><td class="px-4 py-3 font-mono text-sm" dir="ltr">••• ${esc(item.phoneLast3 || '—')}</td><td class="px-4 py-3 text-xs text-slate-600">${esc(queueAdminTime(item.arrivedAt))}</td><td class="px-4 py-3">${visitorArrivalStatus(item)}</td><td class="px-4 py-3 font-bold">${esc(item.assignedRepName || (item.status === 'waiting' ? '—' : 'مندوب'))}</td><td class="px-4 py-3">${actions}</td></tr>`;
+            }).join('');
+            const body = visitorArrivalLoading && !items.length
+                ? `<tr><td colspan="6" class="px-4 py-12 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل وصول الزوار…</td></tr>`
+                : visitorArrivalError && !items.length
+                    ? `<tr><td colspan="6" class="px-4 py-12 text-center text-rose-700">${esc(visitorArrivalError)}</td></tr>`
+                    : rows || `<tr><td colspan="6" class="px-4 py-14 text-center text-slate-500"><i class="fa-solid fa-door-open text-2xl text-slate-300"></i><b class="block mt-3">لم يصل زوار اليوم بعد</b><span class="text-xs">تظهر القائمة فور تسجيل رقم الهاتف من شاشة الاستقبال.</span></td></tr>`;
+            const liveLabel = visitorArrivalLiveMode === 'live' ? 'متصل مباشر' : visitorArrivalLiveMode === 'poll' ? 'تحديث دوري احتياطي' : 'جارٍ الاتصال';
+            const liveClass = visitorArrivalLiveMode === 'live' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-800 bg-amber-50 border-amber-200';
+            return `<div class="space-y-4">
+                ${visitorArrivalPushPanelHtml()}
+                <section class="rounded-2xl bg-gradient-to-l from-slate-900 via-slate-800 to-cyan-900 text-white p-4 sm:p-5 shadow-lg"><div class="flex flex-wrap items-center justify-between gap-3"><div><span class="text-[11px] font-black text-cyan-200">LIVE SHOWROOM ARRIVALS</span><h2 class="text-xl sm:text-2xl font-black mt-1">قائمة وصول زوار المعرض · ${esc(visitorArrivalDay || 'اليوم')}</h2><p class="text-xs text-slate-300 mt-1">يظهر رقم الدخول وآخر 3 أرقام فقط؛ أول مندوب يستلم الزائر يُسند إليه حتى إنهاء الخدمة.</p></div><div class="flex items-center gap-2"><span class="px-2.5 py-1 rounded-full border ${liveClass} text-[10px] font-black"><i class="fa-solid fa-circle text-[7px] me-1"></i>${liveLabel}</span><button type="button" onclick="visitorArrivalLoad(false)" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-black"><i class="fa-solid fa-rotate me-1"></i>تحديث</button></div></div></section>
+                ${visitorArrivalError && items.length ? `<div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">${esc(visitorArrivalError)}</div>` : ''}
+                <div class="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3"><div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">إجمالي الوصول اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">${visitorArrivalTotal || items.length}</b></div><div class="bg-white rounded-2xl border border-violet-200 p-4"><span class="text-xs font-bold text-violet-700">بانتظار إكمال الخدمة</span><b class="block text-2xl font-black text-violet-700 mt-1">${waiting}</b></div><div class="bg-white rounded-2xl border border-amber-200 p-4"><span class="text-xs font-bold text-amber-700">بانتظار مندوب</span><b class="block text-2xl font-black text-amber-700 mt-1">${unassigned}</b></div><div class="bg-white rounded-2xl border border-sky-200 p-4"><span class="text-xs font-bold text-sky-700">استلمهم مندوبون</span><b class="block text-2xl font-black text-sky-700 mt-1">${claimed}</b></div><div class="bg-white rounded-2xl border border-emerald-200 p-4"><span class="text-xs font-bold text-emerald-700">اكتملت خدمتهم</span><b class="block text-2xl font-black text-emerald-700 mt-1">${completed}</b></div></div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم الدخول</th><th class="px-4 py-3">آخر 3 أرقام</th><th class="px-4 py-3">وقت الوصول</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody>${body}</tbody></table></div></div>
+                <p class="text-[11px] text-slate-500 text-center"><i class="fa-solid fa-shield-halved me-1"></i>لا يُطلب اسم الزائر ولا يُعرض رقم الهاتف كاملًا. الزوار المكتملة تبقى ظاهرة في سجل اليوم.</p>
+            </div>`;
+        }
+
+        function visitorArrivalRepaint() {
+            const host = el('visitorArrivalBoard');
+            if (host) host.innerHTML = visitorArrivalBoardHtml();
+        }
+
+        function visitorArrivalStop() {
+            visitorArrivalSessionId++;
+            visitorArrivalRequestId++;
+            clearInterval(visitorArrivalPollTimer);
+            clearTimeout(visitorArrivalFallbackTimer);
+            visitorArrivalPollTimer = null;
+            visitorArrivalFallbackTimer = null;
+            if (visitorArrivalRealtimeRef && visitorArrivalRealtimeCallback) {
+                try { visitorArrivalRealtimeRef.off('value', visitorArrivalRealtimeCallback); } catch (_) {}
+            }
+            visitorArrivalRealtimeRef = null;
+            visitorArrivalRealtimeCallback = null;
+            visitorArrivalRealtimeReady = false;
+            visitorArrivalStartedUid = '';
+            visitorArrivalLoading = false;
+        }
+
+        function visitorArrivalStartFallback() {
+            if (visitorArrivalPollTimer) return;
+            visitorArrivalLiveMode = 'poll';
+            visitorArrivalRepaint();
+            visitorArrivalLoad(true);
+            visitorArrivalPollTimer = setInterval(() => {
+                if (document.hidden || parseRoute().name !== 'reception' || parseRoute().param !== 'arrivals') return;
+                visitorArrivalLoad(true);
+            }, 10000);
+        }
+
+        function visitorArrivalAttachRealtime(day, sessionId) {
+            if (!rtdb || typeof rtdb.ref !== 'function') {
+                visitorArrivalStartFallback();
+                return;
+            }
+            const ref = rtdb.ref(`visitorArrivals/${day}`);
+            const callback = snap => {
+                if (sessionId !== visitorArrivalSessionId || visitorArrivalDay !== day) return;
+                const rows = {};
+                if (snap && typeof snap.forEach === 'function') snap.forEach(child => { rows[child.key] = child.val(); });
+                else if (snap && typeof snap.val === 'function') Object.assign(rows, snap.val() || {});
+                visitorArrivalItems = visitorArrivalNormalizeItems(rows);
+                visitorArrivalTotal = visitorArrivalItems.length;
+                visitorArrivalRealtimeReady = true;
+                visitorArrivalLiveMode = 'live';
+                visitorArrivalError = '';
+                clearTimeout(visitorArrivalFallbackTimer);
+                visitorArrivalFallbackTimer = null;
+                visitorArrivalRepaint();
+            };
+            visitorArrivalRealtimeRef = ref;
+            visitorArrivalRealtimeCallback = callback;
+            ref.on('value', callback, error => {
+                if (sessionId !== visitorArrivalSessionId) return;
+                console.warn('visitor arrival realtime listener failed:', error && error.code || 'error');
+                visitorArrivalError = 'تعذر الاتصال الفوري بالقائمة؛ يعمل التحديث الدوري الاحتياطي.';
+                visitorArrivalStartFallback();
+            });
+            visitorArrivalFallbackTimer = setTimeout(() => {
+                if (sessionId === visitorArrivalSessionId && !visitorArrivalRealtimeReady) visitorArrivalStartFallback();
+            }, 5000);
+        }
+
+        function visitorArrivalStart() {
+            const uid = (fbUser && fbUser.uid) || sessionUserId || '';
+            if (!uid) return;
+            if (visitorArrivalStartedUid === uid && (visitorArrivalRealtimeRef || visitorArrivalPollTimer || visitorArrivalLoading)) {
+                visitorArrivalRepaint();
+                visitorArrivalPushRefresh();
+                return;
+            }
+            visitorArrivalStop();
+            visitorArrivalStartedUid = uid;
+            visitorArrivalLoading = true;
+            visitorArrivalError = '';
+            visitorArrivalLiveMode = 'connecting';
+            visitorArrivalRepaint();
+            const sessionId = visitorArrivalSessionId;
+            const requestId = ++visitorArrivalRequestId;
+            queueCall('getVisitorArrivalsToday').then(data => {
+                if (sessionId !== visitorArrivalSessionId || requestId !== visitorArrivalRequestId) return;
+                visitorArrivalDay = String(data.day || '');
+                visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
+                visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                visitorArrivalLoading = false;
+                visitorArrivalError = '';
+                visitorArrivalRepaint();
+                if (visitorArrivalDay) visitorArrivalAttachRealtime(visitorArrivalDay, sessionId);
+                else visitorArrivalStartFallback();
+                visitorArrivalPushRefresh();
+            }).catch(err => {
+                if (sessionId !== visitorArrivalSessionId || requestId !== visitorArrivalRequestId) return;
+                visitorArrivalLoading = false;
+                visitorArrivalError = queueFunctionErrorMessage(err, 'تعذر تحميل قائمة وصول الزوار.');
+                visitorArrivalRepaint();
+            });
+        }
+
+        function visitorArrivalLoad(quiet = false) {
+            if (visitorArrivalLoading && !quiet) return Promise.resolve(false);
+            if (!quiet) { visitorArrivalLoading = true; visitorArrivalError = ''; visitorArrivalRepaint(); }
+            const requestId = ++visitorArrivalRequestId;
+            const sessionId = visitorArrivalSessionId;
+            return queueCall('getVisitorArrivalsToday').then(data => {
+                if (sessionId !== visitorArrivalSessionId || requestId !== visitorArrivalRequestId) return false;
+                const nextDay = String(data.day || '');
+                if (visitorArrivalDay && nextDay && visitorArrivalDay !== nextDay) {
+                    visitorArrivalDay = nextDay;
+                    visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
+                    visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                    visitorArrivalLoading = false;
+                    visitorArrivalRepaint();
+                    visitorArrivalStop();
+                    visitorArrivalStart();
+                    return true;
+                }
+                visitorArrivalDay = nextDay || visitorArrivalDay;
+                visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
+                visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                visitorArrivalLoading = false;
+                visitorArrivalError = '';
+                visitorArrivalRepaint();
+                return true;
+            }).catch(err => {
+                if (sessionId === visitorArrivalSessionId && requestId === visitorArrivalRequestId) {
+                    visitorArrivalLoading = false;
+                    visitorArrivalError = queueFunctionErrorMessage(err, 'تعذر تحديث قائمة الوصول.');
+                    visitorArrivalRepaint();
+                }
+                return false;
+            });
+        }
+
+        function visitorArrivalClaim(arrivalId) {
+            if (!arrivalId || !currentRepId() || visitorArrivalActionBusyId) return;
+            visitorArrivalActionBusyId = arrivalId;
+            visitorArrivalRepaint();
+            queueCall('claimVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(() => {
+                toast('تم استلام الزائر. سيظهر اسمك للجميع حتى إكمال الخدمة.', 'success');
+                return visitorArrivalLoad(true);
+            }).catch(err => {
+                const message = err && err.message && !String(err.code || '').startsWith('functions/') ? err.message : queueFunctionErrorMessage(err, 'تعذر استلام الزائر. حدّث القائمة وحاول مرة أخرى.');
+                toast(message, 'error', null, 6000);
+                return visitorArrivalLoad(true);
+            }).finally(() => {
+                visitorArrivalActionBusyId = '';
+                visitorArrivalRepaint();
+            });
+        }
+
+        function visitorArrivalComplete(arrivalId) {
+            if (!arrivalId || visitorArrivalActionBusyId) return;
+            visitorArrivalActionBusyId = arrivalId;
+            visitorArrivalRepaint();
+            queueCall('completeVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(() => {
+                toast('تم تسجيل إكمال الخدمة.', 'success');
+                return visitorArrivalLoad(true);
+            }).catch(err => {
+                const message = err && err.message && !String(err.code || '').startsWith('functions/') ? err.message : queueFunctionErrorMessage(err, 'تعذر إنهاء الخدمة. حدّث القائمة وحاول مرة أخرى.');
+                toast(message, 'error', null, 6000);
+                return visitorArrivalLoad(true);
+            }).finally(() => {
+                visitorArrivalActionBusyId = '';
+                visitorArrivalRepaint();
+            });
+        }
+
+        function visitorPushKeyBytes(value) {
+            const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+            const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+            const raw = atob(padded);
+            return Uint8Array.from(raw, ch => ch.charCodeAt(0));
+        }
+
+        async function visitorArrivalPushRefresh() {
+            if (!currentRepId() || !VISITOR_PUSH_VAPID_PUBLIC_KEY) {
+                visitorArrivalPushState = currentRepId() ? 'unconfigured' : 'not-rep';
+                visitorArrivalRepaint();
+                return;
+            }
+            if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                visitorArrivalPushState = 'unsupported';
+                visitorArrivalRepaint();
+                return;
+            }
+            if (Notification.permission === 'denied') {
+                visitorArrivalPushState = 'denied';
+                visitorArrivalRepaint();
+                return;
+            }
+            try {
+                const registration = await navigator.serviceWorker.ready;
+                const subscription = await registration.pushManager.getSubscription();
+                visitorArrivalPushState = subscription ? 'enabled' : 'disabled';
+            } catch (_) { visitorArrivalPushState = 'unsupported'; }
+            visitorArrivalRepaint();
+        }
+
+        async function visitorArrivalEnablePush() {
+            if (visitorArrivalPushBusy) return;
+            if (!VISITOR_PUSH_VAPID_PUBLIC_KEY) return toast('إعداد Push غير مكتمل؛ أضف مفتاح VAPID العام بعد تجهيز إعداد Cloudflare.', 'error', null, 6000);
+            if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                visitorArrivalPushState = 'unsupported';
+                visitorArrivalRepaint();
+                return toast('هذا المتصفح لا يدعم إشعارات Push.', 'error');
+            }
+            visitorArrivalPushBusy = true;
+            visitorArrivalRepaint();
+            try {
+                const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+                if (permission !== 'granted') {
+                    visitorArrivalPushState = permission === 'denied' ? 'denied' : 'disabled';
+                    throw new Error('لم يتم منح إذن الإشعارات.');
+                }
+                const registration = await navigator.serviceWorker.ready;
+                let subscription = await registration.pushManager.getSubscription();
+                if (!subscription) subscription = await registration.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: visitorPushKeyBytes(VISITOR_PUSH_VAPID_PUBLIC_KEY)
+                });
+                const keys = subscription.toJSON().keys || {};
+                await queueCall('registerVisitorPushSubscription', { endpoint: subscription.endpoint, p256dh: keys.p256dh, auth: keys.auth });
+                visitorArrivalPushState = 'enabled';
+                toast('تم تفعيل تنبيه وصول الزوار على هذا الجهاز.', 'success');
+            } catch (err) {
+                if (Notification.permission === 'denied') visitorArrivalPushState = 'denied';
+                const message = err && err.message && !String(err.code || '').startsWith('functions/') ? err.message : queueFunctionErrorMessage(err, 'تعذر تفعيل إشعارات Push.');
+                toast(message, 'error', null, 6000);
+            } finally {
+                visitorArrivalPushBusy = false;
+                visitorArrivalRepaint();
+            }
+        }
+
+        async function visitorArrivalDisablePush() {
+            if (visitorArrivalPushBusy) return;
+            visitorArrivalPushBusy = true;
+            visitorArrivalRepaint();
+            try {
+                const registration = await navigator.serviceWorker.ready;
+                const subscription = await registration.pushManager.getSubscription();
+                if (subscription) {
+                    await queueCall('removeVisitorPushSubscription', { endpoint: subscription.endpoint }).catch(() => {});
+                    await subscription.unsubscribe().catch(() => false);
+                }
+                visitorArrivalPushState = 'disabled';
+                toast('تم إيقاف تنبيه الوصول على هذا الجهاز.', 'success');
+            } catch (err) {
+                visitorArrivalPushState = 'error';
+                toast(queueFunctionErrorMessage(err, 'تعذر إيقاف تنبيه Push.'), 'error');
+            } finally {
+                visitorArrivalPushBusy = false;
+                visitorArrivalRepaint();
+            }
+        }
+
+        function visitorArrivalBoardView() {
+            return {
+                title: 'وصول زوار المعرض',
+                actions: `<div class="flex flex-wrap gap-2">${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'فتح شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                html: `<div class="space-y-4"><div id="visitorArrivalBoard">${visitorArrivalBoardHtml()}</div></div>`,
+                after: visitorArrivalStart
+            };
         }
 
         function queueAdminCategory(value) {
@@ -16669,7 +17051,7 @@
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             return {
                 title: 'إدارة طابور العملاء',
-                actions: `<div class="flex flex-wrap gap-2">${canOpenKiosk ? btn("navigate('reception/kiosk')", 'فتح شاشة العميل', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${canReturnLegacy ? btn("navigate('reception')", 'الاستقبال الحالي', 'fa-arrow-right', BTN_SECONDARY) : ''}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals() ? btn("navigate('reception/arrivals')", 'وصول زوار المعرض', 'fa-bell-concierge', BTN_SECONDARY) : ''}${canOpenKiosk ? btn("navigate('reception/kiosk')", 'فتح شاشة العميل', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${canReturnLegacy ? btn("navigate('reception')", 'الاستقبال الحالي', 'fa-arrow-right', BTN_SECONDARY) : ''}</div>`,
                 html: `<div class="space-y-4">
                     <section class="rounded-3xl bg-gradient-to-l from-slate-900 via-slate-800 to-brand-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-center justify-between gap-4"><div><span class="text-xs font-extrabold text-cyan-200">CUSTOMER QUEUE MANAGEMENT</span><h1 class="text-2xl sm:text-3xl font-black mt-1">إدارة الطابور وصندوق الشكاوى</h1><p class="text-sm text-slate-300 mt-2">لوحة إدارة مستقلة؛ كل طلب محمي بصلاحية خادمية وحفظ منفصل.</p></div><span class="px-3 py-2 rounded-xl bg-cyan-400/15 border border-cyan-200/20 text-cyan-100 text-xs font-black"><i class="fa-solid fa-shield-halved me-1"></i>إدارة آمنة</span></div></section>
                     <section class="bg-slate-50 rounded-2xl border border-slate-200 p-3 sm:p-4"><div id="queueAdminHost">${queueAdminBodyHtml()}</div></section>
@@ -16681,7 +17063,8 @@
         function queueReceptionLauncherHtml() {
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
-            const links = `${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
+            const canViewArrivals = typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals();
+            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/arrivals')" class="${BTN_PRIMARY}"><i class="fa-solid fa-bell-concierge"></i><span>وصول زوار المعرض</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
@@ -16697,6 +17080,7 @@
         function viewReception(param = '') {
             if (param === 'kiosk') return queueKioskView();
             if (param === 'queue') return queueAdminView();
+            if (param === 'arrivals') return visitorArrivalBoardView();
             if (!recIsKioskAccount()) recStart();
             const actions = `<div class="flex flex-wrap gap-2 justify-end">
                 ${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}
@@ -33786,7 +34170,7 @@
             customers: 'طلبيات العملاء والجدولة والتقارير',
             debts: 'متابعة العملاء المتأخرين والمتهربين وسجل الإجراءات والإنذارات',
             claims: 'تقييم جودة المصانع (0-100) وفجوة التعويض ورادار العيوب ومطالبات العملاء',
-            reception: 'استقبال زوار المعرض وتحليل أسباب عدم الشراء وأداء المندوبين ومتابعات الواتساب',
+            reception: 'قائمة وصول زوار المعرض لحظيًا، واستلام الزائر لمندوب واحد حتى إكمال الخدمة',
             hr: 'الرواتب والحضور والغيابات والتأخيرات والسهرات وحوافز السائقين ومفردات المرتب السرية 🔒',
             finance: 'الخزائن المتعددة والعملات والجرد والتقارير الدولية IFRS (سري ومقفول بالبصمة 🔒)',
             announcements: 'القرارات الإدارية والإعلانات العامة ومتابعة الموافقات والاعتراضات',
@@ -39931,5 +40315,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a696df68284c277f',t:'MTc5NzE4NDg3MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a696df68284c277f',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a69d8c73dec7b24a',t:'MTc5NzI1NDg3NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a69d8c73dec7b24a',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
