@@ -1,5 +1,5 @@
 // Paste-ready single-file bundle for the Cloudflare Dashboard editor.
-// Generated from src/index.js and src/validation.js with Wrangler; do not add secrets here.
+// Generated locally from src/index.js and src/validation.js with Wrangler; no deployment performed.
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -140,6 +140,13 @@ var COMPLAINT_STATUS_LABELS = {
   resolved: "\u062A\u0645 \u0627\u0644\u062D\u0644",
   rejected: "\u0645\u063A\u0644\u0642\u0629"
 };
+var VISITOR_ARRIVAL_STATUSES = /* @__PURE__ */ new Set(["waiting", "claimed", "completed"]);
+var PUSH_ENDPOINT_HOSTS = [
+  "fcm.googleapis.com",
+  "updates.push.services.mozilla.com",
+  "web.push.apple.com",
+  "notify.windows.com"
+];
 var CALLABLE_NAMES = /* @__PURE__ */ new Set([
   "customerQueueHealth",
   "getQueueRepresentatives",
@@ -149,7 +156,13 @@ var CALLABLE_NAMES = /* @__PURE__ */ new Set([
   "getCustomerQueueToday",
   "updateCustomerQueueTicket",
   "getCustomerComplaints",
-  "updateCustomerComplaint"
+  "updateCustomerComplaint",
+  "createVisitorArrival",
+  "getVisitorArrivalsToday",
+  "claimVisitorArrival",
+  "completeVisitorArrival",
+  "registerVisitorPushSubscription",
+  "removeVisitorPushSubscription"
 ]);
 function base64UrlEncode(value) {
   const bytes = typeof value === "string" ? encoder.encode(value) : value;
@@ -424,6 +437,205 @@ async function uidHash(uid) {
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 __name(uidHash, "uidHash");
+function concatBytes(...parts) {
+  const size = parts.reduce((total, part) => total + part.length, 0);
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+__name(concatBytes, "concatBytes");
+function pushEndpointUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value || ""));
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  const allowedHost = PUSH_ENDPOINT_HOSTS.some((suffix) => host === suffix || suffix === "notify.windows.com" && host.endsWith(".notify.windows.com"));
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !allowedHost) return null;
+  return url;
+}
+__name(pushEndpointUrl, "pushEndpointUrl");
+function decodePushKey(value, expectedLength, label) {
+  let bytes;
+  try {
+    bytes = base64UrlDecode(String(value || ""));
+  } catch {
+    throw new ApiError("invalid-argument", `${label} \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.`, 400);
+  }
+  if (bytes.length !== expectedLength) throw new ApiError("invalid-argument", `${label} \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.`, 400);
+  return bytes;
+}
+__name(decodePushKey, "decodePushKey");
+function readVapidJwk(env) {
+  const raw = String(env.VAPID_PRIVATE_JWK || "").trim();
+  if (!raw) return null;
+  let jwk;
+  try {
+    jwk = JSON.parse(raw);
+  } catch {
+    throw new ApiError("failed-precondition", "\u0625\u0639\u062F\u0627\u062F \u0645\u0641\u062A\u0627\u062D \u0625\u0634\u0639\u0627\u0631\u0627\u062A Push \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 503);
+  }
+  if (!jwk || jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y || !jwk.d) {
+    throw new ApiError("failed-precondition", "\u0625\u0639\u062F\u0627\u062F \u0645\u0641\u062A\u0627\u062D \u0625\u0634\u0639\u0627\u0631\u0627\u062A Push \u063A\u064A\u0631 \u0645\u0643\u062A\u0645\u0644.", 503);
+  }
+  return jwk;
+}
+__name(readVapidJwk, "readVapidJwk");
+function vapidPublicKeyBytes(jwk) {
+  const x = base64UrlDecode(jwk.x);
+  const y = base64UrlDecode(jwk.y);
+  if (x.length !== 32 || y.length !== 32) throw new ApiError("failed-precondition", "\u0645\u0641\u062A\u0627\u062D Push \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 503);
+  return concatBytes(new Uint8Array([4]), x, y);
+}
+__name(vapidPublicKeyBytes, "vapidPublicKeyBytes");
+async function hmacSha256(keyBytes, inputBytes) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, inputBytes));
+}
+__name(hmacSha256, "hmacSha256");
+async function hkdfExpand(prk, info, length) {
+  let output = new Uint8Array(0);
+  let previous = new Uint8Array(0);
+  for (let counter = 1; output.length < length; counter++) {
+    previous = await hmacSha256(prk, concatBytes(previous, info, new Uint8Array([counter])));
+    output = concatBytes(output, previous);
+  }
+  return output.slice(0, length);
+}
+__name(hkdfExpand, "hkdfExpand");
+async function encryptWebPushPayload(subscription, payload) {
+  const clientPublicBytes = base64UrlDecode(subscription.p256dh);
+  const authSecret = base64UrlDecode(subscription.auth);
+  if (clientPublicBytes.length !== 65 || clientPublicBytes[0] !== 4 || authSecret.length !== 16) {
+    throw new ApiError("invalid-argument", "\u0627\u0634\u062A\u0631\u0627\u0643 Push \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
+  }
+  const clientPublicKey = await crypto.subtle.importKey(
+    "raw",
+    clientPublicBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    []
+  );
+  const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const serverPublicBytes = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "ECDH", public: clientPublicKey },
+    ephemeral.privateKey,
+    256
+  ));
+  const authPrk = await hmacSha256(authSecret, sharedSecret);
+  const keyInfo = concatBytes(encoder.encode("WebPush: info\0"), clientPublicBytes, serverPublicBytes);
+  const inputKeyMaterial = await hkdfExpand(authPrk, keyInfo, 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmacSha256(salt, inputKeyMaterial);
+  const contentKey = await hkdfExpand(prk, encoder.encode("Content-Encoding: aes128gcm\0"), 16);
+  const nonce = await hkdfExpand(prk, encoder.encode("Content-Encoding: nonce\0"), 12);
+  const plain = concatBytes(encoder.encode(String(payload)), new Uint8Array([2]));
+  const aesKey = await crypto.subtle.importKey("raw", contentKey, { name: "AES-GCM" }, false, ["encrypt"]);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, tagLength: 128 }, aesKey, plain));
+  const recordSize = new Uint8Array([0, 0, 16, 0]);
+  return concatBytes(salt, recordSize, new Uint8Array([serverPublicBytes.length]), serverPublicBytes, cipher);
+}
+__name(encryptWebPushPayload, "encryptWebPushPayload");
+async function createVapidAuthorization(url, jwk, now, tokenCache = /* @__PURE__ */ new Map(), subjectValue = "") {
+  const publicKeyBytes = vapidPublicKeyBytes(jwk);
+  const audience = url.origin;
+  const cached = tokenCache.get(audience);
+  if (cached && cached.expiresAt > now + 3e4) return { token: cached.token, publicKey: base64UrlEncode(publicKeyBytes) };
+  const subject = String(subjectValue || "").trim() || "https://alikhalfali1.github.io/List-of-Factories/";
+  const header = base64UrlEncode(JSON.stringify({ typ: "JWT", alg: "ES256" }));
+  const body = base64UrlEncode(JSON.stringify({ aud: audience, exp: Math.floor(now / 1e3) + 12 * 60 * 60, sub: subject }));
+  const signingInput = `${header}.${body}`;
+  const privateKey = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"]
+  );
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    encoder.encode(signingInput)
+  ));
+  if (signature.length !== 64) throw new ApiError("failed-precondition", "\u062A\u0639\u0630\u0631 \u062A\u0648\u0642\u064A\u0639 \u0625\u0634\u0639\u0627\u0631 Push.", 503);
+  const token = `${signingInput}.${base64UrlEncode(signature)}`;
+  tokenCache.set(audience, { token, expiresAt: now + 12 * 60 * 60 * 1e3 });
+  return { token, publicKey: base64UrlEncode(publicKeyBytes) };
+}
+__name(createVapidAuthorization, "createVapidAuthorization");
+async function sendWebPush(subscription, payload, jwk, now, fetchImpl = fetch, tokenCache = /* @__PURE__ */ new Map(), subject = "") {
+  const endpoint = pushEndpointUrl(subscription.endpoint);
+  if (!endpoint) throw new ApiError("invalid-argument", "\u0639\u0646\u0648\u0627\u0646 Push \u063A\u064A\u0631 \u0645\u0633\u0645\u0648\u062D.", 400);
+  const authorization = await createVapidAuthorization(endpoint, jwk, now, tokenCache, subject);
+  const body = await encryptWebPushPayload(subscription, payload);
+  let response;
+  try {
+    response = await fetchImpl(endpoint.toString(), {
+      method: "POST",
+      headers: {
+        Authorization: `vapid t=${authorization.token}, k=${authorization.publicKey}`,
+        "Content-Type": "application/octet-stream",
+        "Content-Encoding": "aes128gcm",
+        TTL: "60",
+        Urgency: "high"
+      },
+      body
+    });
+  } catch {
+    return { status: 0 };
+  }
+  return { status: response.status };
+}
+__name(sendWebPush, "sendWebPush");
+async function notifyActiveRepresentatives(db, env, arrival, now, fetchImpl = fetch) {
+  const jwk = readVapidJwk(env);
+  if (!jwk) return;
+  const subject = String(env.VAPID_SUBJECT || "https://alikhalfali1.github.io/List-of-Factories/").trim();
+  if (!(subject.startsWith("mailto:") && subject.length > 7) && !(subject.startsWith("https://") && subject.length > 8)) {
+    throw new ApiError("failed-precondition", "\u0639\u0646\u0648\u0627\u0646 \u062C\u0647\u0629 \u0627\u062A\u0635\u0627\u0644 Push \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 503);
+  }
+  const [reps, subscriptions] = await Promise.all([
+    db.get("custReps", { orderBy: "$key", limitToLast: 500 }),
+    db.get("visitorPushSubscriptions")
+  ]);
+  const repMap = new Map(entries(reps).map(([id, value]) => [id, value || {}]));
+  const tasks = [];
+  const tokenCache = /* @__PURE__ */ new Map();
+  for (const [repId, subRows] of entries(subscriptions)) {
+    if (tasks.length >= 200) break;
+    const rep = repMap.get(repId);
+    if (!rep) continue;
+    for (const [subscriptionId, subscription] of entries(subRows).slice(0, 20)) {
+      if (tasks.length >= 200) break;
+      const uid = asText(subscription && subscription.uid, 128);
+      if (!uid || !isSafeKey(uid) || subscription.repId !== repId) continue;
+      tasks.push((async () => {
+        const user = await db.get(`users/${uid}`);
+        if (!user || user.active !== true || user.repId !== repId || rep.uid !== uid) return;
+        const result = await sendWebPush(subscription, JSON.stringify({
+          title: "\u0648\u0635\u0644 \u0632\u0627\u0626\u0631 \u062C\u062F\u064A\u062F",
+          body: `\u0631\u0642\u0645 \u0627\u0644\u062F\u062E\u0648\u0644 ${arrival.entryNo} \xB7 \u0622\u062E\u0631 \u0663 \u0623\u0631\u0642\u0627\u0645 ${arrival.phoneLast3}`,
+          url: "#/reception/arrivals",
+          tag: `visitor-arrival-${arrival.id}`,
+          entryNo: arrival.entryNo
+        }), jwk, now, fetchImpl, tokenCache, subject);
+        if (result.status === 404 || result.status === 410) {
+          await db.put(`visitorPushSubscriptions/${repId}/${subscriptionId}`, null).catch(() => {
+          });
+        }
+      })());
+    }
+  }
+  await Promise.allSettled(tasks.slice(0, 200));
+}
+__name(notifyActiveRepresentatives, "notifyActiveRepresentatives");
 async function consumeRateLimit(db, actor, action, limit, windowMs, now) {
   const path = `customerQueueSecurity/rateLimits/${action}/${await uidHash(actor.uid)}`;
   const result = await runTransaction(db, path, (current) => {
@@ -442,6 +654,11 @@ async function nextDailyNumber(db, path, day) {
   return Number(result.value) || 0;
 }
 __name(nextDailyNumber, "nextDailyNumber");
+async function ensureVisitorArrivalActiveDay(db, day) {
+  const current = await db.get("visitorArrivalState/currentDay");
+  if (current !== day) await db.put("visitorArrivalState/currentDay", day);
+}
+__name(ensureVisitorArrivalActiveDay, "ensureVisitorArrivalActiveDay");
 async function requireRole(claims, allowedPermissions, db) {
   const uid = claims && claims.sub;
   if (!uid) throw new ApiError("unauthenticated", "\u0633\u062C\u0651\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u062D\u0633\u0627\u0628 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644 \u0623\u0648\u0644\u0627\u064B.", 401);
@@ -460,6 +677,42 @@ async function requireRole(claims, allowedPermissions, db) {
   return { uid, name: asText(user.name, 80) || "\u0645\u0648\u0638\u0641 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644", roleId, isAdmin };
 }
 __name(requireRole, "requireRole");
+async function requireVisitorActor(claims, db, options = {}) {
+  const uid = claims && claims.sub;
+  if (!uid) throw new ApiError("unauthenticated", "\u0633\u062C\u0651\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u062D\u0633\u0627\u0628 \u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u0623\u0648\u0644\u0627\u064B.", 401);
+  if (!isSafeKey(uid)) throw new ApiError("permission-denied", "\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062D\u0633\u0627\u0628 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 403);
+  const user = await db.get(`users/${uid}`);
+  if (!user || user.active !== true || !user.roleId) throw new ApiError("permission-denied", "\u0627\u0644\u062D\u0633\u0627\u0628 \u063A\u064A\u0631 \u0645\u0641\u0639\u0651\u0644.", 403);
+  const roleId = String(user.roleId == null ? "" : user.roleId);
+  if (!isSafeKey(roleId)) throw new ApiError("permission-denied", "\u0627\u0644\u062D\u0633\u0627\u0628 \u063A\u064A\u0631 \u0645\u0647\u064A\u0623 \u0628\u0635\u0644\u0627\u062D\u064A\u0629 \u0635\u062D\u064A\u062D\u0629.", 403);
+  const role = await db.get(`roles/${roleId}`) || {};
+  const isAdmin = roleId === "admin" || role.locked === true;
+  const canManageQueue = isAdmin || permissionAllowed(role.permissions || {}, "reception.queue.manage");
+  let repId = "";
+  let repName = "";
+  const candidateRepId = asText(user.repId, 128);
+  if (candidateRepId && isSafeKey(candidateRepId)) {
+    const rep = await db.get(`custReps/${candidateRepId}`);
+    if (rep && rep.uid === uid) {
+      repId = candidateRepId;
+      repName = asText(rep.name, 80);
+    }
+  }
+  const allowManager = options.allowManager === true && canManageQueue;
+  const allowRep = options.allowRep === true && !!repId && !!repName;
+  if (!allowManager && !allowRep) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0627\u0626\u0645\u0629 \u0632\u0648\u0627\u0631 \u0627\u0644\u0645\u0639\u0631\u0636.", 403);
+  if (options.requireRep === true && !allowRep) throw new ApiError("permission-denied", "\u064A\u062C\u0628 \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u062D\u0633\u0627\u0628 \u0645\u0646\u062F\u0648\u0628 \u0645\u0631\u062A\u0628\u0637 \u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0632\u0627\u0626\u0631.", 403);
+  return {
+    uid,
+    name: asText(user.name, 80) || repName || "\u0645\u0648\u0638\u0641 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644",
+    roleId,
+    isAdmin,
+    canManageQueue,
+    repId: allowRep ? repId : "",
+    repName: allowRep ? repName : ""
+  };
+}
+__name(requireVisitorActor, "requireVisitorActor");
 function entries(value) {
   if (!value || typeof value !== "object") return [];
   return Object.entries(value);
@@ -490,10 +743,162 @@ function complaintCategory(value) {
   return category;
 }
 __name(complaintCategory, "complaintCategory");
-async function executeCall(name, data, actor, db, now) {
+function visitorArrivalView(id, value, actor = {}) {
+  const row = value && typeof value === "object" ? value : {};
+  const status = VISITOR_ARRIVAL_STATUSES.has(row.status) ? row.status : "waiting";
+  const assignedRepId = asText(row.assignedRepId, 128);
+  return {
+    id,
+    entryNo: asText(row.entryNo, 12),
+    phoneLast3: asText(row.phoneLast3, 3),
+    arrivedAt: asText(row.createdAt, 40),
+    status,
+    assignedRepId,
+    assignedRepName: asText(row.assignedRepName, 80),
+    assignedAt: asText(row.assignedAt, 40),
+    completedAt: asText(row.completedAt, 40),
+    canClaim: status === "waiting" && !assignedRepId && !!actor.repId,
+    claimedByMe: !!(assignedRepId && actor.repId && assignedRepId === actor.repId)
+  };
+}
+__name(visitorArrivalView, "visitorArrivalView");
+async function executeCall(name, data, actor, db, now, env = {}, execution = {}) {
   switch (name) {
     case "customerQueueHealth":
       return { ready: true, provider: "cloudflare-worker" };
+    case "createVisitorArrival": {
+      const phone = normalizePhone(data.phone);
+      if (phone.length < 8 || phone.length > 13) throw new ApiError("invalid-argument", "\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
+      const idempotencyKey = asText(data.idempotencyKey, 80);
+      if (!/^[A-Za-z0-9_-]{24,80}$/.test(idempotencyKey)) {
+        throw new ApiError("invalid-argument", "\u0645\u0639\u0631\u0651\u0641 \u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0644\u0648\u0635\u0648\u0644 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
+      }
+      await consumeRateLimit(db, actor, "visitorArrival", 120, 10 * 60 * 1e3, now);
+      const day = cairoDayKey(new Date(now));
+      await ensureVisitorArrivalActiveDay(db, day);
+      const path = `visitorArrivals/${day}/${idempotencyKey}`;
+      const ownerPath = `visitorArrivalOwners/${day}/${idempotencyKey}`;
+      const phoneLast3 = phone.slice(-3);
+      const [existing, owner] = await Promise.all([db.get(path), db.get(ownerPath)]);
+      if (existing && typeof existing === "object") {
+        if (owner && owner.uid && owner.uid !== actor.uid) throw new ApiError("permission-denied", "\u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0644\u0648\u0635\u0648\u0644 \u0645\u0631\u062A\u0628\u0637\u0629 \u0628\u062D\u0633\u0627\u0628 \u0622\u062E\u0631.", 403);
+        let saved2 = existing;
+        if (owner && owner.uid === actor.uid && existing.status === "waiting" && !existing.assignedRepId && existing.phoneLast3 !== phoneLast3) {
+          const update = await runTransaction(db, path, (current) => {
+            if (!current || current.status !== "waiting" || current.assignedRepId) return void 0;
+            return { ...current, phoneLast3, updatedAt: new Date(now).toISOString() };
+          });
+          saved2 = update.value || existing;
+        }
+        return { arrival: visitorArrivalView(idempotencyKey, saved2) };
+      }
+      const number = await nextDailyNumber(db, "visitorArrivalCounters", day);
+      const candidate = {
+        number,
+        entryNo: String(number).padStart(3, "0"),
+        phoneLast3,
+        createdAt: new Date(now).toISOString(),
+        status: "waiting"
+      };
+      const result = await runTransaction(db, path, (current) => current ? void 0 : candidate);
+      if (!result.committed && (!result.value || typeof result.value !== "object")) {
+        throw new ApiError("aborted", "\u062A\u0639\u0630\u0631 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0648\u0635\u0648\u0644\u061B \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.", 409);
+      }
+      const saved = result.value || candidate;
+      if (result.committed) {
+        await db.put(ownerPath, { uid: actor.uid, createdAt: candidate.createdAt }).catch(() => {
+        });
+        const arrival = visitorArrivalView(idempotencyKey, saved);
+        const pushJob = Promise.resolve().then(() => notifyActiveRepresentatives(db, env, { ...arrival, id: idempotencyKey }, now, execution.fetchImpl || fetch)).catch((error) => console.warn("visitor arrival push delivery failed:", error && error.code || error && error.message || "error"));
+        if (execution.ctx && typeof execution.ctx.waitUntil === "function") execution.ctx.waitUntil(pushJob);
+        else await pushJob;
+      }
+      return { arrival: visitorArrivalView(idempotencyKey, saved) };
+    }
+    case "getVisitorArrivalsToday": {
+      const day = cairoDayKey(new Date(now));
+      await ensureVisitorArrivalActiveDay(db, day);
+      const rows = await db.get(`visitorArrivals/${day}`);
+      const items = entries(rows).map(([id, value]) => visitorArrivalView(id, value, actor));
+      items.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
+      return { day, totalToday: items.length, items };
+    }
+    case "claimVisitorArrival": {
+      const day = validateDay(data.day);
+      if (day !== cairoDayKey(new Date(now))) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0627\u0633\u062A\u0644\u0627\u0645 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
+      const id = safeKey(data.arrivalId);
+      const updatedAt = new Date(now).toISOString();
+      const path = `visitorArrivals/${day}/${id}`;
+      const result = await runTransaction(db, path, (current) => {
+        if (!current || current.status !== "waiting" || current.assignedRepId) return void 0;
+        return {
+          ...current,
+          status: "claimed",
+          assignedRepId: actor.repId,
+          assignedRepName: actor.repName,
+          assignedAt: updatedAt
+        };
+      });
+      if (!result.committed) {
+        const current = result.value;
+        if (!current) throw new ApiError("not-found", "\u0627\u0644\u0632\u0627\u0626\u0631 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
+        if (current.assignedRepId === actor.repId && current.status === "claimed") {
+          return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor) };
+        }
+        if (current.status === "completed") throw new ApiError("failed-precondition", "\u062A\u0645 \u0625\u0643\u0645\u0627\u0644 \u062E\u062F\u0645\u0629 \u0647\u0630\u0627 \u0627\u0644\u0632\u0627\u0626\u0631 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
+        throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0646\u062F\u0648\u0628 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0632\u0627\u0626\u0631 \u0623\u0648\u0644\u064B\u0627.", 409);
+      }
+      return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
+    }
+    case "completeVisitorArrival": {
+      const day = validateDay(data.day);
+      if (day !== cairoDayKey(new Date(now))) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0625\u0646\u0647\u0627\u0621 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
+      const id = safeKey(data.arrivalId);
+      const path = `visitorArrivals/${day}/${id}`;
+      const completedAt = new Date(now).toISOString();
+      const result = await runTransaction(db, path, (current) => {
+        if (!current || current.status !== "claimed" || !current.assignedRepId) return void 0;
+        if (!actor.canManageQueue && current.assignedRepId !== actor.repId) return void 0;
+        return { ...current, status: "completed", completedAt };
+      });
+      if (!result.committed) {
+        const current = result.value;
+        if (!current) throw new ApiError("not-found", "\u0627\u0644\u0632\u0627\u0626\u0631 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
+        if (current.status === "completed") return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor) };
+        if (!actor.canManageQueue && current.assignedRepId && current.assignedRepId !== actor.repId) {
+          throw new ApiError("permission-denied", "\u0647\u0630\u0627 \u0627\u0644\u0632\u0627\u0626\u0631 \u0645\u0633\u0646\u062F \u0625\u0644\u0649 \u0645\u0646\u062F\u0648\u0628 \u0622\u062E\u0631.", 403);
+        }
+        throw new ApiError("failed-precondition", "\u0644\u0627 \u064A\u0645\u0643\u0646 \u0625\u0646\u0647\u0627\u0621 \u0627\u0644\u062E\u062F\u0645\u0629 \u0642\u0628\u0644 \u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0632\u0627\u0626\u0631.", 412);
+      }
+      return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
+    }
+    case "registerVisitorPushSubscription": {
+      const endpoint = asText(data.endpoint, 2048);
+      if (!pushEndpointUrl(endpoint)) throw new ApiError("invalid-argument", "\u0639\u0646\u0648\u0627\u0646 \u0625\u0634\u0639\u0627\u0631 Push \u063A\u064A\u0631 \u0645\u062F\u0639\u0648\u0645.", 400);
+      const p256dh = asText(data.p256dh, 256);
+      const auth = asText(data.auth, 128);
+      decodePushKey(p256dh, 65, "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062C\u0647\u0627\u0632");
+      decodePushKey(auth, 16, "\u0645\u0641\u062A\u0627\u062D \u0627\u0644\u062A\u062D\u0642\u0642");
+      const subscriptionId = await uidHash(endpoint);
+      const path = `visitorPushSubscriptions/${actor.repId}/${subscriptionId}`;
+      const record = { uid: actor.uid, repId: actor.repId, endpoint, p256dh, auth, updatedAt: new Date(now).toISOString() };
+      const result = await runTransaction(db, path, (current) => {
+        if (current && current.uid !== actor.uid) return void 0;
+        return { ...current || {}, ...record, createdAt: current && current.createdAt || record.updatedAt };
+      });
+      if (!result.committed && result.value && result.value.uid !== actor.uid) {
+        throw new ApiError("permission-denied", "\u0647\u0630\u0627 \u0627\u0644\u062C\u0647\u0627\u0632 \u0645\u0631\u062A\u0628\u0637 \u0628\u062D\u0633\u0627\u0628 \u0645\u0646\u062F\u0648\u0628 \u0622\u062E\u0631.", 403);
+      }
+      return { ok: true };
+    }
+    case "removeVisitorPushSubscription": {
+      const endpoint = asText(data.endpoint, 2048);
+      if (!pushEndpointUrl(endpoint)) throw new ApiError("invalid-argument", "\u0639\u0646\u0648\u0627\u0646 \u0625\u0634\u0639\u0627\u0631 Push \u063A\u064A\u0631 \u0645\u062F\u0639\u0648\u0645.", 400);
+      const subscriptionId = await uidHash(endpoint);
+      const path = `visitorPushSubscriptions/${actor.repId}/${subscriptionId}`;
+      const result = await runTransaction(db, path, (current) => current && current.uid === actor.uid ? null : void 0);
+      return { ok: true, removed: result.committed };
+    }
     case "getQueueRepresentatives": {
       const snap = await db.get("custReps", { orderBy: "$key", limitToLast: 500 });
       const items = [];
@@ -758,10 +1163,22 @@ async function handleApiRequest(request, env, dependencies = {}) {
       now: dependencies.now
     });
     const db = dependencies.db || createRtdbClient(env, { fetchImpl, now: dependencies.now });
-    const allowedPermissions = name === "customerQueueHealth" ? ["reception.kiosk", "reception.queue.manage"] : name === "getQueueRepresentatives" || name === "lookupCustomerInvoice" || name === "createCustomerQueueTicket" || name === "submitCustomerComplaint" ? ["reception.kiosk"] : ["reception.queue.manage"];
-    const actor = await requireRole(claims, allowedPermissions, db);
+    let actor;
+    if (name === "getVisitorArrivalsToday") {
+      actor = await requireVisitorActor(claims, db, { allowManager: true, allowRep: true });
+    } else if (name === "claimVisitorArrival" || name === "registerVisitorPushSubscription" || name === "removeVisitorPushSubscription") {
+      actor = await requireVisitorActor(claims, db, { allowRep: true, requireRep: true });
+    } else if (name === "completeVisitorArrival") {
+      actor = await requireVisitorActor(claims, db, { allowManager: true, allowRep: true });
+    } else {
+      const allowedPermissions = name === "customerQueueHealth" ? ["reception.kiosk", "reception.queue.manage"] : name === "getQueueRepresentatives" || name === "lookupCustomerInvoice" || name === "createCustomerQueueTicket" || name === "submitCustomerComplaint" || name === "createVisitorArrival" ? ["reception.kiosk"] : ["reception.queue.manage"];
+      actor = await requireRole(claims, allowedPermissions, db);
+    }
     const now = (dependencies.now || Date.now)();
-    const result = await executeCall(name, data, actor, db, now);
+    const result = await executeCall(name, data, actor, db, now, env, {
+      ctx: dependencies.ctx,
+      fetchImpl: dependencies.pushFetchImpl || fetchImpl
+    });
     return jsonResponse(request, env, result, 200);
   } catch (error) {
     const apiError = error instanceof ApiError ? error : new ApiError("internal", "\u062D\u062F\u062B \u062E\u0637\u0623 \u062F\u0627\u062E\u0644\u064A. \u062D\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649 \u0623\u0648 \u0631\u0627\u062C\u0639 \u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0646\u0638\u0627\u0645.", 500);
@@ -777,8 +1194,8 @@ function resetCachesForTests() {
 }
 __name(resetCachesForTests, "resetCachesForTests");
 var index_default = {
-  fetch(request, env) {
-    return handleApiRequest(request, env);
+  fetch(request, env, ctx) {
+    return handleApiRequest(request, env, { ctx });
   }
 };
 export {
