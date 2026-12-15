@@ -44,15 +44,29 @@ self.addEventListener('push', event => {
     const title = String(payload.title || 'تنبيه وصول جديد');
     const body = String(payload.body || 'وصل زائر جديد إلى المعرض.');
     const icon = new URL('./assets/alrahma-logo-bw.png', self.registration.scope).toString();
-    event.waitUntil(self.registration.showNotification(title, {
-        body,
-        icon,
-        badge: icon,
-        tag: String(payload.tag || 'visitor-arrival'),
-        renotify: true,
-        dir: 'rtl',
-        lang: 'ar',
-        data: { url: String(payload.url || '#/reception/arrivals') }
+    const windowClients = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => []);
+    event.waitUntil(windowClients.then(clientList => {
+        // A customer-facing call display must stay clean: do not float staff arrival
+        // details over the public screen while it is open and visible.
+        const publicCallScreenVisible = clientList.some(client => {
+            if (client.visibilityState !== 'visible') return false;
+            try {
+                const clientUrl = new URL(client.url);
+                return clientUrl.origin === self.location.origin
+                    && /^#\/reception\/call\/(representative|computer|cashier|shipping)\/\d{1,3}$/.test(clientUrl.hash);
+            } catch (_) { return false; }
+        });
+        if (publicCallScreenVisible) return;
+        return self.registration.showNotification(title, {
+            body,
+            icon,
+            badge: icon,
+            tag: String(payload.tag || 'visitor-arrival'),
+            renotify: true,
+            dir: 'rtl',
+            lang: 'ar',
+            data: { url: String(payload.url || '#/reception/arrivals') }
+        });
     }));
 });
 
