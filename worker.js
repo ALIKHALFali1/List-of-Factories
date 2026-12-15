@@ -1,5 +1,5 @@
 // Paste-ready single-file bundle for the Cloudflare Dashboard editor.
-// Generated from src/index.js and src/validation.js with Wrangler; no deployment performed.
+// Generated from src/index.js and src/validation.js with Wrangler; do not add secrets here.
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -165,6 +165,7 @@ var CALLABLE_NAMES = /* @__PURE__ */ new Set([
   "updateCustomerComplaint",
   "createVisitorArrival",
   "getVisitorArrivalsToday",
+  "getVisitorArrivalReports",
   "getVisitorArrivalStatus",
   "claimVisitorArrival",
   "completeVisitorArrival",
@@ -714,6 +715,7 @@ async function requireVisitorActor(claims, db, options = {}) {
   const canManageQueue = isAdmin || permissionAllowed(permissions, "reception.queue.manage");
   const canManageVisitors = canManageQueue || permissionAllowed(permissions, "reception.visitors.manage");
   const canViewAll = canManageVisitors || permissionAllowed(permissions, "reception.visitors.view");
+  const canViewReports = canManageVisitors || permissionAllowed(permissions, "reception.visitors.reports");
   const visitorStages = {
     computer: permissionAllowed(permissions, VISITOR_STAGE_PERMISSIONS.computer),
     cashier: permissionAllowed(permissions, VISITOR_STAGE_PERMISSIONS.cashier),
@@ -738,8 +740,9 @@ async function requireVisitorActor(claims, db, options = {}) {
   const allowRep = options.allowRep === true && isRep;
   const allowStage = options.allowStage === true && hasStageAccess;
   const allowView = options.allowView === true && canViewAll;
+  const allowReports = options.allowReports === true && canViewReports;
   if (options.requireRep === true && !allowRep) throw new ApiError("permission-denied", "\u064A\u062C\u0628 \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u062D\u0633\u0627\u0628 \u0645\u0646\u062F\u0648\u0628 \u0641\u0639\u0651\u0627\u0644 \u0648\u0645\u0631\u062A\u0628\u0637 \u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0632\u0627\u0626\u0631.", 403);
-  if (!allowManager && !allowRep && !allowStage && !allowView) {
+  if (!allowManager && !allowRep && !allowStage && !allowView && !allowReports) {
     throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0627\u0626\u0645\u0629 \u062D\u0631\u0643\u0629 \u0632\u0648\u0627\u0631 \u0627\u0644\u0645\u0639\u0631\u0636.", 403);
   }
   return {
@@ -751,6 +754,7 @@ async function requireVisitorActor(claims, db, options = {}) {
     canManageQueue,
     canManageVisitors,
     canViewAll,
+    canViewReports,
     canClaim,
     canComplete,
     canTransfer,
@@ -775,10 +779,14 @@ function visitorStageCanView(actor, stage) {
 __name(visitorStageCanView, "visitorStageCanView");
 function visitorStageCanClaim(actor, stage) {
   if (!actor) return false;
-  if (stage === "representative") return actor.isRep === true;
+  if (stage === "representative") return actor.isRep === true || actor.canManageVisitors === true;
   return !!(actor.canManageVisitors || actor.canClaim && actor.visitorStages && actor.visitorStages[stage]);
 }
 __name(visitorStageCanClaim, "visitorStageCanClaim");
+function visitorCanReadCompletedResult(actor, row) {
+  return actor?.canManageVisitors === true || actor?.isRep === true && row?.assignedRepId === actor.repId || row?.completedByUid === actor?.uid;
+}
+__name(visitorCanReadCompletedResult, "visitorCanReadCompletedResult");
 function visitorStageCanComplete(actor, stage) {
   if (!actor) return false;
   if (actor.canManageVisitors) return true;
@@ -873,6 +881,91 @@ function visitorArrivalKioskStatusView(id, value) {
   };
 }
 __name(visitorArrivalKioskStatusView, "visitorArrivalKioskStatusView");
+function visitorArrivalReportsView(day, rows) {
+  const stageKeys = ["representative", "computer", "cashier", "shipping", "closed"];
+  const actionKeys = ["arrived", "claimed", "transferred", "completed", "no_purchase"];
+  const blankStage = /* @__PURE__ */ __name(() => ({ arrivals: 0, current: 0, waiting: 0, inService: 0, claimed: 0, completed: 0, claims: 0, transfers: 0, completions: 0, noPurchase: 0 }), "blankStage");
+  const byStage = Object.fromEntries(stageKeys.map((stage) => [stage, blankStage()]));
+  const employeeMap = /* @__PURE__ */ new Map();
+  const statusCounts = { waiting: 0, claimed: 0, completed: 0 };
+  const outcomeCounts = { order: 0, purchased: 0, no_purchase: 0 };
+  let total = 0;
+  for (const [, raw] of entries(rows)) {
+    if (!raw || typeof raw !== "object") continue;
+    total++;
+    const status = VISITOR_ARRIVAL_STATUSES.has(raw.status) ? raw.status : "waiting";
+    const stage = visitorStageOf(raw);
+    const stageStats = byStage[stage] || byStage.representative;
+    statusCounts[status]++;
+    stageStats.current++;
+    if (status === "waiting") stageStats.waiting++;
+    else if (status === "claimed") {
+      stageStats.claimed++;
+      stageStats.inService++;
+    } else stageStats.completed++;
+    if (outcomeCounts[raw.outcome] !== void 0) outcomeCounts[raw.outcome]++;
+    const currentEmployeeName = status === "claimed" ? asText(raw.currentStageAssigneeName || raw.assignedRepName, 80) || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : status === "waiting" ? "\u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645" : "";
+    if (currentEmployeeName) {
+      const employeeKey = `${stage}\0${currentEmployeeName}`;
+      let employee = employeeMap.get(employeeKey);
+      if (!employee) {
+        employee = { stage, name: currentEmployeeName, arrivals: 0, waiting: 0, inService: 0, actions: 0, claims: 0, transfers: 0, completions: 0, noPurchase: 0 };
+        employeeMap.set(employeeKey, employee);
+      }
+      if (status === "waiting") employee.waiting++;
+      else if (status === "claimed") employee.inService++;
+    }
+    for (const event of listValues(raw.history || raw.stageHistory)) {
+      const action = asText(event && event.action, 24);
+      if (!actionKeys.includes(action)) continue;
+      const eventStage = VISITOR_ARRIVAL_STAGES.has(event && event.stage) ? event.stage : "representative";
+      const stats = byStage[eventStage] || byStage.representative;
+      const employeeName = asText(event && event.byName, 80) || "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F";
+      const employeeKey = `${eventStage}\0${employeeName}`;
+      let employee = employeeMap.get(employeeKey);
+      if (!employee) {
+        employee = { stage: eventStage, name: employeeName, arrivals: 0, waiting: 0, inService: 0, actions: 0, claims: 0, transfers: 0, completions: 0, noPurchase: 0 };
+        employeeMap.set(employeeKey, employee);
+      }
+      employee.actions++;
+      if (action === "arrived") {
+        stats.arrivals++;
+        employee.arrivals++;
+      } else if (action === "claimed") {
+        stats.claims++;
+        employee.claims++;
+      } else if (action === "transferred") {
+        stats.transfers++;
+        employee.transfers++;
+      } else if (action === "completed" || action === "no_purchase") {
+        stats.completions++;
+        employee.completions++;
+        if (action === "no_purchase") {
+          stats.noPurchase++;
+          employee.noPurchase++;
+        }
+      }
+    }
+  }
+  const purchased = outcomeCounts.purchased;
+  const noPurchase = outcomeCounts.no_purchase;
+  const completed = statusCounts.completed;
+  return {
+    day,
+    total,
+    waiting: statusCounts.waiting,
+    inService: statusCounts.claimed,
+    completed,
+    purchased,
+    noPurchase,
+    conversionPercent: total ? Math.round(purchased / total * 100) : 0,
+    statusCounts,
+    outcomeCounts,
+    byStage: stageKeys.map((stage) => ({ stage, ...byStage[stage] })),
+    byEmployee: [...employeeMap.values()].sort((a, b) => b.actions - a.actions || a.name.localeCompare(b.name, "ar") || a.stage.localeCompare(b.stage))
+  };
+}
+__name(visitorArrivalReportsView, "visitorArrivalReportsView");
 function visitorArrivalView(id, value, actor = {}) {
   const row = value && typeof value === "object" ? value : {};
   const status = VISITOR_ARRIVAL_STATUSES.has(row.status) ? row.status : "waiting";
@@ -954,7 +1047,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         lastMovementAt: createdAt,
         stage: "representative",
         status: "waiting",
-        history: [visitorHistoryEvent("representative", "arrived", { name: "\u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644" }, createdAt)]
+        history: [visitorHistoryEvent("representative", "arrived", actor, createdAt)]
       };
       const result = await runTransaction(db, path, (current) => current ? void 0 : candidate);
       if (!result.committed && (!result.value || typeof result.value !== "object")) {
@@ -968,6 +1061,12 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         else await pushJob;
       }
       return { day, arrival: visitorArrivalKioskStatusView(idempotencyKey, saved) };
+    }
+    case "getVisitorArrivalReports": {
+      const day = data.day ? validateDay(data.day) : cairoDayKey(new Date(now));
+      if (day > cairoDayKey(new Date(now))) throw new ApiError("invalid-argument", "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u062A\u0642\u0631\u064A\u0631 \u0644\u0627 \u064A\u0645\u0643\u0646 \u0623\u0646 \u064A\u0643\u0648\u0646 \u0641\u064A \u0627\u0644\u0645\u0633\u062A\u0642\u0628\u0644.", 400);
+      const rows = await db.get(`visitorArrivals/${day}`);
+      return { report: visitorArrivalReportsView(day, rows) };
     }
     case "getVisitorArrivalStatus": {
       const day = validateDay(data.day);
@@ -987,8 +1086,18 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const day = cairoDayKey(new Date(now));
       await ensureVisitorArrivalActiveDay(db, day);
       const rows = await db.get(`visitorArrivals/${day}`);
-      const allItems = entries(rows).map(([id, value]) => visitorArrivalView(id, value, actor));
-      const items = actor.canViewAll || actor.canManageVisitors ? allItems : actor.isRep ? allItems.filter((item) => item.stage === "representative" || item.assignedRepId === actor.repId) : allItems.filter((item) => visitorStageCanView(actor, item.stage));
+      const rowEntries = entries(rows);
+      const allItems = rowEntries.map(([id, value]) => visitorArrivalView(id, value, actor));
+      const items = actor.canManageVisitors ? allItems : actor.isRep ? allItems.filter((item, index) => {
+        const raw = rowEntries[index][1] && typeof rowEntries[index][1] === "object" ? rowEntries[index][1] : {};
+        const isAvailableForRep = item.stage === "representative" && item.status === "waiting" && !item.assignedRepId;
+        const isAssignedToRep = item.assignedRepId === actor.repId;
+        const hasDepartmentAccess = item.stage !== "representative" && visitorStageCanView(actor, item.stage) && (item.status !== "claimed" || raw.currentStageAssigneeUid === actor.uid) && (!item.assignedRepId || item.assignedRepId === actor.repId);
+        return isAvailableForRep || isAssignedToRep || hasDepartmentAccess;
+      }) : actor.canViewAll ? allItems : allItems.filter((item, index) => {
+        const raw = rowEntries[index][1] && typeof rowEntries[index][1] === "object" ? rowEntries[index][1] : {};
+        return visitorStageCanView(actor, item.stage) && (item.status !== "claimed" || raw.currentStageAssigneeUid === actor.uid);
+      });
       items.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
       return { day, totalToday: items.length, items };
     }
@@ -1011,7 +1120,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const updatedAt = new Date(now).toISOString();
       const result = await runTransaction(db, path, (current) => {
         if (!current || visitorStageOf(current) !== stage || current.status !== "waiting") return void 0;
-        const assigneeName = stage === "representative" ? actor.repName : actor.name;
+        const assigneeName = stage === "representative" && actor.isRep ? actor.repName : actor.name;
         const next = {
           ...current,
           status: "claimed",
@@ -1048,8 +1157,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const initial = await db.get(path);
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
       if (initial.status === "completed") {
-        const canReadCompletedResult = actor.canManageVisitors === true || actor.isRep === true && initial.assignedRepId === actor.repId || initial.completedByUid === actor.uid;
-        if (!canReadCompletedResult) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
+        if (!visitorCanReadCompletedResult(actor, initial)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
         return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor) };
       }
       const stage = visitorStageOf(initial);
@@ -1093,7 +1201,10 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (!result.committed) {
         const current = result.value;
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
-        if (current.status === "completed") return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor) };
+        if (current.status === "completed") {
+          if (!visitorCanReadCompletedResult(actor, current)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
+          return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor) };
+        }
         if (!visitorStageOwnedByActor(actor, current, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
         if (stage === "cashier" && current.deliveryRequired === true) throw new ApiError("failed-precondition", "\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0627\u0644\u0646\u0642\u0644\u061B \u0627\u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644 \u0623\u0648\u0644\u0627\u064B.", 412);
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u064A\u0628\u062F\u0623 \u0627\u0644\u0645\u0648\u0638\u0641 \u062E\u062F\u0645\u062A\u0647 \u0628\u0639\u062F\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
@@ -1452,6 +1563,8 @@ async function handleApiRequest(request, env, dependencies = {}) {
     let actor;
     if (name === "getVisitorArrivalsToday") {
       actor = await requireVisitorActor(claims, db, { allowManager: true, allowRep: true, allowStage: true, allowView: true });
+    } else if (name === "getVisitorArrivalReports") {
+      actor = await requireVisitorActor(claims, db, { allowManager: true, allowReports: true });
     } else if (name === "getVisitorArrivalStatus") {
       actor = await requireRole(claims, ["reception.kiosk"], db);
     } else if (name === "registerVisitorPushSubscription" || name === "removeVisitorPushSubscription") {
