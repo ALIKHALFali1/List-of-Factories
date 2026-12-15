@@ -5307,8 +5307,9 @@
             }
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
-            const visitorQueueScreenActive = name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(param);
-            const visitorHomeMonitorActive = !(name === 'reception' && param === 'kiosk')
+            const visitorQueueScreenActive = name === 'reception'
+                && (['arrivals', 'workflow', 'workspace'].includes(param) || visitorArrivalIsCallScreenRoute(param));
+            const visitorHomeMonitorActive = !(name === 'reception' && (param === 'kiosk' || visitorArrivalIsCallScreenRoute(param)))
                 && typeof visitorArrivalHomeMonitorAllowed === 'function'
                 && visitorArrivalHomeMonitorAllowed();
             if (!(visitorQueueScreenActive || visitorHomeMonitorActive) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
@@ -5324,7 +5325,7 @@
             }
             if (!ROUTES[name]) name = 'dashboard';
             if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
-            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param))) return navigate('reception/queue');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && (['queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) || visitorArrivalIsCallScreenRoute(param)))) return navigate('reception/queue');
             if (name === 'reception') {
                 const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
                 const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
@@ -5342,9 +5343,14 @@
                 if (param === 'workspace' && (!canVisitorArrivals || !visitorArrivalCanLoadQueue())) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
                 if (param === 'reports' && !recCanVisitorReports()) return navigate(canVisitorArrivals ? 'reception/workspace' : 'home');
                 if (['arrivals', 'workflow'].includes(param) && !recCanVisitorManage()) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : recCanVisitorReports() ? 'reception/reports' : 'home');
-                if (param && !['kiosk', 'queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param)) return navigate('reception');
+                if (visitorArrivalIsCallScreenRoute(param)) {
+                    const callInfo = visitorArrivalCallScreenInfo(param);
+                    if (!visitorArrivalCanOpenCallScreen(callInfo.stage, callInfo.windowNo)) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : 'home');
+                }
+                if (param && !['kiosk', 'queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) && !visitorArrivalIsCallScreenRoute(param)) return navigate('reception');
             }
             document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
+            document.body.classList.toggle('visitor-call-screen-on', name === 'reception' && visitorArrivalIsCallScreenRoute(param));
             if (!canAccessRoute(name)) {
                 const first = firstAllowedRoute();
                 if (first) return navigate(first);
@@ -14397,6 +14403,12 @@
         let visitorArrivalPushState = 'unknown';
         let visitorArrivalPushBusy = false;
         let visitorArrivalActionBusyId = '';
+        let visitorArrivalCallBusy = false;
+        let visitorArrivalCallRequestId = 0;
+        let visitorArrivalShippingOptions = null;
+        let visitorArrivalShippingOptionsLoading = false;
+        let visitorArrivalShippingOptionsError = '';
+        let visitorArrivalShippingOptionsRequestId = 0;
         let visitorArrivalWorkflowStage = '';
         let visitorArrivalHomeNotices = [];
         let visitorArrivalHomeNoticeTimer = null;
@@ -15912,8 +15924,10 @@
                 .cq-invoice-cell b { display:block; margin-top:4px; color:#0f172a; font-size:14px; font-weight:950; }
                 .cq-ticket-logo { display:block; width:72px; height:72px; object-fit:contain; margin:0 auto 10px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
                 .cq-ticket-number { direction:ltr; unicode-bidi:isolate; font-variant-numeric:tabular-nums; font-size:clamp(38px,8vw,64px); line-height:1; font-weight:1000; letter-spacing:.05em; color:#0e7490; text-align:center; margin:10px 0; }
-                .cq-ticket-visit-number { font-size:clamp(22px,5vw,36px); overflow-wrap:anywhere; }
-                .cq-ticket-daily-number { font-size:clamp(38px,8vw,64px); }
+                .cq-ticket-visit-code { display:flex; align-items:baseline; justify-content:center; gap:7px; margin-top:8px; color:#64748b; font-size:11px; font-weight:700; }
+                .cq-ticket-visit-number { direction:ltr; unicode-bidi:isolate; overflow-wrap:anywhere; color:#64748b; font-size:clamp(13px,2vw,16px); font-weight:600; letter-spacing:.015em; }
+                .cq-ticket-daily-number { font-size:clamp(76px,14vw,112px); line-height:.95; margin:18px 0 10px; color:#0e7490; text-shadow:0 5px 18px rgba(8,145,178,.12); }
+                .cq-ticket-customer-message { margin:0; color:#475569; font-size:clamp(14px,2vw,17px); line-height:1.75; font-weight:750; text-align:center; }
                 .cq-result-note { margin-top:14px; padding:13px 15px; border-radius:13px; font-size:12px; line-height:1.75; font-weight:800; }
                 .cq-result-warning { color:#9a3412; background:#fff7ed; border:1px solid #fed7aa; }
                 .cq-result-info { color:#075985; background:#f0f9ff; border:1px solid #bae6fd; }
@@ -16339,7 +16353,7 @@
 
             const flowTitles = {
                 invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
-                visitor: ['زائر جديد', 'تم تسجيل وصولك؛ انتظر استلام المندوب من القائمة الحية.'],
+                visitor: ['زائر جديد', 'أكمل لإصدار رقم انتظارك، ثم انتظر دورك.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
             const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-user-plus', complaint: 'fa-comment-dots' };
@@ -16373,13 +16387,14 @@
             } else if (state.flow === 'visitor') {
                 if (state.ticket) {
                     const ticket = state.ticket;
-                    const repName = ticket.repName || state.repName;
                     const visitNo = String(ticket.visitNo || state.arrival?.visitNo || '').trim();
-                    form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><img class="cq-ticket-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><h3 class="text-center">تم تسجيل طلبك</h3>${visitNo ? `<div class="text-center text-xs font-bold text-slate-600">كود الزيارة</div><div class="cq-ticket-number cq-ticket-visit-number" dir="ltr">${esc(visitNo)}</div>` : ''}<div class="text-center text-xs font-bold text-slate-600">رقم الدور اليومي</div><div class="cq-ticket-number cq-ticket-daily-number" dir="ltr">${esc(ticket.ticketNo || ticket.number || '')}</div>${repName ? `<div class="text-center text-sm font-extrabold">المندوب: ${esc(repName)}</div>` : ''}<div class="text-center text-xs text-slate-500 mt-2">احتفظ بالكودين وانتظر نداء الاستقبال.</div><div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
+                    const rawTicketNo = String(ticket.ticketNo || ticket.number || '').trim();
+                    const ticketNoDisplay = /^\d+$/.test(rawTicketNo) ? String(Number(rawTicketNo)) : rawTicketNo;
+                    form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><img class="cq-ticket-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><h3 class="text-center">تم تسجيل وصولك</h3><p class="cq-ticket-customer-message">انتظر استلام طلبك عند حلول دورك.</p><div class="text-center text-xs font-bold text-slate-600 mt-4">رقم الانتظار</div><div class="cq-ticket-number cq-ticket-daily-number" dir="ltr">${esc(ticketNoDisplay)}</div>${visitNo ? `<div class="cq-ticket-visit-code"><span>كود الزيارة</span><bdi class="cq-ticket-visit-number" dir="ltr">${esc(visitNo)}</bdi></div>` : ''}<div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
                 } else {
                     form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
-                        <div class="cq-result-note cq-result-info"><i class="fa-solid fa-bell-concierge me-1"></i>قائمة الوصول ترسل تنبيهًا للمناديب؛ أول مندوب يستلم الزائر يرتبط به حتى إكمال الخدمة.</div>
                         ${queueKioskNoticeHtml()}
+                        <div class="cq-result-note cq-result-info"><i class="fa-solid fa-circle-info me-1"></i>بعد إصدار رقم الانتظار، انتظر حتى يأتي دورك.</div>
                         <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
                     </form>`;
                 }
@@ -16937,6 +16952,7 @@
                     }));
                 return {
                     id: String(id),
+                    arrivalDay: String(item.arrivalDay || ''),
                     number: Number(item.number) || 0,
                     visitNo: String(item.visitNo || ''),
                     entryNo: String(item.entryNo || String(Number(item.number) || 0).padStart(3, '0')),
@@ -16948,6 +16964,19 @@
                     outcome: ['order', 'no_purchase', 'purchased'].includes(item.outcome) ? item.outcome : '',
                     orderNo: String(item.orderNo || ''),
                     deliveryRequired: item.deliveryRequired === true,
+                    shippingAssignment: item.shippingAssignment && typeof item.shippingAssignment === 'object' ? {
+                        day: String(item.shippingAssignment.day || ''),
+                        car: Number(item.shippingAssignment.car) || 0,
+                        plate: String(item.shippingAssignment.plate || ''),
+                        model: String(item.shippingAssignment.model || ''),
+                        driver: String(item.shippingAssignment.driver || ''),
+                        slotId: String(item.shippingAssignment.slotId || ''),
+                        time: String(item.shippingAssignment.time || ''),
+                        slotLabel: String(item.shippingAssignment.slotLabel || ''),
+                        cellKey: String(item.shippingAssignment.cellKey || ''),
+                        assignedAt: String(item.shippingAssignment.assignedAt || ''),
+                        loadedAt: String(item.shippingAssignment.loadedAt || '')
+                    } : null,
                     assignedRepId,
                     assignedRepName: String(item.assignedRepName || ''),
                     assignedAt: String(item.assignedAt || ''),
@@ -17039,7 +17068,7 @@
                 if (visitorArrivalCanClaimItem(item)) {
                     action = `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`;
                 } else if (visitorArrivalCanProcessItem(item)) {
-                    action = `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-right me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : 'نقل / إتمام'}</button>`;
+                    action = `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-right me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'نقل / إتمام'}</button>`;
                 }
                 const employeeName = item.currentStageAssigneeName || (item.stage === 'representative' ? item.assignedRepName : '');
                 const employee = employeeName
@@ -17071,6 +17100,8 @@
             if (workflow) workflow.innerHTML = visitorArrivalWorkflowHtml();
             const homeDesk = el('visitorArrivalHomeDesk');
             if (homeDesk) homeDesk.innerHTML = visitorArrivalHomeDeskHtml();
+            const callNumber = el('visitorArrivalCallScreenNumber');
+            if (callNumber) callNumber.innerHTML = visitorArrivalCallScreenNumberHtml();
             visitorArrivalHomeNoticeRender();
         }
 
@@ -17103,6 +17134,62 @@
             if (profile.kind === 'stage' && profile.stages.length === 1) return `شاشة ${visitorArrivalStageLabel(profile.stages[0])}`;
             if (profile.kind === 'manager') return 'متابعة حركة الزوار';
             return 'شاشات الأقسام المسموحة';
+        }
+
+        function visitorArrivalWindowNumber() {
+            const raw = String(currentUser()?.visitorWindow || '')
+                .replace(/[٠-٩۰-۹]/g, ch => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(ch) % 10))
+                .replace(/\D/g, '').slice(0, 3);
+            return raw ? String(Number(raw)) : '';
+        }
+
+        function visitorArrivalCallScreenInfo(param = parseRoute().param) {
+            const match = /^call\/(representative|computer|cashier|shipping)\/(\d{1,3})$/.exec(String(param || ''));
+            return match ? { stage: match[1], windowNo: String(Number(match[2])) } : null;
+        }
+
+        function visitorArrivalIsCallScreenRoute(param = parseRoute().param) {
+            return !!visitorArrivalCallScreenInfo(param);
+        }
+
+        function visitorArrivalCanOpenCallScreen(stage, windowNo = visitorArrivalWindowNumber()) {
+            if (!['representative', 'computer', 'cashier', 'shipping'].includes(stage) || !windowNo || visitorArrivalWindowNumber() !== String(windowNo)) return false;
+            const canManage = recCanVisitorManage();
+            const stageAccess = stage === 'representative' ? (!!currentRepId() || canManage) : recCanVisitorStage(stage);
+            const claimAccess = stage === 'representative' ? (!!currentRepId() || canManage) : (canManage || can('reception.visitors.claim'));
+            return stageAccess && claimAccess;
+        }
+
+        function visitorArrivalCallScreenLinks() {
+            const windowNo = visitorArrivalWindowNumber();
+            if (!windowNo) return '';
+            return ['representative', 'computer', 'cashier', 'shipping']
+                .filter(stage => visitorArrivalCanOpenCallScreen(stage, windowNo))
+                .map(stage => `<a href="#/reception/call/${stage}/${windowNo}" target="_blank" rel="noopener" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-cyan-900"><i class="fa-solid fa-display text-cyan-200"></i>شاشة نداء ${esc(visitorArrivalStageLabel(stage))} · شباك ${esc(windowNo)}</a>`)
+                .join('');
+        }
+
+        function visitorArrivalCallScreenNumberHtml() {
+            const info = visitorArrivalCallScreenInfo();
+            const hostUid = (fbUser && fbUser.uid) || sessionUserId || '';
+            if (!info || !hostUid || !visitorArrivalCanOpenCallScreen(info.stage, info.windowNo)) return '';
+            const item = visitorArrivalItems.find(row => row.stage === info.stage && row.status === 'claimed'
+                && row.currentStageAssigneeUid === hostUid);
+            const raw = String(item && item.queueTicketNo || '').trim();
+            const number = /^\d+$/.test(raw) ? String(Number(raw)) : raw;
+            return number ? esc(number) : '';
+        }
+
+        function visitorArrivalCallScreenHtml() {
+            return `<style id="visitorArrivalCallScreenStyles">
+                body.visitor-call-screen-on { overflow:hidden !important; }
+                #visitorArrivalCallScreen { position:fixed; inset:0; z-index:999999; display:grid; place-items:center; overflow:hidden; background:radial-gradient(circle at 50% 35%,#164e63 0%,#0b1b2b 52%,#050b14 100%); color:#fff; }
+                #visitorArrivalCallScreenNumber { max-width:96vw; overflow:hidden; text-overflow:clip; white-space:nowrap; direction:ltr; font-family:Arial,sans-serif; font-size:clamp(7rem,min(38vw,40vh),38rem); line-height:.9; font-weight:1000; letter-spacing:.025em; font-variant-numeric:tabular-nums; text-shadow:0 16px 50px rgba(0,0,0,.38); }
+            </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><span id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</span></div>`;
+        }
+
+        function visitorArrivalCallScreenView() {
+            return { title: 'شاشة النداء', actions: '', html: visitorArrivalCallScreenHtml(), after: visitorArrivalStart };
         }
 
         function visitorArrivalEventKey(item) {
@@ -17151,7 +17238,7 @@
             const currentWaiting = new Map(rows.filter(item => item.status === 'waiting').map(item => [item.id, visitorArrivalEventKey(item)]));
             visitorArrivalHomeNotices = visitorArrivalHomeNotices.filter(notice => currentWaiting.get(notice.id) === notice.noticeKey);
             if (!visitorArrivalHomeNotices.length) visitorArrivalHomeNoticeOpen = false;
-            if (fresh.length) visitorArrivalHomeNotify(fresh);
+            if (fresh.length && visitorArrivalNoticeSurfaceAllowed()) visitorArrivalHomeNotify(fresh);
             else visitorArrivalHomeNoticeRender();
         }
         function visitorArrivalHomeNotify(items, silent = false) {
@@ -17219,6 +17306,7 @@
         }
         function visitorArrivalNoticeSurfaceAllowed() {
             const route = parseRoute();
+            if (route.name === 'reception' && visitorArrivalIsCallScreenRoute(route.param)) return false;
             const kioskSurface = route.name === 'reception' && route.param === 'kiosk';
             const globalMonitor = !kioskSurface && visitorArrivalHomeMonitorAllowed();
             const visitorSurface = route.name === 'reception'
@@ -17327,11 +17415,12 @@
             const action = visitorArrivalCanClaimItem(item)
                 ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black"><i class="fa-solid fa-hand me-1"></i>استلام</button>`
                 : visitorArrivalCanProcessItem(item)
-                    ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"><i class="fa-solid fa-arrow-left me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : 'متابعة الإجراء'}</button>`
+                    ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"><i class="fa-solid fa-arrow-left me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'متابعة الإجراء'}</button>`
                     : `<span class="text-[11px] text-slate-400">${item.status === 'claimed' ? 'قيد الخدمة لدى الموظف' : 'متابعة فقط'}</span>`;
             const employee = item.currentStageAssigneeName || item.assignedRepName || '';
             const order = item.orderNo ? `طلبية <b dir="ltr">${esc(item.orderNo)}</b>` : (item.outcome === 'purchased' || item.outcome === 'order' ? 'تم الشراء · طلبية قيد الإدخال' : 'لا يوجد رقم طلبية بعد');
-            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div class="flex items-center gap-3"><span class="min-w-12 h-12 px-2 rounded-xl bg-cyan-50 text-cyan-900 flex flex-col items-center justify-center text-[11px] font-black leading-tight" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="text-[9px] text-slate-500">#${esc(item.entryNo)}</small></span><div><div class="flex flex-wrap items-center gap-2"><b class="text-slate-900">${esc(visitorArrivalStageLabel(item.stage))}</b>${visitorArrivalStatus(item)}</div><div class="text-[11px] text-slate-500 mt-1">${esc(queueAdminTime(item.arrivedAt))} · ${item.phoneLast3 ? `••• ${esc(item.phoneLast3)}` : 'الهاتف غير معروض'}</div></div></div><div class="text-xs text-slate-600">${employee ? `الموظف: <b>${esc(employee)}</b>` : 'بانتظار الاستلام'}${item.currentStageWindow ? `<div class="text-cyan-800 font-black mt-1">${esc(item.currentStageWindow)}</div>` : ''}</div></div><div class="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-slate-100"><div class="text-xs text-slate-600">${order}${item.deliveryRequired ? ' · <b class="text-orange-700">يحتاج توصيل</b>' : ''}<div class="text-[10px] text-slate-500 mt-1">${visitorArrivalHistorySummary(item)}</div></div>${action}</div></article>`;
+            const transport = item.shippingAssignment ? `<div class="text-[10px] text-orange-800 mt-1">النقل: ${esc(item.shippingAssignment.plate || `عربية ${item.shippingAssignment.car}`)}${item.shippingAssignment.driver ? ` · السائق ${esc(item.shippingAssignment.driver)}` : ''}${item.shippingAssignment.time ? ` · ${esc(item.shippingAssignment.time)}` : ''}</div>` : '';
+            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div class="flex items-center gap-3"><span class="min-w-12 h-12 px-2 rounded-xl bg-cyan-50 text-cyan-900 flex flex-col items-center justify-center text-[11px] font-black leading-tight" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="text-[9px] text-slate-500">#${esc(item.entryNo)}</small></span><div><div class="flex flex-wrap items-center gap-2"><b class="text-slate-900">${esc(visitorArrivalStageLabel(item.stage))}</b>${visitorArrivalStatus(item)}</div><div class="text-[11px] text-slate-500 mt-1">${esc(queueAdminTime(item.arrivedAt))} · ${item.phoneLast3 ? `••• ${esc(item.phoneLast3)}` : 'الهاتف غير معروض'}</div></div></div><div class="text-xs text-slate-600">${employee ? `الموظف: <b>${esc(employee)}</b>` : 'بانتظار الاستلام'}${item.currentStageWindow ? `<div class="text-cyan-800 font-black mt-1">${esc(item.currentStageWindow)}</div>` : ''}</div></div><div class="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-slate-100"><div class="text-xs text-slate-600">${order}${item.deliveryRequired ? ' · <b class="text-orange-700">يحتاج توصيل</b>' : ''}<div class="text-[10px] text-slate-500 mt-1">${visitorArrivalHistorySummary(item)}</div>${transport}</div>${action}</div></article>`;
         }
 
         function visitorArrivalHomeDeskHtml(profile = visitorArrivalHomeProfile()) {
@@ -17365,7 +17454,7 @@
         function visitorArrivalHomeView(profile) {
             return {
                 title: visitorArrivalWorkspaceTitle(profile),
-                actions: `<div class="flex flex-wrap gap-2">${profile.kind !== 'reports' && recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${profile.kind !== 'reports' ? btn("navigate('reception/workspace')", 'شاشة العمل', 'fa-briefcase', BTN_PRIMARY) : ''}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${profile.kind !== 'reports' ? visitorArrivalCallScreenLinks() : ''}${profile.kind !== 'reports' && recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${profile.kind !== 'reports' ? btn("navigate('reception/workspace')", 'شاشة العمل', 'fa-briefcase', BTN_PRIMARY) : ''}</div>`,
                 html: `<div id="visitorArrivalHomeDesk">${visitorArrivalHomeDeskHtml(profile)}</div>${profile.kind !== 'reports' ? visitorArrivalAlertSettingsHtml() : ''}`,
                 after: profile.kind === 'reports' ? () => visitorArrivalReportsLoad() : visitorArrivalStart
             };
@@ -17443,11 +17532,13 @@
                 const employeeName = item.currentStageAssigneeName || (stage === 'representative' ? item.assignedRepName : '');
                 const employee = employeeName ? `${esc(employeeName)}${item.currentStageWindow ? `<span class="block text-[10px] text-cyan-800 font-black">${esc(item.currentStageWindow)}</span>` : ''}` : '—';
                 const orderDetails = item.orderNo ? `طلبية <b dir="ltr">${esc(item.orderNo)}</b>` : (item.outcome === 'purchased' || item.outcome === 'order' ? 'تم الشراء · طلبية قيد الإدخال' : '—');
-                const delivery = item.deliveryRequired ? '<span class="text-orange-700 font-black">يحتاج نقل</span>' : '<span class="text-slate-500">بدون نقل</span>';
+                const delivery = item.deliveryRequired
+                    ? `<span class="text-orange-700 font-black">يحتاج نقل</span>${item.shippingAssignment ? `<div class="mt-1 text-[10px] text-orange-800">${esc(item.shippingAssignment.plate || `عربية ${item.shippingAssignment.car}`)}${item.shippingAssignment.driver ? ` · السائق ${esc(item.shippingAssignment.driver)}` : ''}${item.shippingAssignment.time ? ` · ${esc(item.shippingAssignment.time)}` : ''}</div>` : ''}`
+                    : '<span class="text-slate-500">بدون نقل</span>';
                 const actions = visitorArrivalCanClaimItem(item)
                     ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`
                     : visitorArrivalCanProcessItem(item)
-                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-left me-1"></i>${stage === 'representative' ? 'تحديد النتيجة' : stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : 'إنهاء / نقل'}</button>`
+                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-left me-1"></i>${stage === 'representative' ? 'تحديد النتيجة' : stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'إنهاء / نقل'}</button>`
                         : '<span class="text-xs text-slate-400">—</span>';
                 return `<article class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div><div class="flex flex-wrap items-center gap-2"><span class="text-base sm:text-lg font-black text-cyan-800" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="block text-[10px] text-slate-500">وصول ${esc(item.entryNo)}${item.queueTicketNo ? ` · دور ${esc(item.queueTicketNo)}` : ''}</small></span>${visitorArrivalStatus(item)}</div><div class="mt-2 text-xs text-slate-600">هاتف العميل: <span dir="ltr" class="font-mono">••• ${esc(item.phoneLast3 || '—')}</span> · وصل ${esc(queueAdminTime(item.arrivedAt))}</div></div><div class="text-xs text-slate-600">${stage === 'representative' ? 'المندوب' : 'المندوب المسؤول'}: <b class="text-slate-900">${esc(item.assignedRepName || '—')}</b><div class="mt-1">موظف المرحلة: <b>${employee}</b></div></div></div><div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-xs"><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">رقم الطلبية</span><div class="mt-1 text-slate-900">${orderDetails}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">التوصيل</span><div class="mt-1">${delivery}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">آخر حركة</span><div class="mt-1 text-slate-700">${visitorArrivalHistorySummary(item)}</div></div></div><div class="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-slate-100"><div class="text-[11px] text-slate-500">${item.currentStageWindow ? `<b class="text-cyan-800">${esc(item.currentStageWindow)}</b> · ` : ''}الشباك ثابت حسب إعداد الإدارة</div>${actions}</div></article>`;
             }).join('');
@@ -17463,7 +17554,7 @@
             const profile = visitorArrivalHomeProfile() || { kind: 'manager', stages: ['representative', 'computer', 'cashier', 'shipping'] };
             return {
                 title: visitorArrivalWorkspaceTitle(profile),
-                actions: `<div class="flex flex-wrap gap-2">${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('home')", 'الرئيسية', 'fa-house', BTN_PRIMARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${visitorArrivalCallScreenLinks()}${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('home')", 'الرئيسية', 'fa-house', BTN_PRIMARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
                 html: `<div id="visitorArrivalHomeDesk">${visitorArrivalHomeDeskHtml(profile)}</div>${visitorArrivalAlertSettingsHtml()}`,
                 after: visitorArrivalStart
             };
@@ -17472,7 +17563,7 @@
         function visitorArrivalWorkflowView() {
             return {
                 title: 'شاشات حركة العملاء',
-                actions: `<div class="flex flex-wrap gap-2">${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('reception/arrivals')", 'عرض حركة اليوم', 'fa-list', BTN_SECONDARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${visitorArrivalCallScreenLinks()}${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('reception/arrivals')", 'عرض حركة اليوم', 'fa-list', BTN_SECONDARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
                 html: `<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div>${visitorArrivalAlertSettingsHtml()}`,
                 after: visitorArrivalStart
             };
@@ -17481,6 +17572,8 @@
         function visitorArrivalStop() {
             visitorArrivalSessionId++;
             visitorArrivalRequestId++;
+            visitorArrivalCallRequestId++;
+            visitorArrivalCallBusy = false;
             clearInterval(visitorArrivalPollTimer);
             clearTimeout(visitorArrivalFallbackTimer);
             visitorArrivalPollTimer = null;
@@ -17502,7 +17595,8 @@
             visitorArrivalLoad(true);
             visitorArrivalPollTimer = setInterval(() => {
                 const route = parseRoute();
-                const onVisitorPage = route.name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(route.param);
+                const onVisitorPage = route.name === 'reception'
+                    && (['arrivals', 'workflow', 'workspace'].includes(route.param) || visitorArrivalIsCallScreenRoute(route.param));
                 const monitorAllowed = !(route.name === 'reception' && route.param === 'kiosk') && visitorArrivalHomeMonitorAllowed();
                 if (document.hidden || !(onVisitorPage || monitorAllowed)) return;
                 visitorArrivalLoad(true);
@@ -17526,6 +17620,7 @@
                 visitorArrivalRealtimeReady = true;
                 visitorArrivalLiveMode = 'live';
                 visitorArrivalError = '';
+                visitorArrivalCallScreenDispatch();
                 clearTimeout(visitorArrivalFallbackTimer);
                 visitorArrivalFallbackTimer = null;
                 visitorArrivalRepaint();
@@ -17548,7 +17643,8 @@
             if (!uid) return;
             if (visitorArrivalStartedUid === uid && (visitorArrivalRealtimeRef || visitorArrivalPollTimer || visitorArrivalLoading)) {
                 visitorArrivalRepaint();
-                visitorArrivalPushRefresh();
+                visitorArrivalCallScreenDispatch();
+                if (!visitorArrivalIsCallScreenRoute()) visitorArrivalPushRefresh();
                 return;
             }
             visitorArrivalStop();
@@ -17568,14 +17664,16 @@
                 visitorArrivalLoading = false;
                 visitorArrivalError = '';
                 visitorArrivalRepaint();
+                visitorArrivalCallScreenDispatch();
                 if (visitorArrivalDay) visitorArrivalAttachRealtime(visitorArrivalDay, sessionId);
                 else visitorArrivalStartFallback();
-                visitorArrivalPushRefresh();
+                if (!visitorArrivalIsCallScreenRoute()) visitorArrivalPushRefresh();
             }).catch(err => {
                 if (sessionId !== visitorArrivalSessionId || requestId !== visitorArrivalRequestId) return;
                 visitorArrivalLoading = false;
                 visitorArrivalError = queueFunctionErrorMessage(err, 'تعذر تحميل قائمة وصول الزوار.');
                 visitorArrivalRepaint();
+                if (visitorArrivalIsCallScreenRoute()) visitorArrivalStartFallback();
             });
         }
 
@@ -17605,6 +17703,7 @@
                 visitorArrivalLoading = false;
                 visitorArrivalError = '';
                 visitorArrivalRepaint();
+                visitorArrivalCallScreenDispatch();
                 return true;
             }).catch(err => {
                 if (sessionId === visitorArrivalSessionId && requestId === visitorArrivalRequestId) {
@@ -17613,6 +17712,35 @@
                     visitorArrivalRepaint();
                 }
                 return false;
+            });
+        }
+
+        function visitorArrivalCallScreenDispatch() {
+            const info = visitorArrivalCallScreenInfo();
+            if (!info || !visitorArrivalCanOpenCallScreen(info.stage, info.windowNo) || visitorArrivalCallBusy) return Promise.resolve(false);
+            visitorArrivalCallBusy = true;
+            const requestId = ++visitorArrivalCallRequestId;
+            const sessionId = visitorArrivalSessionId;
+            return queueCall('autoClaimVisitorArrival', { stage: info.stage }).then(data => {
+                if (requestId !== visitorArrivalCallRequestId || sessionId !== visitorArrivalSessionId) return false;
+                if (data && data.arrival) {
+                    visitorArrivalItems = visitorArrivalNormalizeItems([
+                        ...visitorArrivalItems.filter(item => item.id !== data.arrival.id),
+                        data.arrival
+                    ]);
+                    visitorArrivalTotal = Math.max(visitorArrivalTotal, visitorArrivalItems.length);
+                    visitorArrivalRepaint();
+                }
+                return true;
+            }).catch(err => {
+                if (requestId === visitorArrivalCallRequestId && sessionId === visitorArrivalSessionId) {
+                    console.warn('visitor call screen auto-claim failed:', err && (err.code || err.message) || 'error');
+                    visitorArrivalError = visitorArrivalActionError(err, 'تعذر توزيع الزائر تلقائيًا.');
+                    visitorArrivalRepaint();
+                }
+                return false;
+            }).finally(() => {
+                if (requestId === visitorArrivalCallRequestId) visitorArrivalCallBusy = false;
             });
         }
 
@@ -17627,7 +17755,7 @@
             if (!item || !visitorArrivalCanClaimItem(item) || visitorArrivalActionBusyId) return;
             visitorArrivalActionBusyId = arrivalId;
             visitorArrivalRepaint();
-            return queueCall('claimVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(data => {
+            return queueCall('claimVisitorArrival', { day: item.arrivalDay || visitorArrivalDay, arrivalId }).then(data => {
                 const windowText = data && data.arrival && data.arrival.currentStageWindow ? ` · ${data.arrival.currentStageWindow}` : '';
                 toast(`تم استلام كود الزيارة ${item.visitNo || item.entryNo}${windowText}.`, 'success');
                 return visitorArrivalLoad(true);
@@ -17641,12 +17769,13 @@
         }
 
         function visitorArrivalComplete(arrivalId, values = {}) {
+            const itemForAction = visitorArrivalItems.find(row => row.id === arrivalId);
             if (!arrivalId || visitorArrivalActionBusyId) return Promise.resolve(false);
             visitorArrivalActionBusyId = arrivalId;
             visitorArrivalRepaint();
-            return queueCall('completeVisitorArrival', { day: visitorArrivalDay, arrivalId, ...values }).then(data => {
+            return queueCall('completeVisitorArrival', { day: itemForAction && itemForAction.arrivalDay || visitorArrivalDay, arrivalId, ...values }).then(data => {
                 const outcome = data && data.arrival && data.arrival.outcome;
-                toast(outcome === 'no_purchase' ? 'أُغلقت الزيارة بحالة «لم يشترِ».': 'تم إتمام خدمة العميل وإغلاق الحركة.', 'success');
+                toast(outcome === 'no_purchase' ? 'أُغلقت الزيارة بحالة «لم يشترِ».': itemForAction?.stage === 'shipping' ? 'تم تسجيل «تم التحميل» وإغلاق الزيارة.' : 'تم إتمام خدمة العميل وإغلاق الحركة.', 'success');
                 return visitorArrivalLoad(true).then(() => true);
             }).catch(err => {
                 toast(visitorArrivalActionError(err, 'تعذر إتمام الخدمة. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
@@ -17658,10 +17787,11 @@
         }
 
         function visitorArrivalTransfer(arrivalId, values = {}) {
+            const itemForAction = visitorArrivalItems.find(row => row.id === arrivalId);
             if (!arrivalId || visitorArrivalActionBusyId) return Promise.resolve(false);
             visitorArrivalActionBusyId = arrivalId;
             visitorArrivalRepaint();
-            return queueCall('transferVisitorArrival', { day: visitorArrivalDay, arrivalId, ...values }).then(data => {
+            return queueCall('transferVisitorArrival', { day: itemForAction && itemForAction.arrivalDay || visitorArrivalDay, arrivalId, ...values }).then(data => {
                 const stage = data && data.arrival && data.arrival.stage;
                 toast(`تم نقل العميل إلى ${visitorArrivalStageLabel(stage)}.`, 'success');
                 return visitorArrivalLoad(true).then(() => true);
@@ -17671,6 +17801,105 @@
             }).finally(() => {
                 visitorArrivalActionBusyId = '';
                 visitorArrivalRepaint();
+            });
+        }
+
+        function visitorArrivalShippingOptionsHtml() {
+            if (visitorArrivalShippingOptionsLoading) return '<div class="rounded-xl bg-slate-50 border border-slate-200 p-6 text-center text-sm text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل الخانات المتاحة من جدول الشحن…</div>';
+            if (visitorArrivalShippingOptionsError) return `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">${esc(visitorArrivalShippingOptionsError)} <button type="button" onclick="visitorArrivalShippingOptionsRetry()" class="font-black underline">إعادة المحاولة</button></div>`;
+            const options = Array.isArray(visitorArrivalShippingOptions?.options) ? visitorArrivalShippingOptions.options : [];
+            if (!options.length) return '<div class="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-6 text-center text-sm text-amber-900">لا توجد خانات متاحة لهذا الطلب في جدول شحن اليوم.</div>';
+            const dateLabel = visitorArrivalShippingOptions.day ? fmtDateAr(visitorArrivalShippingOptions.day) : 'اليوم';
+            return `<div class="space-y-3"><p class="text-xs text-slate-600">اختر خانة متاحة من جدول الشحن · ${esc(dateLabel)}. سيُحفظ اختيار السيارة والسائق والموعد في سجل الزيارة.</p><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${options.map((option, index) => {
+                const value = `${option.car}|${option.slotId}`;
+                const vehicle = option.plate || `عربية ${option.car}`;
+                const time = option.slotLabel ? `${option.time} · ${option.slotLabel}` : option.time;
+                return `<label class="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 cursor-pointer hover:border-cyan-400 has-[:checked]:border-cyan-600 has-[:checked]:bg-cyan-50"><input type="radio" name="shippingCell" value="${esc(value)}" ${index === 0 ? 'required' : ''} class="mt-1 h-4 w-4 accent-cyan-700"><span class="min-w-0 flex-1"><b class="block text-sm text-slate-900">${esc(vehicle)} · ${esc(time || 'موعد غير مسجل')}</b>${option.model ? `<small class="block text-xs text-slate-500 mt-0.5">${esc(option.model)}</small>` : ''}${option.driver ? `<small class="block text-xs text-slate-600 mt-1">السائق: ${esc(option.driver)}</small>` : ''}${option.alreadyScheduled ? '<small class="block text-[10px] font-bold text-emerald-700 mt-1">هذا الطلب موجود مسبقًا في الخانة</small>' : ''}</span></label>`;
+            }).join('')}</div></div>`;
+        }
+
+        function visitorArrivalShippingOptionsRetry() {
+            const arrivalId = visitorArrivalShippingOptions && visitorArrivalShippingOptions.arrivalId;
+            const item = visitorArrivalItems.find(row => row.id === arrivalId);
+            return visitorArrivalShippingOptionsLoad(item);
+        }
+
+        function visitorArrivalShippingOptionsLoad(item) {
+            if (!item || !item.id) return Promise.resolve(false);
+            const requestId = ++visitorArrivalShippingOptionsRequestId;
+            visitorArrivalShippingOptions = { ...(visitorArrivalShippingOptions || {}), arrivalId: item.id, options: [] };
+            visitorArrivalShippingOptionsLoading = true;
+            visitorArrivalShippingOptionsError = '';
+            const host = el('visitorArrivalShippingOptionsHost');
+            if (host) host.innerHTML = visitorArrivalShippingOptionsHtml();
+            return queueCall('getVisitorShippingOptions', { day: item.arrivalDay || visitorArrivalDay, arrivalId: item.id }).then(data => {
+                if (requestId !== visitorArrivalShippingOptionsRequestId) return false;
+                visitorArrivalShippingOptions = { ...(data || {}), arrivalId: item.id };
+                visitorArrivalShippingOptionsLoading = false;
+                visitorArrivalShippingOptionsError = '';
+                const currentHost = el('visitorArrivalShippingOptionsHost');
+                if (currentHost) currentHost.innerHTML = visitorArrivalShippingOptionsHtml();
+                return true;
+            }).catch(err => {
+                if (requestId !== visitorArrivalShippingOptionsRequestId) return false;
+                visitorArrivalShippingOptionsLoading = false;
+                visitorArrivalShippingOptionsError = visitorArrivalActionError(err, 'تعذر تحميل جدول الشحن المتاح.');
+                const currentHost = el('visitorArrivalShippingOptionsHost');
+                if (currentHost) currentHost.innerHTML = visitorArrivalShippingOptionsHtml();
+                return false;
+            });
+        }
+
+        function visitorArrivalSaveShippingAssignment(item, fd) {
+            if (!item || !visitorArrivalCanProcessItem(item) || visitorArrivalActionBusyId) return false;
+            const selected = String(fd.get('shippingCell') || '');
+            const parts = selected.split('|');
+            const car = Number(parts[0]);
+            const slotId = String(parts[1] || '');
+            if (!Number.isInteger(car) || car < 1 || car > 15 || !slotId) {
+                toast('اختر سيارة وموعدًا متاحًا من جدول الشحن.', 'error');
+                return false;
+            }
+            visitorArrivalActionBusyId = item.id;
+            const seq = modalSeq;
+            return queueCall('assignVisitorShipping', { day: item.arrivalDay || visitorArrivalDay, arrivalId: item.id, car, slotId }).then(data => {
+                const assignment = data && data.assignment || {};
+                toast(`تم ربط الزيارة بجدول الشحن · ${assignment.plate || `عربية ${assignment.car || car}`} · ${assignment.time || ''}، وحُفظت البيانات في سجل الزيارة.`, 'success', null, 6000);
+                if (seq === modalSeq) closeModal();
+                return visitorArrivalLoad(true).then(() => false);
+            }).catch(err => {
+                toast(visitorArrivalActionError(err, 'تعذر حفظ السيارة والموعد في جدول الشحن. حدّث الخانات وحاول مجددًا.'), 'error', null, 7000);
+                return false;
+            }).finally(() => {
+                visitorArrivalActionBusyId = '';
+                visitorArrivalRepaint();
+            });
+        }
+
+        function visitorArrivalOpenShippingDialog(item) {
+            if (item.shippingAssignment) {
+                const assignment = item.shippingAssignment;
+                const dateLabel = assignment.day ? fmtDateAr(assignment.day) : 'اليوم';
+                const vehicle = assignment.plate || `عربية ${assignment.car || ''}`;
+                const details = `<div class="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-950"><b class="block">السيارة: ${esc(vehicle)}</b>${assignment.model ? `<div class="mt-1">${esc(assignment.model)}</div>` : ''}${assignment.driver ? `<div class="mt-1">السائق: ${esc(assignment.driver)}</div>` : ''}<div class="mt-1">الموعد: <bdi dir="ltr">${esc(assignment.time || '—')}</bdi>${assignment.slotLabel ? ` · ${esc(assignment.slotLabel)}` : ''} · ${esc(dateLabel)}</div><div class="text-xs mt-3">عند جاهزية الطلب، اضغط «تم التحميل» لإغلاق الزيارة وتحديث خانة الشحن.</div></div>`;
+                openModal({
+                    title: 'تأكيد تحميل السيارة',
+                    submitText: 'تم التحميل',
+                    body: details,
+                    onSubmit: () => visitorArrivalComplete(item.id, { outcome: 'purchased' })
+                });
+                return;
+            }
+            visitorArrivalShippingOptions = { arrivalId: item.id, options: [] };
+            visitorArrivalShippingOptionsLoading = true;
+            visitorArrivalShippingOptionsError = '';
+            openModal({
+                title: 'اختيار السيارة والموعد من جدول الشحن',
+                size: 'xl',
+                submitText: 'حفظ السيارة والموعد',
+                body: `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"><b>رقم الطلبية: <bdi dir="ltr">${esc(item.orderNo || '—')}</bdi></b><p class="text-xs text-slate-600 mt-1">اختر خانة فارغة أو الخانة المسجل بها الطلب نفسه من جدول الشحن الحالي.</p></div><div id="visitorArrivalShippingOptionsHost">${visitorArrivalShippingOptionsHtml()}</div>`,
+                onSubmit: fd => visitorArrivalSaveShippingAssignment(item, fd),
+                onOpen: () => visitorArrivalShippingOptionsLoad(item)
             });
         }
 
@@ -17711,12 +17940,7 @@
                 return;
             }
             if (item.stage === 'shipping') {
-                openModal({
-                    title: 'إتمام حركة النقل',
-                    submitText: 'تأكيد إتمام التوصيل',
-                    body: `${base}<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">بعد تسجيل إتمام النقل ستُغلق الزيارة بحالة «تم الشراء».</div>`,
-                    onSubmit: () => visitorArrivalComplete(arrivalId, { outcome: 'purchased' })
-                });
+                visitorArrivalOpenShippingDialog(item);
             }
         }
 
@@ -17975,7 +18199,7 @@
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
             const canViewArrivals = visitorArrivalCanLoadQueue();
             const canViewReports = recCanVisitorReports();
-            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/workspace')" class="${BTN_PRIMARY}"><i class="fa-solid fa-briefcase"></i><span>شاشة العمل حسب القسم</span></button>` : ''}${canViewReports ? `<button type="button" onclick="navigate('reception/reports')" class="${BTN_SECONDARY}"><i class="fa-solid fa-chart-column"></i><span>تقارير حركة الزوار</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
+            const links = `${canViewArrivals ? visitorArrivalCallScreenLinks() : ''}${canViewArrivals ? `<button type="button" onclick="navigate('reception/workspace')" class="${BTN_PRIMARY}"><i class="fa-solid fa-briefcase"></i><span>شاشة العمل حسب القسم</span></button>` : ''}${canViewReports ? `<button type="button" onclick="navigate('reception/reports')" class="${BTN_SECONDARY}"><i class="fa-solid fa-chart-column"></i><span>تقارير حركة الزوار</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
@@ -17989,6 +18213,7 @@
         }
 
         function viewReception(param = '') {
+            if (visitorArrivalIsCallScreenRoute(param)) return visitorArrivalCallScreenView();
             if (param === 'kiosk') return queueKioskView();
             if (param === 'queue') return queueAdminView();
             if (param === 'arrivals') return visitorArrivalBoardView();
@@ -41340,5 +41565,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a8a7d0fcb6ee84',t:'MTc5NzM3MTMzOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a8a7d0fcb6ee84',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a93556ad24ee80',t:'MTc5NzM3NzEzNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a93556ad24ee80',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
