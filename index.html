@@ -937,6 +937,7 @@
     <div id="modalHost" class="hidden"></div>
     <div id="rowMenu" class="hidden fixed z-[65] w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1"></div>
     <div id="toastHost" class="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:start-4 sm:w-96 z-[70] flex flex-col gap-2 pointer-events-none" aria-live="polite"></div>
+    <div id="visitorArrivalHomeNoticeHost" class="fixed inset-0 z-[58] pointer-events-none" aria-live="assertive"></div>
     <div id="paletteHost"></div>
     <input type="file" id="excelFileInput" class="hidden" accept=".xlsx,.xls,.csv" onchange="handleExcelImport(event)">
     <input type="file" id="custExcelFileInput" class="hidden" accept=".xlsx,.xls,.csv" onchange="handleCustExcelImport(event)">
@@ -1082,6 +1083,7 @@
                 ['reception.visitors.computer', 'شاشة قسم الكمبيوتر وإدخال رقم الطلبية'],
                 ['reception.visitors.cashier', 'شاشة قسم الخزينة وإتمام الشراء'],
                 ['reception.visitors.shipping', 'شاشة قسم النقل وإتمام التوصيل'],
+                ['reception.visitors.reports', 'تقارير حركة الزوار حسب القسم والموظف (ملخصات فقط)'],
                 ['reception.visitors.manage', 'إدارة كاملة لحركة الزوار وجميع الأقسام']
             ] },
             { title: 'الموارد البشرية والرواتب (HR)', items: [
@@ -2965,6 +2967,26 @@
                 document.body.classList.remove('customer-kiosk-on');
                 if (typeof queueKioskIdleStop === 'function') queueKioskIdleStop();
                 if (typeof queueKioskClearState === 'function') queueKioskClearState();
+                if (typeof visitorArrivalStop === 'function') visitorArrivalStop();
+                visitorArrivalItems = [];
+                visitorArrivalDay = '';
+                visitorArrivalTotal = 0;
+                visitorArrivalError = '';
+                visitorArrivalHomeNotices = [];
+                visitorArrivalHomeNoticeSig = '';
+                visitorArrivalHomeNoticeOpen = false;
+                visitorArrivalSeenEvents = new Set();
+                visitorArrivalSeenUid = '';
+                visitorArrivalSeenDay = '';
+                visitorArrivalHasBaseline = false;
+                visitorArrivalReports = null;
+                visitorArrivalReportsDay = '';
+                visitorArrivalReportsError = '';
+                visitorArrivalReportsLoading = false;
+                visitorArrivalReportsRequestId++;
+                clearTimeout(visitorArrivalHomeNoticeTimer);
+                visitorArrivalHomeNoticeTimer = null;
+                if (el('visitorArrivalHomeNoticeHost')) el('visitorArrivalHomeNoticeHost').innerHTML = '';
                 stopSync();
                 fbUser = null;
                 sessionUserId = null;
@@ -5283,7 +5305,9 @@
             }
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
-            if (!(name === 'reception' && ['arrivals', 'workflow'].includes(param)) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
+            const visitorQueueScreenActive = name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(param);
+            const visitorHomeMonitorActive = name === 'home' && typeof visitorArrivalHomeMonitorAllowed === 'function' && visitorArrivalHomeMonitorAllowed();
+            if (!(visitorQueueScreenActive || visitorHomeMonitorActive) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
             if (!(name === 'reception' && param === 'kiosk') && typeof queueKioskArrivalStatusStop === 'function') queueKioskArrivalStatusStop();
             if (document.body.classList.contains('customer-kiosk-on') && !(name === 'reception' && param === 'kiosk')) {
                 if (typeof queueKioskIdleStop === 'function') queueKioskIdleStop();
@@ -5296,7 +5320,7 @@
             }
             if (!ROUTES[name]) name = 'dashboard';
             if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
-            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals', 'workflow'].includes(param))) return navigate('reception/queue');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param))) return navigate('reception/queue');
             if (name === 'reception') {
                 const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
                 const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
@@ -5305,13 +5329,16 @@
                 if (!param && !canReceptionAdmin) {
                     if (canQueueAdmin) return navigate('reception/queue');
                     if (canKiosk) return navigate('reception/kiosk');
-                    if (canVisitorArrivals) return navigate(currentRepId() && !recCanVisitorViewAll() ? 'reception/arrivals' : 'reception/workflow');
+                    if (canVisitorArrivals) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : 'reception/reports');
                 }
-                if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
-                if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
-                if (param === 'arrivals' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : 'home');
-                if (param === 'workflow' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : 'home');
-                if (param && !['kiosk', 'queue', 'arrivals', 'workflow'].includes(param)) return navigate('reception');
+                if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/workspace' : 'home');
+                if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/workspace' : 'home');
+                if (param === 'arrivals' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
+                if (param === 'workflow' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
+                if (param === 'workspace' && (!canVisitorArrivals || !visitorArrivalCanLoadQueue())) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
+                if (param === 'reports' && !recCanVisitorReports()) return navigate(canVisitorArrivals ? 'reception/workspace' : 'home');
+                if (['arrivals', 'workflow'].includes(param) && !recCanVisitorManage()) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : recCanVisitorReports() ? 'reception/reports' : 'home');
+                if (param && !['kiosk', 'queue', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param)) return navigate('reception');
             }
             document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
             if (!canAccessRoute(name)) {
@@ -5392,6 +5419,7 @@
                 else App.Scene.stop();
             }
             closeRowMenu();
+            if (typeof visitorArrivalHomeNoticeRender === 'function') visitorArrivalHomeNoticeRender();
             toggleSidebar(false);
         }
 
@@ -14365,6 +14393,19 @@
         let visitorArrivalPushBusy = false;
         let visitorArrivalActionBusyId = '';
         let visitorArrivalWorkflowStage = '';
+        let visitorArrivalHomeNotices = [];
+        let visitorArrivalHomeNoticeTimer = null;
+        let visitorArrivalHomeNoticeSig = '';
+        let visitorArrivalHomeNoticeOpen = false;
+        let visitorArrivalSeenEvents = new Set();
+        let visitorArrivalSeenUid = '';
+        let visitorArrivalSeenDay = '';
+        let visitorArrivalHasBaseline = false;
+        let visitorArrivalReports = null;
+        let visitorArrivalReportsDay = '';
+        let visitorArrivalReportsLoading = false;
+        let visitorArrivalReportsError = '';
+        let visitorArrivalReportsRequestId = 0;
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
         const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
@@ -14375,10 +14416,11 @@
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
         const recCanVisitorManage = () => isSystemAdmin() || recCanQueueManage() || can('reception.visitors.manage');
-        const recCanVisitorViewAll = () => recCanVisitorManage() || can('reception.visitors.view');
+        const recCanVisitorViewAll = () => recCanVisitorManage() || (!currentRepId() && can('reception.visitors.view'));
+        const recCanVisitorReports = () => recCanVisitorManage() || can('reception.visitors.reports');
         const recCanVisitorStage = stage => stage === 'representative' ? !!currentRepId() : recCanVisitorManage() || can(`reception.visitors.${stage}`);
         const recCanVisitorAction = (action, stage) => recCanVisitorManage() || (stage === 'representative' && !!currentRepId()) || (recCanVisitorStage(stage) && can(`reception.visitors.${action}`));
-        const recCanUseVisitorArrivals = () => recCanVisitorViewAll() || !!currentRepId() || ['computer', 'cashier', 'shipping'].some(stage => can(`reception.visitors.${stage}`));
+        const recCanUseVisitorArrivals = () => recCanVisitorViewAll() || recCanVisitorReports() || !!currentRepId() || ['computer', 'cashier', 'shipping'].some(stage => can(`reception.visitors.${stage}`));
         const recCanVisitorRealtime = () => isSystemAdmin() || recCanQueueManage();
         const recCanOpenKiosk = () => isSystemAdmin() || can('reception.kiosk');
         // Kiosk-only accounts are pinned to the customer screen, even if they also have the legacy
@@ -14388,7 +14430,7 @@
             'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage',
             'reception.visitors.view', 'reception.visitors.claim', 'reception.visitors.complete',
             'reception.visitors.transfer', 'reception.visitors.computer', 'reception.visitors.cashier',
-            'reception.visitors.shipping', 'reception.visitors.manage'
+            'reception.visitors.shipping', 'reception.visitors.reports', 'reception.visitors.manage'
         ].some(can);
         const recIsQueueOnly = () => !isSystemAdmin() && recCanQueueManage() && !recCanView();
         const recOwnRepOnly   = () => !isSystemAdmin() && !recCanViewAll() && can('reception.ownRep');
@@ -16792,7 +16834,7 @@
 
         function visitorArrivalCanClaimItem(item) {
             if (!item || item.status !== 'waiting') return false;
-            if (recCanVisitorManage() && item.stage !== 'representative') return true;
+            if (recCanVisitorManage()) return true;
             if (item.stage === 'representative') return !!currentRepId();
             return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.claim'));
         }
@@ -16875,12 +16917,265 @@
             if (board) board.innerHTML = visitorArrivalBoardHtml();
             const workflow = el('visitorArrivalWorkflow');
             if (workflow) workflow.innerHTML = visitorArrivalWorkflowHtml();
+            const homeDesk = el('visitorArrivalHomeDesk');
+            if (homeDesk) homeDesk.innerHTML = visitorArrivalHomeDeskHtml();
+            visitorArrivalHomeNoticeRender();
         }
 
         function visitorArrivalAccessibleStages() {
             const all = ['representative', 'computer', 'cashier', 'shipping'];
             if (recCanVisitorViewAll()) return all;
             return all.filter(stage => recCanVisitorStage(stage));
+        }
+
+        function visitorArrivalCanLoadQueue() {
+            return recCanVisitorManage() || recCanVisitorViewAll() || !!currentRepId()
+                || ['computer', 'cashier', 'shipping'].some(stage => can(`reception.visitors.${stage}`));
+        }
+        function visitorArrivalHomeMonitorAllowed() {
+            return !recIsQueueOnly() && visitorArrivalCanLoadQueue();
+        }
+        function visitorArrivalHomeProfile() {
+            if (isSystemAdmin() || recIsQueueOnly() || !recCanUseVisitorArrivals()) return null;
+            if (!visitorArrivalCanLoadQueue()) return recCanVisitorReports() ? { kind: 'reports', stages: [] } : null;
+            const stages = visitorArrivalAccessibleStages();
+            if (recCanVisitorManage() || recCanVisitorViewAll()) return { kind: 'manager', stages: ['representative', 'computer', 'cashier', 'shipping'] };
+            if (currentRepId()) return { kind: 'representative', stages, extraStages: stages.filter(stage => stage !== 'representative') };
+            if (stages.length) return { kind: stages.length > 1 ? 'multi' : 'stage', stages };
+            return recCanVisitorReports() ? { kind: 'reports', stages: [] } : null;
+        }
+        function visitorArrivalWorkspaceTitle(profile = visitorArrivalHomeProfile()) {
+            if (!profile) return 'حركة زوار المعرض';
+            if (profile.kind === 'representative') return 'شغل المندوب';
+            if (profile.kind === 'reports') return 'تقارير حركة الزوار';
+            if (profile.kind === 'stage' && profile.stages.length === 1) return `شاشة ${visitorArrivalStageLabel(profile.stages[0])}`;
+            if (profile.kind === 'manager') return 'متابعة حركة الزوار';
+            return 'شاشات الأقسام المسموحة';
+        }
+
+        function visitorArrivalEventKey(item) {
+            return `${visitorArrivalDay || ''}/${item.id}/${item.stage}/${item.status}/${item.lastMovementAt || item.arrivedAt || ''}`;
+        }
+        function visitorArrivalHomeNotifyEligible(item) {
+            if (!item || item.status !== 'waiting') return false;
+            if (recCanVisitorManage() || (recCanVisitorViewAll() && !currentRepId())) return true;
+            if (currentRepId() && item.assignedRepId === currentRepId()) return true;
+            if (currentRepId() && item.stage === 'representative' && !item.assignedRepId) return true;
+            return item.stage !== 'representative' && visitorArrivalAccessibleStages().includes(item.stage);
+        }
+        function visitorArrivalObserveItems(items) {
+            const uid = (fbUser && fbUser.uid) || sessionUserId || '';
+            if (uid !== visitorArrivalSeenUid || visitorArrivalSeenDay !== visitorArrivalDay) {
+                visitorArrivalSeenUid = uid;
+                visitorArrivalSeenDay = visitorArrivalDay;
+                visitorArrivalSeenEvents = new Set();
+                visitorArrivalHasBaseline = false;
+                visitorArrivalHomeNotices = [];
+                visitorArrivalHomeNoticeSig = '';
+                visitorArrivalHomeNoticeOpen = false;
+                clearTimeout(visitorArrivalHomeNoticeTimer);
+                visitorArrivalHomeNoticeTimer = null;
+            }
+            const rows = Array.isArray(items) ? items : [];
+            if (!visitorArrivalHasBaseline) {
+                rows.forEach(item => visitorArrivalSeenEvents.add(visitorArrivalEventKey(item)));
+                visitorArrivalHasBaseline = true;
+                const stillWaiting = rows.filter(visitorArrivalHomeNotifyEligible).map(item => ({
+                    ...item, noticeKey: visitorArrivalEventKey(item), noticedAt: Date.now()
+                }));
+                if (visitorArrivalNoticeSurfaceAllowed() && stillWaiting.length) visitorArrivalHomeNotify(stillWaiting, true);
+                else visitorArrivalHomeNoticeRender();
+                return;
+            }
+            const fresh = [];
+            rows.forEach(item => {
+                const key = visitorArrivalEventKey(item);
+                if (!visitorArrivalSeenEvents.has(key) && visitorArrivalHomeNotifyEligible(item)) fresh.push({ ...item, noticeKey: key, noticedAt: Date.now() });
+                visitorArrivalSeenEvents.add(key);
+            });
+            while (visitorArrivalSeenEvents.size > 1600) visitorArrivalSeenEvents.delete(visitorArrivalSeenEvents.values().next().value);
+            const currentWaiting = new Map(rows.filter(item => item.status === 'waiting').map(item => [item.id, visitorArrivalEventKey(item)]));
+            visitorArrivalHomeNotices = visitorArrivalHomeNotices.filter(notice => currentWaiting.get(notice.id) === notice.noticeKey);
+            if (!visitorArrivalHomeNotices.length) visitorArrivalHomeNoticeOpen = false;
+            if (fresh.length) visitorArrivalHomeNotify(fresh);
+            else visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeNotify(items, silent = false) {
+            const byKey = new Map(visitorArrivalHomeNotices.map(item => [item.noticeKey, item]));
+            items.forEach(item => byKey.set(item.noticeKey, { ...item, dismissed: false }));
+            visitorArrivalHomeNotices = [...byKey.values()].sort((a, b) => a.noticedAt - b.noticedAt).slice(-50);
+            visitorArrivalHomeNoticeOpen = true;
+            if (!silent && homeCfg.soundOn) homeBeep();
+            if (!silent && homeCfg.vibrateOn && navigator.vibrate) { try { navigator.vibrate([140, 70, 140]); } catch (_) {} }
+            clearTimeout(visitorArrivalHomeNoticeTimer);
+            visitorArrivalHomeNoticeTimer = null;
+            visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeDismiss(arrivalId) {
+            visitorArrivalHomeNotices = visitorArrivalHomeNotices.map(item => item.id === String(arrivalId) ? { ...item, dismissed: true } : item);
+            if (!visitorArrivalHomeNotices.some(item => !item.dismissed)) visitorArrivalHomeNoticeOpen = false;
+            visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeDismissAll() {
+            visitorArrivalHomeNotices = visitorArrivalHomeNotices.map(item => ({ ...item, dismissed: true }));
+            visitorArrivalHomeNoticeOpen = false;
+            clearTimeout(visitorArrivalHomeNoticeTimer);
+            visitorArrivalHomeNoticeTimer = null;
+            visitorArrivalHomeNoticeSig = '';
+            visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeReopenNotices() {
+            visitorArrivalHomeNotices = visitorArrivalHomeNotices.map(item => ({ ...item, dismissed: false }));
+            visitorArrivalHomeNoticeOpen = visitorArrivalHomeNotices.length > 0;
+            clearTimeout(visitorArrivalHomeNoticeTimer);
+            visitorArrivalHomeNoticeTimer = null;
+            visitorArrivalHomeNoticeSig = '';
+            visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeClaim(arrivalId) {
+            const item = visitorArrivalItems.find(row => row.id === String(arrivalId));
+            if (!item || !visitorArrivalCanClaimItem(item)) return toast('تم استلام الزائر بالفعل أو لا توجد صلاحية لهذا القسم.', 'error', null, 5000);
+            visitorArrivalHomeDismiss(arrivalId);
+            return visitorArrivalClaim(arrivalId);
+        }
+        function visitorArrivalNoticeSurfaceAllowed() {
+            const route = parseRoute();
+            const homeSurface = route.name === 'home' && visitorArrivalHomeMonitorAllowed();
+            const visitorSurface = route.name === 'reception'
+                && ['arrivals', 'workflow', 'workspace'].includes(route.param)
+                && visitorArrivalCanLoadQueue();
+            return homeSurface || visitorSurface;
+        }
+        function visitorArrivalHomeNoticeRender() {
+            const host = el('visitorArrivalHomeNoticeHost');
+            if (!host) return;
+            if (!visitorArrivalHomeNotices.length) visitorArrivalHomeNoticeOpen = false;
+            if (!visitorArrivalNoticeSurfaceAllowed() || !visitorArrivalHomeNotices.length) {
+                if (host.innerHTML) host.innerHTML = '';
+                visitorArrivalHomeNoticeSig = '';
+                if (!visitorArrivalHomeNotices.length) { clearTimeout(visitorArrivalHomeNoticeTimer); visitorArrivalHomeNoticeTimer = null; }
+                return;
+            }
+            const notices = visitorArrivalHomeNotices.filter(item => !item.dismissed).slice(-4).reverse();
+            const showPopup = visitorArrivalHomeNoticeOpen && notices.length > 0;
+            const noticeSig = `${showPopup ? 'open' : 'closed'}|${visitorArrivalHomeNotices.length}|${notices.map(item => item.noticeKey).join('|')}`;
+            if (noticeSig === visitorArrivalHomeNoticeSig && host.innerHTML) return;
+            visitorArrivalHomeNoticeSig = noticeSig;
+            const popup = showPopup ? `<section class="fixed inset-x-3 top-3 mx-auto w-full max-w-2xl pointer-events-auto rounded-2xl border border-cyan-200 bg-white/95 shadow-2xl backdrop-blur-md overflow-hidden" role="alert" aria-live="assertive">
+                <div class="flex items-center justify-between gap-3 px-4 py-3 bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white"><div class="min-w-0"><b class="block text-sm sm:text-base"><i class="fa-solid fa-bell-concierge me-1.5 text-cyan-200"></i>وصل زائر جديد</b><span class="text-[11px] text-slate-300">${notices.length > 1 ? `${notices.length} وصولات جديدة تنتظر المتابعة` : 'تم تسجيل رقم دخول جديد في الاستقبال'}</span></div><button type="button" onclick="visitorArrivalHomeDismissAll()" aria-label="إغلاق التنبيه" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20"><i class="fa-solid fa-xmark"></i></button></div>
+                <div class="divide-y divide-slate-100">${notices.map(item => {
+                    const canClaim = visitorArrivalCanClaimItem(item);
+                    return `<article class="p-3 sm:p-4 flex flex-wrap items-center gap-3"><div class="w-11 h-11 rounded-xl bg-cyan-50 text-cyan-800 flex items-center justify-center font-black text-lg shrink-0" dir="ltr">${esc(item.entryNo)}</div><div class="min-w-0 flex-1"><b class="block text-sm text-slate-900">${esc(visitorArrivalStageLabel(item.stage))} · ${item.phoneLast3 ? `آخر 3 أرقام ••• ${esc(item.phoneLast3)}` : 'زائر جديد'}</b><span class="text-[11px] text-slate-500">${esc(queueAdminTime(item.arrivedAt))} · ${item.assignedRepName ? `المندوب ${esc(item.assignedRepName)}` : 'بانتظار الاستلام'}</span></div><div class="flex items-center gap-2"><button type="button" onclick="${canClaim ? `visitorArrivalHomeClaim('${esc(item.id)}')` : "navigate('reception/workspace')"}" class="px-3 py-2 rounded-xl ${canClaim ? 'bg-brand-600 hover:bg-brand-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-xs font-black">${canClaim ? 'استلام الآن' : 'فتح شاشة العمل'}</button><button type="button" onclick="visitorArrivalHomeDismiss('${esc(item.id)}')" aria-label="إخفاء" class="w-9 h-9 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></div></article>`;
+                }).join('')}</div>
+                <div class="px-4 py-2 border-t border-slate-100 flex justify-between items-center gap-2"><span class="text-[10px] text-slate-500"><i class="fa-solid fa-shield-halved me-1"></i>المعروض رقم الدخول وآخر 3 أرقام فقط</span><button type="button" onclick="navigate('reception/workspace')" class="text-xs text-cyan-800 font-black hover:underline">فتح قائمة العمل <i class="fa-solid fa-arrow-left ms-1"></i></button></div>
+            </section>` : '';
+            const pendingCount = Math.max(visitorArrivalHomeNotices.length, visitorArrivalItems.filter(visitorArrivalHomeNotifyEligible).length);
+            const persistent = !showPopup && pendingCount > 0 ? `<button type="button" onclick="visitorArrivalHomeReopenNotices()" class="fixed bottom-4 start-4 pointer-events-auto inline-flex items-center gap-2 rounded-2xl bg-slate-950 text-white px-4 py-3 shadow-2xl border border-cyan-300/40 hover:bg-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-300" aria-label="فتح الوصولات الجديدة"><span class="relative"><i class="fa-solid fa-bell-concierge text-cyan-200"></i><b class="absolute -top-3 -end-3 min-w-5 h-5 rounded-full bg-rose-600 text-[10px] flex items-center justify-center px-1">${pendingCount}</b></span><span class="text-xs font-black">وصولات جديدة تنتظر المتابعة</span><i class="fa-solid fa-chevron-up text-[10px]"></i></button>` : '';
+            host.innerHTML = `${popup}${persistent}`;
+            if (showPopup && !visitorArrivalHomeNoticeTimer) visitorArrivalHomeNoticeTimer = setTimeout(() => {
+                visitorArrivalHomeNotices = visitorArrivalHomeNotices.map(item => ({ ...item, dismissed: true }));
+                visitorArrivalHomeNoticeOpen = false;
+                visitorArrivalHomeNoticeTimer = null;
+                visitorArrivalHomeNoticeSig = '';
+                visitorArrivalHomeNoticeRender();
+            }, 18000);
+        }
+
+        function visitorArrivalHomeItemCard(item) {
+            const action = visitorArrivalCanClaimItem(item)
+                ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black"><i class="fa-solid fa-hand me-1"></i>استلام</button>`
+                : visitorArrivalCanProcessItem(item)
+                    ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"><i class="fa-solid fa-arrow-left me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : 'متابعة الإجراء'}</button>`
+                    : `<span class="text-[11px] text-slate-400">${item.status === 'claimed' ? 'قيد الخدمة لدى الموظف' : 'متابعة فقط'}</span>`;
+            const employee = item.currentStageAssigneeName || item.assignedRepName || '';
+            const order = item.orderNo ? `طلبية <b dir="ltr">${esc(item.orderNo)}</b>` : (item.outcome === 'order' ? 'طلبية قيد الإدخال' : 'لا يوجد رقم طلبية بعد');
+            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div class="flex items-center gap-3"><span class="w-12 h-12 rounded-xl bg-cyan-50 text-cyan-900 flex items-center justify-center text-lg font-black" dir="ltr">${esc(item.entryNo)}</span><div><div class="flex flex-wrap items-center gap-2"><b class="text-slate-900">${esc(visitorArrivalStageLabel(item.stage))}</b>${visitorArrivalStatus(item)}</div><div class="text-[11px] text-slate-500 mt-1">${esc(queueAdminTime(item.arrivedAt))} · ${item.phoneLast3 ? `••• ${esc(item.phoneLast3)}` : 'الهاتف غير معروض'}</div></div></div><div class="text-xs text-slate-600">${employee ? `الموظف: <b>${esc(employee)}</b>` : 'بانتظار الاستلام'}${item.currentStageWindow ? `<div class="text-cyan-800 font-black mt-1">${esc(item.currentStageWindow)}</div>` : ''}</div></div><div class="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-slate-100"><div class="text-xs text-slate-600">${order}${item.deliveryRequired ? ' · <b class="text-orange-700">يحتاج توصيل</b>' : ''}<div class="text-[10px] text-slate-500 mt-1">${visitorArrivalHistorySummary(item)}</div></div>${action}</div></article>`;
+        }
+
+        function visitorArrivalHomeDeskHtml(profile = visitorArrivalHomeProfile()) {
+            if (!profile) return '';
+            if (profile.kind === 'reports') return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-violet-950 via-indigo-900 to-cyan-900 text-white p-5 sm:p-7 shadow-xl"><span class="text-xs font-black text-violet-200">VISITOR OPERATIONS REPORTS</span><h1 class="text-2xl sm:text-3xl font-black mt-1">تقارير حركة الزوار</h1><p class="text-sm text-indigo-100 mt-2">ملخصات حسب القسم والموظف دون عرض سجلات العملاء أو أرقام هواتفهم.</p></section><div id="visitorArrivalReportsHost">${visitorArrivalReportsHtml()}</div></div>`;
+            if (profile.kind === 'manager') return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-slate-950 via-slate-800 to-cyan-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap justify-between gap-3"><div><span class="text-xs font-black text-cyan-200">VISITOR OPERATIONS</span><h1 class="text-2xl sm:text-3xl font-black mt-1">مركز متابعة حركة العملاء</h1><p class="text-sm text-slate-300 mt-2">متابعة الاستقبال والكمبيوتر والخزينة والنقل من لوحة واحدة حسب صلاحيات الإدارة.</p></div><div class="text-xs font-black text-white/90"><i class="fa-solid fa-circle text-emerald-300 me-1 text-[8px]"></i>${visitorArrivalLiveMode === 'live' ? 'اتصال مباشر' : 'تحديث تلقائي'}</div></div></section>${recCanVisitorReports() ? `<div class="flex justify-end">${btn("navigate('reception/reports')", 'تقارير الأقسام والموظفين', 'fa-chart-column', BTN_SECONDARY)}</div>` : ''}<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div></div>`;
+            if (profile.kind === 'representative') {
+                const repId = currentRepId();
+                const available = visitorArrivalItems.filter(item => item.stage === 'representative' && item.status === 'waiting' && !item.assignedRepId);
+                const myActive = visitorArrivalItems.filter(item => item.assignedRepId === repId && item.status !== 'completed');
+                const myDone = visitorArrivalItems.filter(item => item.assignedRepId === repId && item.status === 'completed');
+                const myFollowUp = myActive.filter(item => item.stage !== 'representative');
+                const extraStageItems = visitorArrivalItems.filter(item => (profile.extraStages || []).includes(item.stage) && item.status !== 'completed');
+                const connection = visitorArrivalError ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">${esc(visitorArrivalError)}</div>` : '';
+                return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap justify-between gap-3"><div><span class="text-xs font-black text-cyan-200">REPRESENTATIVE WORKSPACE</span><h1 class="text-2xl sm:text-3xl font-black mt-1">أهلاً ${esc(currentUser()?.name || 'بك')} — شغل المندوب</h1><p class="text-sm text-slate-300 mt-2">تظهر لك الوصولات الجديدة قبل استلامها، وبعد الاستلام تتابع زوارك أنت فقط حتى إغلاق الزيارة.</p></div><div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black"><i class="fa-solid fa-window-maximize me-1 text-cyan-200"></i>${currentUser()?.visitorWindow ? `شباك ${esc(currentUser().visitorWindow)}` : 'مندوب مرتبط'}</div></div></section>${visitorArrivalPushPanelHtml()}${recCanVisitorReports() ? `<div class="flex justify-end">${btn("navigate('reception/reports')", 'تقارير الأقسام والموظفين', 'fa-chart-column', BTN_SECONDARY)}</div>` : ''}${connection}<div class="grid grid-cols-2 xl:grid-cols-4 gap-3"><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs font-bold text-amber-800">وصولات جديدة تنتظر مندوبًا</span><b class="block text-2xl font-black text-amber-800 mt-1">${available.length}</b></div><div class="rounded-2xl bg-white border border-cyan-200 p-4"><span class="text-xs font-bold text-cyan-800">زياراتك قيد المتابعة</span><b class="block text-2xl font-black text-cyan-800 mt-1">${myActive.length}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs font-bold text-sky-800">تحتاج متابعة في قسم آخر</span><b class="block text-2xl font-black text-sky-800 mt-1">${myFollowUp.length}</b></div><div class="rounded-2xl bg-white border border-emerald-200 p-4"><span class="text-xs font-bold text-emerald-800">زياراتك المكتملة اليوم</span><b class="block text-2xl font-black text-emerald-800 mt-1">${myDone.length}</b></div></div><section class="space-y-3"><div class="flex items-center justify-between gap-2"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-bell text-amber-600 me-1"></i>وصولات جديدة للاستلام</h2><span class="text-xs text-slate-500">تُحدّث تلقائيًا</span></div>${available.length ? available.map(visitorArrivalHomeItemCard).join('') : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-center text-slate-500"><i class="fa-solid fa-mug-hot text-2xl text-slate-300"></i><b class="block mt-2">لا توجد وصولات جديدة الآن</b><span class="text-xs">عند تسجيل زائر في الاستقبال ستظهر نافذة تنبيه هنا.</span></div>`}</section>${myActive.length ? `<section class="space-y-3"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-route text-cyan-700 me-1"></i>متابعة زوارك</h2>${myActive.map(visitorArrivalHomeItemCard).join('')}</section>` : ''}${(profile.extraStages || []).length ? `<section class="space-y-3"><div class="flex items-center justify-between gap-2"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-layer-group text-violet-700 me-1"></i>صلاحيات الأقسام الإضافية</h2><span class="text-xs text-slate-500">${(profile.extraStages || []).map(visitorArrivalStageLabel).join(' · ')}</span></div>${extraStageItems.length ? extraStageItems.map(visitorArrivalHomeItemCard).join('') : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center text-xs text-slate-500">لا توجد حركات في الأقسام الإضافية المصرح بها.</div>`}</section>` : ''}${myDone.length ? `<details class="rounded-2xl border border-slate-200 bg-white"><summary class="cursor-pointer p-4 font-bold text-sm text-slate-700">زياراتك المكتملة اليوم (${myDone.length})</summary><div class="p-4 pt-0 space-y-2">${myDone.slice(0, 10).map(item => `<div class="flex justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs"><b>رقم الدخول ${esc(item.entryNo)}</b><span>${esc(visitorArrivalStatus(item))}</span></div>`).join('')}</div></details>` : ''}<p class="text-center text-[11px] text-slate-500"><i class="fa-solid fa-shield-halved me-1"></i>بعد استلام الزائر، لا تظهر بياناته لمندوب آخر. الهاتف الكامل غير متاح.</p></div>`;
+            }
+            const stages = profile.stages || [];
+            if (profile.kind === 'multi') return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white p-5 sm:p-7 shadow-xl"><span class="text-xs font-black text-cyan-200">DEPARTMENT WORKSPACE</span><h1 class="text-2xl sm:text-3xl font-black mt-1">${esc(visitorArrivalWorkspaceTitle(profile))}</h1><p class="text-sm text-slate-300 mt-2">تظهر فقط الأقسام التي فُعّلت لهذا الحساب.</p></section>${recCanVisitorReports() ? `<div class="flex justify-end">${btn("navigate('reception/reports')", 'تقارير الأقسام والموظفين', 'fa-chart-column', BTN_SECONDARY)}</div>` : ''}<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div></div>`;
+            const stage = stages[0];
+            const rows = visitorArrivalItems.filter(item => item.stage === stage && item.status !== 'completed');
+            const waiting = rows.filter(item => item.status === 'waiting').length;
+            const claimed = rows.filter(item => item.status === 'claimed').length;
+            const currentWindow = currentUser()?.visitorWindow ? `شباك ${esc(currentUser().visitorWindow)}` : 'لا يوجد شباك ثابت';
+            return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap justify-between gap-3"><div><span class="text-xs font-black text-cyan-200">DEPARTMENT WORKSPACE</span><h1 class="text-2xl sm:text-3xl font-black mt-1">${esc(visitorArrivalWorkspaceTitle(profile))}</h1><p class="text-sm text-slate-300 mt-2">قائمة عمل خاصة بالمرحلة المسموحة لهذا الحساب، مع استلام ذري وسجل حركة.</p></div><div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black"><i class="fa-solid fa-window-maximize me-1 text-cyan-200"></i>${currentWindow}</div></div></section>${recCanVisitorReports() ? `<div class="flex justify-end">${btn("navigate('reception/reports')", 'تقارير الأقسام والموظفين', 'fa-chart-column', BTN_SECONDARY)}</div>` : ''}${visitorArrivalError ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">${esc(visitorArrivalError)}</div>` : ''}<div class="grid grid-cols-2 gap-3"><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs font-bold text-amber-800">بانتظار الاستلام</span><b class="block text-2xl font-black text-amber-800 mt-1">${waiting}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs font-bold text-sky-800">قيد الخدمة</span><b class="block text-2xl font-black text-sky-800 mt-1">${claimed}</b></div></div><div class="space-y-3">${visitorArrivalLoading && !rows.length ? '<div class="rounded-2xl bg-white border p-10 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل شاشة القسم…</div>' : rows.length ? rows.map(visitorArrivalHomeItemCard).join('') : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500"><i class="fa-solid fa-inbox text-3xl text-slate-300"></i><b class="block mt-3">لا يوجد عملاء ينتظرون في ${esc(visitorArrivalStageLabel(stage))}</b><span class="text-xs">تتحدث القائمة تلقائيًا عند انتقال زائر إلى هذا القسم.</span></div>`}</div><p class="text-center text-[11px] text-slate-500"><i class="fa-solid fa-lock me-1"></i>هذا الحساب يرى بيانات المرحلة المصرح بها فقط.</p></div>`;
+        }
+
+        function visitorArrivalAlertSettingsHtml() {
+            return `<details class="rounded-2xl border border-slate-200 bg-white/90 shadow-sm"><summary class="cursor-pointer px-4 py-3 text-xs font-black text-slate-700"><i class="fa-solid fa-bell me-1 text-cyan-700"></i>إعدادات تنبيه الوصول</summary><div class="px-4 pb-4 flex flex-wrap gap-x-5 gap-y-3 text-sm"><label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" class="w-4 h-4 accent-cyan-700" ${homeCfg.soundOn ? 'checked' : ''} onchange="homeSet('soundOn', this.checked)"> صوت قصير عند الوصول</label><label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" class="w-4 h-4 accent-cyan-700" ${homeCfg.vibrateOn ? 'checked' : ''} onchange="homeSet('vibrateOn', this.checked)"> اهتزاز على الأجهزة المدعومة</label><span class="text-[11px] text-slate-500">الإعدادات محفوظة على هذا الجهاز فقط.</span></div></details>`;
+        }
+
+        function visitorArrivalHomeView(profile) {
+            return {
+                title: visitorArrivalWorkspaceTitle(profile),
+                actions: `<div class="flex flex-wrap gap-2">${profile.kind !== 'reports' && recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${profile.kind !== 'reports' ? btn("navigate('reception/workspace')", 'شاشة العمل', 'fa-briefcase', BTN_PRIMARY) : ''}</div>`,
+                html: `<div id="visitorArrivalHomeDesk">${visitorArrivalHomeDeskHtml(profile)}</div>${profile.kind !== 'reports' ? visitorArrivalAlertSettingsHtml() : ''}`,
+                after: profile.kind === 'reports' ? () => visitorArrivalReportsLoad() : visitorArrivalStart
+            };
+        }
+
+        function visitorArrivalReportsView() {
+            return {
+                title: 'تقارير حركة الزوار',
+                actions: `<div class="flex flex-wrap gap-2">${btn("navigate('home')", 'لوحة عملي', 'fa-house', BTN_SECONDARY)}${visitorArrivalCanLoadQueue() ? btn("navigate('reception/workspace')", 'حركة الزوار', 'fa-route', BTN_PRIMARY) : ''}</div>`,
+                html: `<div id="visitorArrivalReportsHost">${visitorArrivalReportsHtml()}</div>`,
+                after: () => visitorArrivalReportsLoad()
+            };
+        }
+        function visitorArrivalReportsHtml() {
+            const report = visitorArrivalReports;
+            const day = visitorArrivalReportsDay || todayISO();
+            const stageLabels = ['representative', 'computer', 'cashier', 'shipping', 'closed'];
+            const stageRows = report ? report.byStage.filter(row => stageLabels.includes(row.stage)).map(row => `<tr class="border-t border-slate-100"><td class="px-3 py-3 font-bold">${esc(visitorArrivalStageLabel(row.stage))}</td><td class="px-3 py-3 text-center">${row.arrivals || 0}</td><td class="px-3 py-3 text-center">${row.current}</td><td class="px-3 py-3 text-center text-amber-800">${row.waiting}</td><td class="px-3 py-3 text-center text-sky-800">${row.inService ?? row.claimed}</td><td class="px-3 py-3 text-center">${row.claims}</td><td class="px-3 py-3 text-center">${row.transfers}</td><td class="px-3 py-3 text-center text-emerald-800">${row.completions}</td><td class="px-3 py-3 text-center text-rose-800">${row.noPurchase}</td></tr>`).join('') : '';
+            const employeeRows = report ? report.byEmployee.map(row => `<tr class="border-t border-slate-100"><td class="px-3 py-3 font-bold">${esc(row.name)}</td><td class="px-3 py-3">${esc(visitorArrivalStageLabel(row.stage))}</td><td class="px-3 py-3 text-center">${row.arrivals || 0}</td><td class="px-3 py-3 text-center text-amber-800">${row.waiting || 0}</td><td class="px-3 py-3 text-center text-sky-800">${row.inService || 0}</td><td class="px-3 py-3 text-center">${row.claims}</td><td class="px-3 py-3 text-center">${row.transfers}</td><td class="px-3 py-3 text-center text-emerald-800">${row.completions}</td><td class="px-3 py-3 text-center text-rose-800">${row.noPurchase}</td><td class="px-3 py-3 text-center">${row.actions}</td></tr>`).join('') : '';
+            return `<div class="space-y-4"><section class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-end justify-between gap-3"><div><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-chart-line text-violet-700 me-1"></i>ملخص حركة الأقسام والموظفين</h2><p class="text-xs text-slate-500 mt-1">التقرير مجمّع ولا يحتوي رقم دخول أو هاتف أو معرّف زائر.</p></div><label class="text-xs font-bold text-slate-600">تاريخ التقرير<input id="visitorArrivalReportsDay" type="date" max="${esc(todayISO())}" value="${esc(day)}" onchange="visitorArrivalReportsLoad(this.value)" class="${INPUT_CLS} mt-1"></label></div></section>${visitorArrivalReportsLoading ? '<div class="rounded-2xl bg-white border p-8 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ إعداد التقرير…</div>' : visitorArrivalReportsError ? `<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">${esc(visitorArrivalReportsError)}</div>` : report ? `<div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"><div class="rounded-2xl bg-white border p-4"><span class="text-xs text-slate-500">إجمالي الوصول</span><b class="block text-2xl font-black mt-1">${report.total}</b></div><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs text-amber-800">بانتظار الخدمة</span><b class="block text-2xl font-black text-amber-800 mt-1">${report.waiting}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs text-sky-800">قيد الخدمة</span><b class="block text-2xl font-black text-sky-800 mt-1">${report.inService}</b></div><div class="rounded-2xl bg-white border border-emerald-200 p-4"><span class="text-xs text-emerald-800">تم الشراء</span><b class="block text-2xl font-black text-emerald-800 mt-1">${report.purchased}</b></div><div class="rounded-2xl bg-white border border-rose-200 p-4"><span class="text-xs text-rose-800">لم يشترِ</span><b class="block text-2xl font-black text-rose-800 mt-1">${report.noPurchase}</b></div><div class="rounded-2xl bg-white border border-violet-200 p-4"><span class="text-xs text-violet-800">معدل التحويل</span><b class="block text-2xl font-black text-violet-800 mt-1">${report.conversionPercent}%</b></div></div><section class="rounded-2xl border border-slate-200 bg-white overflow-hidden"><h3 class="p-4 font-black text-slate-900">الأداء حسب القسم · ${esc(report.day)}</h3><div class="overflow-x-auto"><table class="min-w-full text-sm"><thead class="bg-slate-50 text-slate-600 text-xs"><tr><th class="px-3 py-3 text-start">القسم</th><th class="px-3 py-3">وصول</th><th class="px-3 py-3">حاليًا</th><th class="px-3 py-3">انتظار</th><th class="px-3 py-3">قيد الخدمة</th><th class="px-3 py-3">استلام</th><th class="px-3 py-3">تحويل</th><th class="px-3 py-3">إتمام</th><th class="px-3 py-3">لم يشترِ</th></tr></thead><tbody>${stageRows || '<tr><td colspan="9" class="p-6 text-center text-slate-400">لا توجد بيانات</td></tr>'}</tbody></table></div></section><section class="rounded-2xl border border-slate-200 bg-white overflow-hidden"><h3 class="p-4 font-black text-slate-900">الأداء حسب الموظف والقسم</h3><div class="overflow-x-auto"><table class="min-w-full text-sm"><thead class="bg-slate-50 text-slate-600 text-xs"><tr><th class="px-3 py-3 text-start">الموظف</th><th class="px-3 py-3 text-start">القسم</th><th class="px-3 py-3">وصول</th><th class="px-3 py-3">انتظار</th><th class="px-3 py-3">قيد الخدمة</th><th class="px-3 py-3">استلام</th><th class="px-3 py-3">تحويل</th><th class="px-3 py-3">إتمام</th><th class="px-3 py-3">لم يشترِ</th><th class="px-3 py-3">إجمالي الحركات</th></tr></thead><tbody>${employeeRows || '<tr><td colspan="10" class="p-6 text-center text-slate-400">لا توجد حركات مسجلة لهذا اليوم</td></tr>'}</tbody></table></div></section>` : ''}</div>`;
+        }
+        function visitorArrivalReportsLoad(day = '') {
+            const input = el('visitorArrivalReportsDay');
+            const selectedDay = String(day || (input && input.value) || visitorArrivalReportsDay || todayISO());
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(selectedDay)) return Promise.resolve(false);
+            visitorArrivalReportsDay = selectedDay;
+            visitorArrivalReportsLoading = true;
+            visitorArrivalReportsError = '';
+            const requestId = ++visitorArrivalReportsRequestId;
+            const host = el('visitorArrivalReportsHost');
+            if (host) host.innerHTML = visitorArrivalReportsHtml();
+            return queueCall('getVisitorArrivalReports', { day: selectedDay }).then(data => {
+                if (requestId !== visitorArrivalReportsRequestId) return false;
+                visitorArrivalReports = data && data.report && data.report.day === selectedDay ? data.report : null;
+                if (!visitorArrivalReports) throw new Error('استجابة التقرير غير مكتملة.');
+                visitorArrivalReportsLoading = false;
+                visitorArrivalReportsError = '';
+                const updatedHost = el('visitorArrivalReportsHost');
+                if (updatedHost) updatedHost.innerHTML = visitorArrivalReportsHtml();
+                const homeDesk = el('visitorArrivalHomeDesk');
+                if (homeDesk && visitorArrivalHomeProfile()?.kind === 'reports') homeDesk.innerHTML = visitorArrivalHomeDeskHtml();
+                return true;
+            }).catch(err => {
+                if (requestId !== visitorArrivalReportsRequestId) return false;
+                visitorArrivalReportsLoading = false;
+                visitorArrivalReportsError = queueFunctionErrorMessage(err, 'تعذر تحميل التقرير.');
+                const updatedHost = el('visitorArrivalReportsHost');
+                if (updatedHost) updatedHost.innerHTML = visitorArrivalReportsHtml();
+                const homeDesk = el('visitorArrivalHomeDesk');
+                if (homeDesk && visitorArrivalHomeProfile()?.kind === 'reports') homeDesk.innerHTML = visitorArrivalHomeDeskHtml();
+                return false;
+            });
         }
 
         function visitorArrivalWorkflowSetStage(stage) {
@@ -16922,11 +17217,21 @@
             return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-slate-950 via-slate-800 to-cyan-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-start justify-between gap-4"><div><span class="text-xs font-black text-cyan-200">SHOWROOM CUSTOMER FLOW</span><h1 class="text-2xl sm:text-3xl font-black mt-1">شاشات حركة العملاء</h1><p class="text-sm text-slate-300 mt-2">رقم العميل والمندوب والطلبية والتوصيل والحركات المسجلة تظهر حسب صلاحية القسم.</p></div><div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black"><i class="fa-solid fa-window-maximize me-1 text-cyan-200"></i>${currentWindow}</div></div></section>${error}<div class="flex flex-wrap gap-2">${tabs}</div><div class="grid grid-cols-2 gap-3"><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs font-bold text-amber-700">بانتظار الاستلام في ${visitorArrivalStageLabel(stage)}</span><b class="block text-2xl font-black text-amber-700 mt-1">${waiting}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs font-bold text-sky-700">قيد الخدمة في ${visitorArrivalStageLabel(stage)}</span><b class="block text-2xl font-black text-sky-700 mt-1">${inService}</b></div></div><div class="space-y-3">${rows || empty}</div><p class="text-center text-[11px] text-slate-500"><i class="fa-solid fa-lock me-1"></i>لا يمكن لموظفين استلام العميل نفسه في المرحلة ذاتها. كل انتقال يسجل اسم الموظف والوقت والشباك الثابت.</p></div>`;
         }
 
+        function visitorArrivalWorkspaceView() {
+            const profile = visitorArrivalHomeProfile() || { kind: 'manager', stages: ['representative', 'computer', 'cashier', 'shipping'] };
+            return {
+                title: visitorArrivalWorkspaceTitle(profile),
+                actions: `<div class="flex flex-wrap gap-2">${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('home')", 'لوحة عملي', 'fa-house', BTN_PRIMARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                html: `<div id="visitorArrivalHomeDesk">${visitorArrivalHomeDeskHtml(profile)}</div>${visitorArrivalAlertSettingsHtml()}`,
+                after: visitorArrivalStart
+            };
+        }
+
         function visitorArrivalWorkflowView() {
             return {
                 title: 'شاشات حركة العملاء',
-                actions: `<div class="flex flex-wrap gap-2">${btn("navigate('reception/arrivals')", 'عرض حركة اليوم', 'fa-list', BTN_SECONDARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
-                html: `<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('reception/arrivals')", 'عرض حركة اليوم', 'fa-list', BTN_SECONDARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                html: `<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div>${visitorArrivalAlertSettingsHtml()}`,
                 after: visitorArrivalStart
             };
         }
@@ -16954,7 +17259,10 @@
             visitorArrivalRepaint();
             visitorArrivalLoad(true);
             visitorArrivalPollTimer = setInterval(() => {
-                if (document.hidden || parseRoute().name !== 'reception' || !['arrivals', 'workflow'].includes(parseRoute().param)) return;
+                const route = parseRoute();
+                const onVisitorPage = route.name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(route.param);
+                const onHome = route.name === 'home' && visitorArrivalHomeMonitorAllowed();
+                if (document.hidden || !(onVisitorPage || onHome)) return;
                 visitorArrivalLoad(true);
             }, 5000);
         }
@@ -16972,6 +17280,7 @@
                 else if (snap && typeof snap.val === 'function') Object.assign(rows, snap.val() || {});
                 visitorArrivalItems = visitorArrivalNormalizeItems(rows);
                 visitorArrivalTotal = visitorArrivalItems.length;
+                visitorArrivalObserveItems(visitorArrivalItems);
                 visitorArrivalRealtimeReady = true;
                 visitorArrivalLiveMode = 'live';
                 visitorArrivalError = '';
@@ -17013,6 +17322,7 @@
                 visitorArrivalDay = String(data.day || '');
                 visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
                 visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                visitorArrivalObserveItems(visitorArrivalItems);
                 visitorArrivalLoading = false;
                 visitorArrivalError = '';
                 visitorArrivalRepaint();
@@ -17039,6 +17349,7 @@
                     visitorArrivalDay = nextDay;
                     visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
                     visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                    visitorArrivalObserveItems(visitorArrivalItems);
                     visitorArrivalLoading = false;
                     visitorArrivalRepaint();
                     visitorArrivalStop();
@@ -17048,6 +17359,7 @@
                 visitorArrivalDay = nextDay || visitorArrivalDay;
                 visitorArrivalItems = visitorArrivalNormalizeItems(data.items || []);
                 visitorArrivalTotal = Number(data.totalToday) || visitorArrivalItems.length;
+                visitorArrivalObserveItems(visitorArrivalItems);
                 visitorArrivalLoading = false;
                 visitorArrivalError = '';
                 visitorArrivalRepaint();
@@ -17258,8 +17570,8 @@
         function visitorArrivalBoardView() {
             return {
                 title: 'وصول زوار المعرض',
-                actions: `<div class="flex flex-wrap gap-2">${btn("navigate('reception/workflow')", 'شاشات الأقسام', 'fa-route', BTN_SECONDARY)}${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'فتح شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
-                html: `<div class="space-y-4"><div id="visitorArrivalBoard">${visitorArrivalBoardHtml()}</div></div>`,
+                actions: `<div class="flex flex-wrap gap-2">${recCanVisitorReports() ? btn("navigate('reception/reports')", 'التقارير', 'fa-chart-column', BTN_SECONDARY) : ''}${btn("navigate('reception/workflow')", 'شاشات الأقسام', 'fa-route', BTN_SECONDARY)}${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'فتح شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                html: `<div class="space-y-4"><div id="visitorArrivalBoard">${visitorArrivalBoardHtml()}</div>${visitorArrivalAlertSettingsHtml()}</div>`,
                 after: visitorArrivalStart
             };
         }
@@ -17419,8 +17731,9 @@
         function queueReceptionLauncherHtml() {
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
-            const canViewArrivals = typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals();
-            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/arrivals')" class="${BTN_PRIMARY}"><i class="fa-solid fa-bell-concierge"></i><span>وصول زوار المعرض</span></button><button type="button" onclick="navigate('reception/workflow')" class="${BTN_SECONDARY}"><i class="fa-solid fa-route"></i><span>شاشات حركة العملاء</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
+            const canViewArrivals = visitorArrivalCanLoadQueue();
+            const canViewReports = recCanVisitorReports();
+            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/workspace')" class="${BTN_PRIMARY}"><i class="fa-solid fa-briefcase"></i><span>شاشة العمل حسب القسم</span></button>` : ''}${canViewReports ? `<button type="button" onclick="navigate('reception/reports')" class="${BTN_SECONDARY}"><i class="fa-solid fa-chart-column"></i><span>تقارير حركة الزوار</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
@@ -17438,6 +17751,8 @@
             if (param === 'queue') return queueAdminView();
             if (param === 'arrivals') return visitorArrivalBoardView();
             if (param === 'workflow') return visitorArrivalWorkflowView();
+            if (param === 'workspace') return visitorArrivalWorkspaceView();
+            if (param === 'reports') return visitorArrivalReportsView();
             if (!recIsKioskAccount()) recStart();
             const actions = `<div class="flex flex-wrap gap-2 justify-end">
                 ${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}
@@ -34557,6 +34872,12 @@
             if (!(key in patch)) return;
             homeCfg = { ...homeCfg, ...patch };
             try { localStorage.setItem(HOME_CFG_KEY, JSON.stringify(homeCfg)); } catch (e) { /* storage blocked */ }
+            if (key === 'soundOn' && value) {
+                try {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (AC) { const ctx = homeAudio || (homeAudio = new AC()); if (ctx.state === 'suspended') ctx.resume().catch(() => {}); }
+                } catch (e) { /* audio unavailable */ }
+            }
             render();
         }
 
@@ -34722,7 +35043,7 @@
             const chk = (key, label) => `<label class="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" class="w-4 h-4" ${c[key] ? 'checked' : ''} onchange="homeSet('${key}', this.checked)"> ${label}</label>`;
             return `<section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm">
                 <h3 class="font-bold text-lg mb-1"><i class="fa-solid fa-house text-brand-600"></i> الشاشة الرئيسية</h3>
-                <p class="text-xs text-slate-500 mb-4">الإعدادات دي على الجهاز ده بس.</p>
+                <p class="text-xs text-slate-500 mb-4">الإعدادات دي على الجهاز ده بس. تنبيه وصول الزوار المنبثق يظهر تلقائيًا، والصوت والاهتزاز اختياريان من هنا.</p>
                 <div class="grid gap-3">
                     ${chk('timeColors', 'الكرت يتلون حسب وقت اليوم')}
                     ${chk('sunArc', 'الشمس والقمر يتحركوا على القوس')}
@@ -36650,6 +36971,8 @@
 
         function viewHome() {
             const u = currentUser();
+            const visitorProfile = visitorArrivalHomeProfile();
+            if (visitorProfile) return visitorArrivalHomeView(visitorProfile);
             const cards = ROUTE_ORDER.filter(n => n !== 'home' && canAccessRoute(n)).map(n => {
                 const r = ROUTES[n];
                 const annPending = (n === 'announcements') ? annList.filter(a => annTargetsMe(a) && a.requireResponse !== false && !annMyEffectiveResponse(a)).length : 0;
@@ -36728,7 +37051,11 @@
             </style>`;
             return {
                 title: 'الرئيسية',
-                after: homeStartTicker,
+                after: () => {
+                    homeStartTicker();
+                    if (visitorArrivalHomeMonitorAllowed()) visitorArrivalStart();
+                    visitorArrivalHomeNoticeRender();
+                },
                 html: `${style}<div class="space-y-4 sm:space-y-6">
                     <div class="home-hero" ${period ? `data-period="${period}"` : ''}>
                         ${period === 'night' ? '<div class="home-stars layer" data-depth="10"></div>' : ''}<canvas class="hero-scene" id="homeScene" aria-hidden="true"></canvas>
@@ -37948,11 +38275,50 @@
                     </div>` : ''}
                 </article>`;
             }).join('');
-            return `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">${repMasterCard}${cards}</div>`;
+            return `<div class="space-y-4">${visitorDepartmentPresetsHtml()}<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">${repMasterCard}${cards}</div></div>`;
         }
 
         function btnSmall(onclick, label, icon, cls) {
             return `<button type="button" onclick="${onclick}" class="${cls} text-sm"><i class="fa-solid ${icon}"></i> ${label}</button>`;
+        }
+
+        const VISITOR_ROLE_PRESETS = Object.freeze({
+            computer: { name: 'قسم الكمبيوتر', permissions: ['reception.visitors.computer', 'reception.visitors.claim', 'reception.visitors.transfer'] },
+            cashier: { name: 'قسم الخزينة', permissions: ['reception.visitors.cashier', 'reception.visitors.claim', 'reception.visitors.complete', 'reception.visitors.transfer'] },
+            shipping: { name: 'قسم النقل', permissions: ['reception.visitors.shipping', 'reception.visitors.claim', 'reception.visitors.complete'] },
+            reports: { name: 'تقارير حركة الزوار', permissions: ['reception.visitors.reports'] },
+            manager: { name: 'مشرف حركة الزوار', permissions: ['reception.visitors.manage', 'reception.visitors.reports'] }
+        });
+        function setVisitorPermissionPreset(key) {
+            const preset = VISITOR_ROLE_PRESETS[key];
+            const form = el('modalForm');
+            if (!preset || !form) return;
+            const visitorKeys = new Set(ALL_PERMS.filter(value => value.startsWith('reception.visitors.')));
+            const selected = new Set(preset.permissions);
+            form.querySelectorAll('input[name="perm"]').forEach(input => {
+                if (visitorKeys.has(input.value)) input.checked = selected.has(input.value);
+            });
+        }
+        function openVisitorDepartmentRole(key) {
+            if (!can('users.manage')) return toast('ليس لديك صلاحية لإدارة الأدوار.', 'error');
+            const preset = VISITOR_ROLE_PRESETS[key];
+            if (!preset) return;
+            const existing = Object.values(appData.roles).find(role => role && !role.locked && role.name === preset.name);
+            openRoleModal(existing ? existing.id : null, key);
+        }
+        function visitorDepartmentPresetsHtml() {
+            if (!can('users.manage')) return '';
+            const cards = [
+                ['computer', 'قسم الكمبيوتر', 'إظهار العملاء بمرحلة الكمبيوتر، استلامهم، وإدخال رقم الطلبية ثم التحويل للخزينة.', 'fa-computer', 'border-cyan-200 bg-cyan-50 text-cyan-900'],
+                ['cashier', 'قسم الخزينة', 'استلام العميل بعد الكمبيوتر، إتمام الشراء أو تحويله للنقل إذا كان يحتاج توصيلًا.', 'fa-vault', 'border-teal-200 bg-teal-50 text-teal-900'],
+                ['shipping', 'قسم النقل', 'إظهار العملاء المحوّلين للتوصيل، استلامهم وتأكيد إتمام التسليم.', 'fa-truck', 'border-orange-200 bg-orange-50 text-orange-900'],
+                ['reports', 'تقارير الأقسام', 'عرض مجاميع الحركة حسب القسم والموظف فقط، من دون أرقام العملاء أو هواتفهم.', 'fa-chart-column', 'border-violet-200 bg-violet-50 text-violet-900'],
+                ['manager', 'مشرف حركة الزوار', 'متابعة كل المراحل والتدخل عند الحاجة، مع الاطلاع على التقارير المجمّعة.', 'fa-user-shield', 'border-indigo-200 bg-indigo-50 text-indigo-900']
+            ];
+            return `<section class="rounded-2xl border-2 border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 space-y-3">
+                <div><h3 class="font-black text-slate-900"><i class="fa-solid fa-diagram-project text-cyan-700 me-1"></i>أدوار جاهزة لأقسام حركة الزوار</h3><p class="text-xs text-slate-600 mt-1">أنشئ دورًا بصلاحيات القسم المناسبة فقط؛ لا تُضاف صلاحيات الكمبيوتر أو الخزينة أو النقل إلا عند اختيارها.</p></div>
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">${cards.map(([key, title, desc, icon, cls]) => `<article class="rounded-xl border ${cls} p-3 flex flex-col gap-2"><div class="font-black text-sm"><i class="fa-solid ${icon} me-1"></i>${title}</div><p class="text-[11px] leading-5 opacity-80">${desc}</p><button type="button" onclick="openVisitorDepartmentRole('${key}')" class="mt-auto px-3 py-2 rounded-lg bg-white/80 hover:bg-white border border-current/20 text-xs font-black"><i class="fa-solid fa-shield-halved me-1"></i>${Object.values(appData.roles).some(role => role && role.name === VISITOR_ROLE_PRESETS[key].name) ? 'فتح الدور / تعديله' : 'إنشاء الدور'}</button></article>`).join('')}</div>
+            </section>`;
         }
 
         function permCheckboxes(selected, disabled) {
@@ -37978,6 +38344,11 @@
                                     <span><b class="block text-emerald-900">جميع زوار المعرض بالكامل</b><span class="text-[11px] text-slate-600">يرى جميع الزوار لكل المندوبين والاستقبال</span></span>
                                 </label>
                             </div>
+                        </div>
+                        <div class="rounded-xl border border-cyan-200 bg-white p-3 space-y-2">
+                            <p class="text-xs font-extrabold text-cyan-950"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>تجهيز سريع لصلاحيات القسم</p>
+                            <div class="flex flex-wrap gap-2">${[['computer', 'الكمبيوتر'], ['cashier', 'الخزينة'], ['shipping', 'النقل'], ['reports', 'تقارير فقط'], ['manager', 'مشرف الحركة']].map(([key, label]) => `<button type="button" onclick="setVisitorPermissionPreset('${key}')" class="px-2.5 py-1.5 rounded-lg border border-cyan-200 bg-cyan-50 hover:bg-cyan-100 text-[11px] font-black">${label}</button>`).join('')}</div>
+                            <p class="text-[10px] leading-5 text-slate-500">اختيار إعداد سريع يضبط صلاحيات حركة الزوار فقط، ويترك باقي مجموعات الصلاحيات كما هي.</p>
                         </div>
                         <div class="grid sm:grid-cols-2 gap-2">
                             ${extraItems.map(([k, label]) => `
@@ -38030,13 +38401,14 @@
             });
         }
 
-        function openRoleModal(roleId = null) {
+        function openRoleModal(roleId = null, presetKey = '') {
             if (!can('users.manage')) { toast('ليس لديك صلاحية لهذا الإجراء', 'error'); return; }
             if (roleId === REP_ROLE_ID) return openRepBulkRoleModal();
             const role = roleId ? appData.roles[roleId] : null;
             if (roleId && !role) return;
             const locked = !!(role && role.locked);
             const totalReps = allRepUsersCount();
+            const preset = VISITOR_ROLE_PRESETS[presetKey] || null;
             const looksLikeRepRole = !!(role && (role.repRole === true || /مندوب/.test(String(role.name || ''))));
             openModal({
                 title: role ? (locked ? 'صلاحيات مدير النظام' : 'تعديل الدور') : 'إضافة دور جديد',
@@ -38070,13 +38442,13 @@
                     render();
                 },
                 body: `
-                    ${field('اسم الدور *', `<input name="name" required value="${esc(role ? role.name : '')}" ${locked ? 'disabled' : ''} class="${INPUT_CLS}">`)}
+                    ${field('اسم الدور *', `<input name="name" required value="${esc(role ? role.name : (preset ? preset.name : ''))}" ${locked ? 'disabled' : ''} class="${INPUT_CLS}">`)}
                     ${locked ? '<p class="text-xs text-violet-700 bg-violet-50 rounded-lg p-3">هذا الدور أساسي ويملك كل الصلاحيات دائماً ولا يمكن تعديله.</p>' : ''}
                     ${!locked && totalReps > 0 && looksLikeRepRole ? `<label class="flex items-center gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900 cursor-pointer">
                         <input type="checkbox" name="applyAllReps" value="1" class="w-4 h-4 accent-brand-600">
                         <span>تطبيق نفس هذه الصلاحيات دفعة واحدة على جميع المندوبين (${totalReps} مندوب) بدلاً من هذا المندوب فقط</span>
                     </label>` : ''}
-                    <div class="space-y-3">${permCheckboxes(role ? role.permissions : ['dashboard.view', 'home.personal'], locked)}</div>`
+                    <div class="space-y-3">${permCheckboxes(role ? role.permissions : (preset ? [...preset.permissions] : ['dashboard.view', 'home.personal']), locked)}</div>`
             });
             if (locked) el('modalForm').querySelectorAll('input').forEach(i => i.disabled = true);
         }
@@ -40675,5 +41047,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a6c7172e0937a8',t:'MTc5NzM1MTY0Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a6c7172e0937a8',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a7201a2e655d43',t:'MTc5NzM1NTI5Mw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a7201a2e655d43',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
