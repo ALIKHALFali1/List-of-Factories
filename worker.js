@@ -1,5 +1,6 @@
-// Paste-ready single-file bundle for the Cloudflare Dashboard editor.
-// Generated from src/index.js and src/validation.js with Wrangler; do not add secrets here.
+// Cloudflare Worker — current single-file bundle.
+// Generated from src/index.js and src/validation.js with Wrangler (dry-run build).
+// This file contains no service-account or VAPID private secrets.
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -147,6 +148,7 @@ var VISITOR_STAGE_PERMISSIONS = {
   cashier: "reception.visitors.cashier",
   shipping: "reception.visitors.shipping"
 };
+var VISITOR_SHIPPING_CAR_COUNT = 15;
 var PUSH_ENDPOINT_HOSTS = [
   "fcm.googleapis.com",
   "updates.push.services.mozilla.com",
@@ -168,8 +170,11 @@ var CALLABLE_NAMES = /* @__PURE__ */ new Set([
   "getVisitorArrivalReports",
   "getVisitorArrivalStatus",
   "claimVisitorArrival",
+  "autoClaimVisitorArrival",
   "completeVisitorArrival",
   "transferVisitorArrival",
+  "getVisitorShippingOptions",
+  "assignVisitorShipping",
   "registerVisitorPushSubscription",
   "removeVisitorPushSubscription"
 ]);
@@ -702,6 +707,11 @@ function normalizeVisitorWindow(value) {
   return digits ? `\u0634\u0628\u0627\u0643 ${Number(digits)}` : "";
 }
 __name(normalizeVisitorWindow, "normalizeVisitorWindow");
+function visitorWindowNumber(value) {
+  const digits = String(value == null ? "" : value).replace(/[٠-٩۰-۹]/g, (ch) => String("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9".indexOf(ch) % 10)).replace(/\D/g, "").slice(0, 3);
+  return digits ? String(Number(digits)) : "";
+}
+__name(visitorWindowNumber, "visitorWindowNumber");
 async function requireVisitorActor(claims, db, options = {}) {
   const uid = claims && claims.sub;
   if (!uid) throw new ApiError("unauthenticated", "\u0633\u062C\u0651\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0628\u062D\u0633\u0627\u0628 \u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u0623\u0648\u0644\u0627\u064B.", 401);
@@ -1003,6 +1013,11 @@ async function syncKioskReceptionVisit(db, arrivalId, arrival, actor, now) {
       updatedAt: changedAt,
       updatedBy: asText(actor && actor.name, 80) || current.updatedBy || "\u0627\u0644\u0646\u0638\u0627\u0645"
     };
+    const shippingAssignment = visitorShippingAssignmentView(arrival.shippingAssignment);
+    if (shippingAssignment) {
+      next.workflowShippingAssignment = shippingAssignment;
+      next.workflowShippingLoadedAt = shippingAssignment.loadedAt || asText(arrival.shippingLoadedAt, 40) || current.workflowShippingLoadedAt || "";
+    }
     if (arrival.assignedRepId) next.repId = asText(arrival.assignedRepId, 128);
     if (arrival.assignedRepName) next.repName = asText(arrival.assignedRepName, 80);
     if (arrival.outcome === "no_purchase") {
@@ -1034,11 +1049,12 @@ async function syncKioskReceptionVisit(db, arrivalId, arrival, actor, now) {
       else if (action === "transferred") label = `\u062A\u062D\u0648\u064A\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0625\u0644\u0649 ${stageNames[toStage] || "\u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u062A\u0627\u0644\u064A"}`;
       else if (action === "completed") label = `\u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u062E\u062F\u0645\u0629 \u0641\u064A ${stageNames[eventStage] || "\u0627\u0644\u0642\u0633\u0645"}`;
       else if (action === "no_purchase") label = "\u0625\u063A\u0644\u0627\u0642 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u2014 \u0644\u0645 \u064A\u0634\u062A\u0631\u0650";
+      else if (action === "scheduled") label = "\u062A\u0633\u062C\u064A\u0644 \u0633\u064A\u0627\u0631\u0629 \u0648\u0645\u0648\u0639\u062F \u0627\u0644\u0646\u0642\u0644";
       followUps.push({
         t: eventAt,
         by: byName,
         action: label,
-        note: `${asText(arrival.visitNo, 32)}${arrival.entryNo ? ` \xB7 \u0631\u0642\u0645 \u0627\u0644\u0648\u0635\u0648\u0644 ${asText(arrival.entryNo, 12)}` : ""}${toStage ? ` \xB7 \u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u062A\u0627\u0644\u064A ${stageNames[toStage] || ""}` : ""}`,
+        note: `${asText(arrival.visitNo, 32)}${arrival.entryNo ? ` \xB7 \u0631\u0642\u0645 \u0627\u0644\u0648\u0635\u0648\u0644 ${asText(arrival.entryNo, 12)}` : ""}${toStage ? ` \xB7 \u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u062A\u0627\u0644\u064A ${stageNames[toStage] || ""}` : ""}${action === "scheduled" && arrival.shippingAssignment ? ` \xB7 \u0639\u0631\u0628\u064A\u0629 ${arrival.shippingAssignment.car || ""} \xB7 ${arrival.shippingAssignment.time || ""}` : ""}`,
         workflowEventKey: eventKey
       });
       known.add(eventKey);
@@ -1154,7 +1170,25 @@ function visitorArrivalReportsView(day, rows) {
   };
 }
 __name(visitorArrivalReportsView, "visitorArrivalReportsView");
-function visitorArrivalView(id, value, actor = {}) {
+function visitorShippingAssignmentView(value) {
+  if (!value || typeof value !== "object") return null;
+  const car = Number(value.car) || 0;
+  return {
+    day: asText(value.day, 10),
+    car,
+    plate: asText(value.plate, 40),
+    model: asText(value.model, 80),
+    driver: asText(value.driver, 80),
+    slotId: asText(value.slotId, 80),
+    time: asText(value.time, 10),
+    slotLabel: asText(value.slotLabel, 80),
+    cellKey: asText(value.cellKey, 120),
+    assignedAt: asText(value.assignedAt, 40),
+    loadedAt: asText(value.loadedAt, 40)
+  };
+}
+__name(visitorShippingAssignmentView, "visitorShippingAssignmentView");
+function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
   const row = value && typeof value === "object" ? value : {};
   const status = VISITOR_ARRIVAL_STATUSES.has(row.status) ? row.status : "waiting";
   const stage = visitorStageOf(row);
@@ -1169,8 +1203,11 @@ function visitorArrivalView(id, value, actor = {}) {
     at: asText(event && event.at, 40),
     toStage: VISITOR_ARRIVAL_STAGES.has(event && event.toStage) ? event.toStage : ""
   }));
+  const canViewShippingAssignment = actor.canManageVisitors === true || !!(actor.visitorStages && actor.visitorStages.shipping === true);
+  const shippingAssignment = canViewShippingAssignment ? visitorShippingAssignmentView(row.shippingAssignment) : null;
   return {
     id,
+    arrivalDay: asText(arrivalDay, 10),
     visitNo: asText(row.visitNo, 40),
     entryNo: asText(row.entryNo, 12),
     queueTicketNo: asText(row.queueTicketNo, 12),
@@ -1189,6 +1226,7 @@ function visitorArrivalView(id, value, actor = {}) {
     currentStageAssignedAt: asText(row.currentStageAssignedAt, 40),
     lastMovementAt: asText(row.lastMovementAt, 40),
     stageHistory,
+    ...shippingAssignment ? { shippingAssignment } : {},
     canClaim: status === "waiting" && visitorStageCanView(actor, stage) && visitorStageCanClaim(actor, stage),
     canComplete: status === "claimed" && (claimedByMe || actor.canManageVisitors === true) && visitorStageCanComplete(actor, stage),
     canTransfer: status === "claimed" && (claimedByMe || actor.canManageVisitors === true) && visitorStageCanTransfer(actor, stage),
@@ -1196,6 +1234,333 @@ function visitorArrivalView(id, value, actor = {}) {
   };
 }
 __name(visitorArrivalView, "visitorArrivalView");
+function visitorWindowLockPath(day, stage, windowNo) {
+  return `visitorWindowLocks/${day}/${stage}/w${windowNo}`;
+}
+__name(visitorWindowLockPath, "visitorWindowLockPath");
+async function visitorWindowLockIsActive(db, day, stage, lock) {
+  if (!lock || !isSafeKey(lock.arrivalId) || !isSafeKey(lock.uid)) return false;
+  const row = await db.get(`visitorArrivals/${day}/${lock.arrivalId}`);
+  return !!(row && row.status === "claimed" && visitorStageOf(row) === stage && row.currentStageAssigneeUid === lock.uid);
+}
+__name(visitorWindowLockIsActive, "visitorWindowLockIsActive");
+async function clearStaleVisitorWindowLock(db, day, stage, windowNo, lock) {
+  if (!lock) return false;
+  const path = visitorWindowLockPath(day, stage, windowNo);
+  const expectedUid = asText(lock.uid, 128);
+  const expectedArrivalId = asText(lock.arrivalId, 128);
+  const result = await runTransaction(db, path, (current) => {
+    if (!current || current.uid !== expectedUid || current.arrivalId !== expectedArrivalId) return void 0;
+    return null;
+  });
+  return result.committed;
+}
+__name(clearStaleVisitorWindowLock, "clearStaleVisitorWindowLock");
+async function reserveVisitorWindow(db, day, stage, actor, arrivalId, now) {
+  const windowNo = visitorWindowNumber(actor && actor.visitorWindow);
+  if (!windowNo) throw new ApiError("failed-precondition", "\u0639\u064A\u0651\u0646 \u0631\u0642\u0645 \u0627\u0644\u0634\u0628\u0627\u0643 \u0644\u0647\u0630\u0627 \u0627\u0644\u062D\u0633\u0627\u0628 \u0642\u0628\u0644 \u062A\u0641\u0639\u064A\u0644 \u0634\u0627\u0634\u0629 \u0627\u0644\u0646\u062F\u0627\u0621.", 412);
+  const path = visitorWindowLockPath(day, stage, windowNo);
+  const existing = await db.get(path);
+  if (existing && existing.uid === actor.uid && existing.arrivalId === arrivalId) return path;
+  if (existing && await visitorWindowLockIsActive(db, day, stage, existing)) {
+    const message = existing.uid === actor.uid ? "\u0623\u0646\u0647 \u0627\u0644\u062E\u062F\u0645\u0629 \u0627\u0644\u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0634\u0628\u0627\u0643 \u0642\u0628\u0644 \u0627\u0633\u062A\u0644\u0627\u0645 \u0632\u0627\u0626\u0631 \u0622\u062E\u0631." : "\u0647\u0630\u0627 \u0627\u0644\u0634\u0628\u0627\u0643 \u0645\u0633\u0646\u062F \u0625\u0644\u0649 \u062D\u0633\u0627\u0628 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.";
+    throw new ApiError("already-exists", message, 409);
+  }
+  const expectedUid = existing ? asText(existing.uid, 128) : "";
+  const expectedArrivalId = existing ? asText(existing.arrivalId, 128) : "";
+  const updatedAt = new Date(now).toISOString();
+  const lock = { uid: actor.uid, arrivalId, window: asText(actor.visitorWindow, 24), updatedAt };
+  const result = await runTransaction(db, path, (current2) => {
+    if (!expectedUid && !expectedArrivalId) return current2 ? void 0 : lock;
+    if (!current2 || current2.uid !== expectedUid || current2.arrivalId !== expectedArrivalId) return void 0;
+    return lock;
+  });
+  if (result.committed) return path;
+  const current = result.value;
+  if (current && current.uid === actor.uid && current.arrivalId === arrivalId) return path;
+  if (current && await visitorWindowLockIsActive(db, day, stage, current)) {
+    throw new ApiError("already-exists", current.uid === actor.uid ? "\u0623\u0646\u0647 \u0627\u0644\u062E\u062F\u0645\u0629 \u0627\u0644\u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0647\u0630\u0627 \u0627\u0644\u0634\u0628\u0627\u0643 \u0642\u0628\u0644 \u0627\u0633\u062A\u0644\u0627\u0645 \u0632\u0627\u0626\u0631 \u0622\u062E\u0631." : "\u0647\u0630\u0627 \u0627\u0644\u0634\u0628\u0627\u0643 \u0645\u0633\u0646\u062F \u0625\u0644\u0649 \u062D\u0633\u0627\u0628 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 409);
+  }
+  throw new ApiError("aborted", "\u062A\u063A\u064A\u0631\u062A \u062D\u0627\u0644\u0629 \u0627\u0644\u0634\u0628\u0627\u0643 \u0628\u0627\u0644\u062A\u0632\u0627\u0645\u0646\u061B \u062D\u062F\u0651\u062B \u0634\u0627\u0634\u0629 \u0627\u0644\u0646\u062F\u0627\u0621 \u0648\u062D\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649.", 409);
+}
+__name(reserveVisitorWindow, "reserveVisitorWindow");
+async function releaseVisitorWindowLock(db, day, stage, actor, arrivalId) {
+  const windowNo = visitorWindowNumber(actor && actor.visitorWindow);
+  if (!windowNo || !actor || !actor.uid) return false;
+  const path = visitorWindowLockPath(day, stage, windowNo);
+  const result = await runTransaction(db, path, (current) => {
+    if (!current || current.uid !== actor.uid || current.arrivalId !== arrivalId) return void 0;
+    return null;
+  });
+  return result.committed;
+}
+__name(releaseVisitorWindowLock, "releaseVisitorWindowLock");
+function visitorArrivalSequence(row) {
+  const entry = Number(String(row && row.entryNo || "").replace(/\D/g, "")) || 0;
+  return Number(row && row.number) || entry;
+}
+__name(visitorArrivalSequence, "visitorArrivalSequence");
+function visitorAssertShippingOwner(actor, row) {
+  if (!actor || !actor.canManageVisitors && !actor.visitorStages?.shipping) {
+    throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0631\u0628\u0637 \u0645\u0648\u0639\u062F \u0627\u0644\u0646\u0642\u0644 \u0628\u0647\u0630\u0647 \u0627\u0644\u0632\u064A\u0627\u0631\u0629.", 403);
+  }
+  if (!row || visitorStageOf(row) !== "shipping" || row.status !== "claimed") {
+    throw new ApiError("failed-precondition", "\u064A\u062C\u0628 \u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0641\u064A \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644 \u0623\u0648\u0644\u0627\u064B.", 412);
+  }
+  if (!visitorStageOwnedByActor(actor, row, "shipping")) {
+    throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0646\u0642\u0644 \u0622\u062E\u0631.", 403);
+  }
+}
+__name(visitorAssertShippingOwner, "visitorAssertShippingOwner");
+async function autoClaimVisitorArrival(db, actor, data, now) {
+  const stage = asText(data && data.stage, 24);
+  if (!["representative", "computer", "cashier", "shipping"].includes(stage)) {
+    throw new ApiError("invalid-argument", "\u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0646\u062F\u0627\u0621 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
+  }
+  if (!visitorStageCanClaim(actor, stage)) {
+    throw new ApiError("permission-denied", "\u0644\u0627 \u064A\u0645\u0643\u0646 \u0644\u0647\u0630\u0627 \u0627\u0644\u062D\u0633\u0627\u0628 \u062A\u0634\u063A\u064A\u0644 \u0634\u0627\u0634\u0629 \u0646\u062F\u0627\u0621 \u0647\u0630\u0627 \u0627\u0644\u0642\u0633\u0645.", 403);
+  }
+  const windowNo = visitorWindowNumber(actor && actor.visitorWindow);
+  if (!windowNo) throw new ApiError("failed-precondition", "\u0639\u064A\u0651\u0646 \u0631\u0642\u0645 \u0627\u0644\u0634\u0628\u0627\u0643 \u0644\u0647\u0630\u0627 \u0627\u0644\u062D\u0633\u0627\u0628 \u0642\u0628\u0644 \u062A\u0641\u0639\u064A\u0644 \u0634\u0627\u0634\u0629 \u0627\u0644\u0646\u062F\u0627\u0621.", 412);
+  const day = cairoDayKey(new Date(now));
+  await ensureVisitorArrivalActiveDay(db, day);
+  const path = `visitorArrivals/${day}`;
+  const rows = entries(await db.get(path));
+  const myActive = rows.filter(([, row]) => row && row.status === "claimed" && visitorStageOf(row) === stage && row.currentStageAssigneeUid === actor.uid).sort((a, b) => visitorArrivalSequence(a[1]) - visitorArrivalSequence(b[1]));
+  if (myActive.length) {
+    const [id, row] = myActive[0];
+    await reserveVisitorWindow(db, day, stage, actor, id, now);
+    return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, row, actor, day) };
+  }
+  const windowPath = visitorWindowLockPath(day, stage, windowNo);
+  const currentLock = await db.get(windowPath);
+  if (currentLock && !await visitorWindowLockIsActive(db, day, stage, currentLock)) {
+    await clearStaleVisitorWindowLock(db, day, stage, windowNo, currentLock);
+  }
+  const waiting = rows.filter(([, row]) => row && row.status === "waiting" && visitorStageOf(row) === stage).sort((a, b) => visitorArrivalSequence(a[1]) - visitorArrivalSequence(b[1]) || String(a[1].createdAt || "").localeCompare(String(b[1].createdAt || "")) || a[0].localeCompare(b[0]));
+  for (const [id] of waiting) {
+    await reserveVisitorWindow(db, day, stage, actor, id, now);
+    const updatedAt = new Date(now).toISOString();
+    const result = await runTransaction(db, `${path}/${id}`, (current) => {
+      if (!current || current.status !== "waiting" || visitorStageOf(current) !== stage) return void 0;
+      const assigneeName = stage === "representative" ? actor.repName : actor.name;
+      const next = {
+        ...current,
+        status: "claimed",
+        currentStageAssigneeUid: actor.uid,
+        currentStageAssigneeName: assigneeName,
+        currentStageWindow: actor.visitorWindow || "",
+        currentStageAssignedAt: updatedAt,
+        lastMovementAt: updatedAt,
+        history: visitorHistoryWith(current, visitorHistoryEvent(stage, "claimed", { ...actor, name: assigneeName }, updatedAt))
+      };
+      if (stage === "representative") {
+        next.assignedRepId = actor.repId;
+        next.assignedRepName = actor.repName;
+        next.assignedAt = updatedAt;
+      }
+      return next;
+    });
+    if (!result.committed) {
+      await releaseVisitorWindowLock(db, day, stage, actor, id);
+      const current = result.value;
+      if (current && current.status === "claimed" && visitorStageOf(current) === stage && current.currentStageAssigneeUid === actor.uid) {
+        await reserveVisitorWindow(db, day, stage, actor, id, now);
+        return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor, day) };
+      }
+      continue;
+    }
+    await syncKioskReceptionVisit(db, id, result.value, actor, now);
+    return { ok: true, called: true, arrival: visitorArrivalView(id, result.value, actor, day) };
+  }
+  return { ok: true, called: false, arrival: null };
+}
+__name(autoClaimVisitorArrival, "autoClaimVisitorArrival");
+async function visitorInvoiceForOrder(db, orderNo) {
+  const number = parseInvoiceNumber(orderNo);
+  if (number === null) throw new ApiError("failed-precondition", "\u0644\u0627 \u062A\u062D\u062A\u0648\u064A \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0639\u0644\u0649 \u0631\u0642\u0645 \u0637\u0644\u0628\u064A\u0629 \u0635\u0627\u0644\u062D \u0644\u0644\u0646\u0642\u0644.", 412);
+  const [numericRows, stringRows] = await Promise.all([
+    db.get("custOrders", { orderBy: "no", equalTo: number, limitToFirst: 3 }),
+    db.get("custOrders", { orderBy: "no", equalTo: String(number), limitToFirst: 3 })
+  ]);
+  const matches = new Map([...entries(numericRows), ...entries(stringRows)]);
+  if (matches.size !== 1) throw new ApiError("failed-precondition", "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0644\u0639\u062B\u0648\u0631 \u0639\u0644\u0649 \u0637\u0644\u0628\u064A\u0629 \u0648\u0627\u062D\u062F\u0629 \u0645\u0637\u0627\u0628\u0642\u0629 \u0641\u064A \u0633\u062C\u0644 \u0637\u0644\u0628\u064A\u0627\u062A \u0627\u0644\u0639\u0645\u0644\u0627\u0621.", 412);
+  const [id, invoice] = [...matches.entries()][0];
+  return { id, number, invoice: invoice || {} };
+}
+__name(visitorInvoiceForOrder, "visitorInvoiceForOrder");
+async function getVisitorShippingOptions(db, actor, data, now) {
+  const arrivalDay = validateDay(data && data.day);
+  const today = cairoDayKey(new Date(now));
+  if (arrivalDay !== today) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0627\u062E\u062A\u064A\u0627\u0631 \u062E\u0627\u0646\u0629 \u0627\u0644\u0646\u0642\u0644 \u0644\u0632\u064A\u0627\u0631\u0627\u062A \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
+  const id = safeKey(data && data.arrivalId);
+  const row = await db.get(`visitorArrivals/${arrivalDay}/${id}`);
+  visitorAssertShippingOwner(actor, row);
+  const { id: custId, number, invoice } = await visitorInvoiceForOrder(db, row.orderNo);
+  const [rawSlots, rawCars, cells] = await Promise.all([
+    db.get("shippingConfig/slots"),
+    db.get("shippingConfig/cars"),
+    db.get(`shipping/${today}`)
+  ]);
+  const slots = entries(rawSlots).map(([slotId, value]) => ({
+    id: slotId,
+    time: asText(value && value.time, 10),
+    order: Number(value && value.order) || 0,
+    label: asText(value && value.label, 80)
+  })).filter((slot) => isSafeKey(slot.id) && /^\d{1,2}:\d{2}$/.test(slot.time)).sort((a, b) => a.order - b.order || a.time.localeCompare(b.time));
+  const options = [];
+  for (let car = 1; car <= VISITOR_SHIPPING_CAR_COUNT; car++) {
+    const carKey = `c${String(car).padStart(2, "0")}`;
+    const rawCar = rawCars && rawCars[carKey] && typeof rawCars[carKey] === "object" ? rawCars[carKey] : {};
+    const carInfo = {
+      car,
+      model: asText(rawCar.model, 80),
+      plate: asText(rawCar.plate, 40),
+      driver: asText(rawCar.driver, 80)
+    };
+    for (const slot of slots) {
+      const cellKey = `c${String(car).padStart(2, "0")}_${slot.id}`;
+      const current = cells && cells[cellKey] && typeof cells[cellKey] === "object" ? cells[cellKey] : null;
+      const sameInvoice = !!(current && current.custId === custId && (!current.visitorArrivalId || current.visitorArrivalId === id));
+      if (current && !sameInvoice) continue;
+      if (current && current.stage === "delivered" && !sameInvoice) continue;
+      options.push({ ...carInfo, slotId: slot.id, time: slot.time, slotLabel: slot.label, cellKey, alreadyScheduled: sameInvoice });
+    }
+  }
+  return {
+    day: today,
+    orderNo: String(number),
+    customer: asText(invoice.customer, 120),
+    options
+  };
+}
+__name(getVisitorShippingOptions, "getVisitorShippingOptions");
+async function assignVisitorShipping(db, actor, data, now, env = {}) {
+  const arrivalDay = validateDay(data && data.day);
+  const today = cairoDayKey(new Date(now));
+  if (arrivalDay !== today) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0631\u0628\u0637 \u062E\u0627\u0646\u0629 \u0627\u0644\u0646\u0642\u0644 \u0628\u0632\u064A\u0627\u0631\u0629 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
+  const id = safeKey(data && data.arrivalId);
+  const car = Number(data && data.car);
+  const slotId = safeKey(data && data.slotId);
+  if (!Number.isInteger(car) || car < 1 || car > VISITOR_SHIPPING_CAR_COUNT) {
+    throw new ApiError("invalid-argument", "\u0631\u0642\u0645 \u0627\u0644\u0633\u064A\u0627\u0631\u0629 \u0627\u0644\u0645\u062E\u062A\u0627\u0631 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
+  }
+  const arrivalPath = `visitorArrivals/${arrivalDay}/${id}`;
+  const initial = await db.get(arrivalPath);
+  visitorAssertShippingOwner(actor, initial);
+  const existingAssignment = visitorShippingAssignmentView(initial.shippingAssignment);
+  const carKey = `c${String(car).padStart(2, "0")}`;
+  const cellKey = `${carKey}_${slotId}`;
+  if (existingAssignment && (existingAssignment.day !== today || existingAssignment.cellKey !== cellKey)) {
+    throw new ApiError("failed-precondition", "\u0647\u0630\u0647 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0645\u0631\u062A\u0628\u0637\u0629 \u0628\u0627\u0644\u0641\u0639\u0644 \u0628\u062E\u0627\u0646\u0629 \u0646\u0642\u0644 \u0623\u062E\u0631\u0649.", 412);
+  }
+  const [slot, rawCar] = await Promise.all([
+    db.get(`shippingConfig/slots/${slotId}`),
+    db.get(`shippingConfig/cars/${carKey}`)
+  ]);
+  if (!slot || !/^\d{1,2}:\d{2}$/.test(asText(slot.time, 10))) {
+    throw new ApiError("failed-precondition", "\u0627\u0644\u0645\u0648\u0639\u062F \u0627\u0644\u0645\u062D\u062F\u062F \u0644\u0645 \u064A\u0639\u062F \u0645\u0648\u062C\u0648\u062F\u064B\u0627 \u0641\u064A \u062C\u062F\u0648\u0644 \u0627\u0644\u0634\u062D\u0646.", 412);
+  }
+  const { id: custId, number, invoice } = await visitorInvoiceForOrder(db, initial.orderNo);
+  const assignedAt = asText(existingAssignment && existingAssignment.assignedAt, 40) || new Date(now).toISOString();
+  const assignment = {
+    day: today,
+    car,
+    plate: asText(rawCar && rawCar.plate, 40),
+    model: asText(rawCar && rawCar.model, 80),
+    driver: asText(rawCar && rawCar.driver, 80),
+    slotId,
+    time: asText(slot.time, 10),
+    slotLabel: asText(slot.label, 80),
+    cellKey,
+    assignedAt,
+    assignedByUid: actor.uid,
+    assignedByName: asText(actor.name, 80),
+    loadedAt: asText(existingAssignment && existingAssignment.loadedAt, 40)
+  };
+  const cellPath = `shipping/${today}/${cellKey}`;
+  const originalCell = await db.get(cellPath);
+  const candidateCell = {
+    ...originalCell && typeof originalCell === "object" ? originalCell : {},
+    custId,
+    no: asText(invoice.no, 30) || String(number),
+    customer: asText(invoice.customer, 200),
+    phone: asText(invoice.customerPhone, 40),
+    stage: originalCell && asText(originalCell.stage, 24) || "waiting",
+    cargoType: asText(originalCell && originalCell.cargoType, 60),
+    cargoText: asText(originalCell && originalCell.cargoText, 200),
+    note: asText(originalCell && originalCell.note, 500) || `\u0645\u0631\u062A\u0628\u0637 \u0628\u0632\u064A\u0627\u0631\u0629 ${asText(initial.visitNo, 40)}`,
+    at: asText(originalCell && originalCell.at, 40) || new Date(now).toISOString(),
+    by: asText(actor.name, 80),
+    visitorArrivalId: id,
+    visitorArrivalDay: arrivalDay,
+    visitorVisitNo: asText(initial.visitNo, 40),
+    visitorShippingAssignment: assignment
+  };
+  const cellResult = await runTransaction(db, cellPath, (current) => {
+    if (current && current.custId !== custId) return void 0;
+    if (current && current.visitorArrivalId && current.visitorArrivalId !== id) return void 0;
+    if (current && current.stage === "delivered") return void 0;
+    return { ...current || {}, ...candidateCell };
+  });
+  if (!cellResult.committed && !(cellResult.value && cellResult.value.custId === custId && cellResult.value.visitorArrivalId === id && cellResult.value.stage !== "delivered")) {
+    throw new ApiError("already-exists", "\u0627\u0644\u062E\u0627\u0646\u0629 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u0629 \u0623\u0635\u0628\u062D\u062A \u0645\u0634\u063A\u0648\u0644\u0629 \u0623\u0648 \u0644\u0645 \u062A\u0639\u062F \u0645\u062A\u0627\u062D\u0629.", 409);
+  }
+  const updatedAt = new Date(now).toISOString();
+  const rowResult = await runTransaction(db, arrivalPath, (current) => {
+    if (!current || current.status !== "claimed" || visitorStageOf(current) !== "shipping" || !visitorStageOwnedByActor(actor, current, "shipping")) return void 0;
+    const currentAssignment = visitorShippingAssignmentView(current.shippingAssignment);
+    if (currentAssignment && (currentAssignment.day !== today || currentAssignment.cellKey !== cellKey)) return void 0;
+    if (currentAssignment && currentAssignment.cellKey === cellKey && currentAssignment.time === assignment.time && currentAssignment.plate === assignment.plate && currentAssignment.driver === assignment.driver) return void 0;
+    return {
+      ...current,
+      shippingAssignment: assignment,
+      lastMovementAt: updatedAt,
+      history: visitorHistoryWith(current, visitorHistoryEvent("shipping", "scheduled", actor, updatedAt, {
+        shippingCellKey: cellKey,
+        shippingDay: today,
+        shippingTime: assignment.time
+      }))
+    };
+  });
+  const saved = rowResult.value || initial;
+  const savedAssignment = visitorShippingAssignmentView(saved && saved.shippingAssignment);
+  if (!saved || !savedAssignment || savedAssignment.day !== today || savedAssignment.cellKey !== cellKey) {
+    if (!originalCell) {
+      await runTransaction(db, cellPath, (current) => current && current.visitorArrivalId === id ? null : void 0);
+    }
+    throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u062D\u0627\u0644\u0629 \u0627\u0644\u0632\u064A\u0627\u0631\u0629\u061B \u062D\u062F\u0651\u062B \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0646\u0642\u0644 \u0642\u0628\u0644 \u0627\u0644\u062D\u0641\u0638.", 412);
+  }
+  await syncKioskReceptionVisit(db, id, saved, actor, now);
+  return { ok: true, assignment: savedAssignment, arrival: visitorArrivalView(id, saved, actor, arrivalDay) };
+}
+__name(assignVisitorShipping, "assignVisitorShipping");
+async function markVisitorShippingCellLoaded(db, arrivalDay, arrivalId, arrival, actor, loadedAt) {
+  const assignment = visitorShippingAssignmentView(arrival && arrival.shippingAssignment);
+  const today = cairoDayKey(new Date(loadedAt));
+  if (!assignment || assignment.day !== today || arrivalDay !== today) {
+    throw new ApiError("failed-precondition", "\u0627\u062E\u062A\u064E\u0631 \u062E\u0627\u0646\u0629 \u0641\u064A \u062C\u062F\u0648\u0644 \u0627\u0644\u064A\u0648\u0645 \u0648\u0633\u062C\u0651\u0644 \xAB\u062A\u0645 \u0627\u0644\u062A\u062D\u0645\u064A\u0644\xBB \u0641\u064A \u064A\u0648\u0645\u0647\u0627.", 412);
+  }
+  const cellPath = `shipping/${assignment.day}/${safeKey(assignment.cellKey)}`;
+  const result = await runTransaction(db, cellPath, (current) => {
+    if (!current || current.visitorArrivalId !== arrivalId || current.visitorArrivalDay !== arrivalDay) return void 0;
+    if (current.stage === "delivered") return void 0;
+    if (current.stage === "loaded" && current.loadedAt) return void 0;
+    return {
+      ...current,
+      stage: "loaded",
+      loadedAt,
+      loadedByUid: actor.uid,
+      loadedByName: asText(actor.name, 80)
+    };
+  });
+  const cell = result.value;
+  if (!cell || cell.visitorArrivalId !== arrivalId || cell.visitorArrivalDay !== arrivalDay) {
+    throw new ApiError("failed-precondition", "\u062A\u0639\u0630\u0631 \u0627\u0644\u062A\u062D\u0642\u0642 \u0645\u0646 \u062E\u0627\u0646\u0629 \u0627\u0644\u0634\u062D\u0646 \u0627\u0644\u0645\u0631\u062A\u0628\u0637\u0629 \u0628\u0647\u0630\u0647 \u0627\u0644\u0632\u064A\u0627\u0631\u0629.", 412);
+  }
+  return asText(cell.loadedAt, 40) || loadedAt;
+}
+__name(markVisitorShippingCellLoaded, "markVisitorShippingCellLoaded");
 async function executeCall(name, data, actor, db, now, env = {}, execution = {}) {
   switch (name) {
     case "customerQueueHealth":
@@ -1314,7 +1679,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       await ensureVisitorArrivalActiveDay(db, day);
       const rows = await db.get(`visitorArrivals/${day}`);
       const rowEntries = entries(rows);
-      const allItems = rowEntries.map(([id, value]) => visitorArrivalView(id, value, actor));
+      const allItems = rowEntries.map(([id, value]) => visitorArrivalView(id, value, actor, day));
       const items = actor.canManageVisitors ? allItems : actor.isRep ? allItems.filter((item, index) => {
         const raw = rowEntries[index][1] && typeof rowEntries[index][1] === "object" ? rowEntries[index][1] : {};
         const isAvailableForRep = item.stage === "representative" && item.status === "waiting" && !item.assignedRepId;
@@ -1328,6 +1693,12 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       items.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
       return { day, totalToday: items.length, items };
     }
+    case "autoClaimVisitorArrival":
+      return autoClaimVisitorArrival(db, actor, data, now);
+    case "getVisitorShippingOptions":
+      return getVisitorShippingOptions(db, actor, data, now);
+    case "assignVisitorShipping":
+      return assignVisitorShipping(db, actor, data, now);
     case "claimVisitorArrival": {
       const day = validateDay(data.day);
       if (day !== cairoDayKey(new Date(now))) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0627\u0633\u062A\u0644\u0627\u0645 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
@@ -1340,7 +1711,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (initial.status !== "waiting") {
         if (initial.status === "claimed" && visitorStageOwnedByActor(actor, initial, stage)) {
           await syncKioskReceptionVisit(db, id, initial, actor, now);
-          return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, initial, actor) };
+          return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, initial, actor, day) };
         }
         if (initial.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0630\u0627\u062A\u0647\u0627.", 409);
@@ -1371,25 +1742,27 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
         if (current.status === "claimed" && visitorStageOf(current) === stage && visitorStageOwnedByActor(actor, current, stage)) {
           await syncKioskReceptionVisit(db, id, current, actor, now);
-          return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor) };
+          return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor, day) };
         }
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0630\u0627\u062A\u0647\u0627\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 409);
       }
       await syncKioskReceptionVisit(db, id, result.value, actor, now);
-      return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
+      return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "completeVisitorArrival": {
       const day = validateDay(data.day);
-      if (day !== cairoDayKey(new Date(now))) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0625\u0646\u0647\u0627\u0621 \u062D\u0631\u0643\u0629 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
       const id = safeKey(data.arrivalId);
       const path = `visitorArrivals/${day}/${id}`;
       const initial = await db.get(path);
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
+      const today = cairoDayKey(new Date(now));
+      const scheduledShippingToday = visitorStageOf(initial) === "shipping" && initial.status === "claimed" && initial.shippingAssignment && initial.shippingAssignment.day === today;
+      if (day !== today && !scheduledShippingToday) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0625\u0646\u0647\u0627\u0621 \u062D\u0631\u0643\u0629 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637\u061B \u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0627\u0644\u0646\u0642\u0644 \u0645\u062A\u0627\u062D \u0641\u064A \u064A\u0648\u0645 \u0627\u0644\u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0645\u062D\u062F\u062F.", 412);
       if (initial.status === "completed") {
         if (!visitorCanReadCompletedResult(actor, initial)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
         await syncKioskReceptionVisit(db, id, initial, actor, now);
-        return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor) };
+        return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor, day) };
       }
       const stage = visitorStageOf(initial);
       if (!visitorStageCanComplete(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0625\u062A\u0645\u0627\u0645 \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
@@ -1413,6 +1786,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         throw new ApiError("failed-precondition", "\u064A\u062C\u0628 \u0646\u0642\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0644\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062A\u0627\u0644\u064A\u0629 \u0642\u0628\u0644 \u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u062D\u0631\u0643\u0629.", 412);
       }
       const completedAt = new Date(now).toISOString();
+      const shippingLoadedAt = stage === "shipping" ? await markVisitorShippingCellLoaded(db, day, id, initial, actor, completedAt) : "";
       const result = await runTransaction(db, path, (current) => {
         if (!current || visitorStageOf(current) !== stage || current.status !== "claimed") return void 0;
         if (!visitorStageOwnedByActor(actor, current, stage)) return void 0;
@@ -1426,6 +1800,10 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
           ...outcome === "purchased" ? { boughtAt: completedAt } : {},
           completedAt,
           completedByUid: actor.uid,
+          ...stage === "shipping" ? {
+            shippingLoadedAt,
+            shippingAssignment: { ...current.shippingAssignment, loadedAt: shippingLoadedAt }
+          } : {},
           lastMovementAt: completedAt,
           history: visitorHistoryWith(current, visitorHistoryEvent(stage, completionAction, actor, completedAt, { toStage: "closed" }))
         };
@@ -1436,14 +1814,15 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (current.status === "completed") {
           if (!visitorCanReadCompletedResult(actor, current)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
           await syncKioskReceptionVisit(db, id, current, actor, now);
-          return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor) };
+          return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor, day) };
         }
         if (!visitorStageOwnedByActor(actor, current, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
         if (stage === "cashier" && current.deliveryRequired === true) throw new ApiError("failed-precondition", "\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0627\u0644\u0646\u0642\u0644\u061B \u0627\u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644 \u0623\u0648\u0644\u0627\u064B.", 412);
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u064A\u0628\u062F\u0623 \u0627\u0644\u0645\u0648\u0638\u0641 \u062E\u062F\u0645\u062A\u0647 \u0628\u0639\u062F\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
+      await releaseVisitorWindowLock(db, day, stage, actor, id);
       await syncKioskReceptionVisit(db, id, result.value, actor, now);
-      return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
+      return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "transferVisitorArrival": {
       const day = validateDay(data.day);
@@ -1502,8 +1881,9 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u062A\u0639\u062F \u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0646\u0642\u0644\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
+      await releaseVisitorWindowLock(db, day, stage, actor, id);
       await syncKioskReceptionVisit(db, id, result.value, actor, now);
-      return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
+      return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "registerVisitorPushSubscription": {
       const endpoint = asText(data.endpoint, 2048);
@@ -1885,7 +2265,7 @@ async function handleApiRequest(request, env, dependencies = {}) {
       actor = await requireRole(claims, ["reception.kiosk"], db);
     } else if (name === "registerVisitorPushSubscription" || name === "removeVisitorPushSubscription") {
       actor = await requireVisitorActor(claims, db, { allowRep: true, requireRep: true });
-    } else if (name === "claimVisitorArrival" || name === "completeVisitorArrival" || name === "transferVisitorArrival") {
+    } else if (name === "claimVisitorArrival" || name === "autoClaimVisitorArrival" || name === "completeVisitorArrival" || name === "transferVisitorArrival" || name === "getVisitorShippingOptions" || name === "assignVisitorShipping") {
       actor = await requireVisitorActor(claims, db, { allowManager: true, allowRep: true, allowStage: true });
     } else {
       const allowedPermissions = name === "customerQueueHealth" ? ["reception.kiosk", "reception.queue.manage"] : name === "getQueueRepresentatives" || name === "lookupCustomerInvoice" || name === "createCustomerQueueTicket" || name === "submitCustomerComplaint" || name === "createVisitorArrival" ? ["reception.kiosk"] : ["reception.queue.manage"];
