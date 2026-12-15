@@ -2986,6 +2986,8 @@
                 visitorArrivalReportsRequestId++;
                 clearTimeout(visitorArrivalHomeNoticeTimer);
                 visitorArrivalHomeNoticeTimer = null;
+                clearTimeout(visitorArrivalHomeCollapseTimer);
+                visitorArrivalHomeCollapseTimer = null;
                 if (el('visitorArrivalHomeNoticeHost')) el('visitorArrivalHomeNoticeHost').innerHTML = '';
                 stopSync();
                 fbUser = null;
@@ -14398,6 +14400,7 @@
         let visitorArrivalWorkflowStage = '';
         let visitorArrivalHomeNotices = [];
         let visitorArrivalHomeNoticeTimer = null;
+        let visitorArrivalHomeCollapseTimer = null;
         let visitorArrivalHomeNoticeSig = '';
         let visitorArrivalHomeNoticeOpen = false;
         let visitorArrivalSeenEvents = new Set();
@@ -16004,6 +16007,99 @@
                     .cq-keypad { gap:8px; padding:10px; }
                     .cq-key { min-height:58px; }
                 }
+                /* Elevated customer welcome / phone-entry kiosk screen */
+                .cq-kiosk-root::after { background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(180deg,rgba(2,6,23,.08),rgba(2,6,23,.32)); background-size:48px 48px,48px 48px,100% 100%; }
+                .cq-kiosk-shell-identity { width:min(1380px,100%); }
+                .cq-kiosk-shell-identity .cq-kiosk-header { padding:5px 2px; }
+                .cq-kiosk-shell-identity .cq-brand-icon { width:58px; height:58px; border-radius:20px; color:#e0faff; background:linear-gradient(145deg,rgba(34,211,238,.24),rgba(37,99,235,.22)); border-color:rgba(255,255,255,.32); box-shadow:0 12px 30px rgba(2,6,23,.25),inset 0 1px 0 rgba(255,255,255,.24); }
+                .cq-kiosk-shell-identity .cq-brand-copy strong { font-size:18px; }
+                .cq-kiosk-shell-identity .cq-terminal { padding:11px 16px; border-color:rgba(255,255,255,.30); background:rgba(255,255,255,.13); box-shadow:0 10px 26px rgba(2,6,23,.16),inset 0 1px 0 rgba(255,255,255,.16); font-size:13px; }
+                .cq-kiosk-shell-identity .cq-identity-panel { position:relative; isolation:isolate; overflow:hidden; width:min(1280px,100%); max-width:1280px; min-height:clamp(510px,67dvh,660px); padding:clamp(28px,3.3vw,52px); display:grid; grid-template-columns:minmax(0,1.08fr) minmax(340px,.92fr); align-items:stretch; gap:clamp(26px,3.5vw,50px); border:1px solid rgba(255,255,255,.92); border-radius:clamp(28px,3vw,40px); background:radial-gradient(circle at 8% 8%,rgba(34,211,238,.11),transparent 30%),radial-gradient(circle at 96% 94%,rgba(99,102,241,.10),transparent 34%),linear-gradient(145deg,#fff 0%,#fbfdff 54%,#f1f8ff 100%); box-shadow:0 38px 110px rgba(2,6,23,.34),0 0 0 8px rgba(255,255,255,.055),inset 0 1px 0 #fff; }
+                .cq-kiosk-shell-identity .cq-identity-panel::before { content:''; position:absolute; inset:13px; z-index:0; pointer-events:none; border:1px solid rgba(8,145,178,.11); border-radius:calc(clamp(28px,3vw,40px) - 10px); }
+                .cq-kiosk-shell-identity .cq-identity-panel > * { position:relative; z-index:1; }
+                .cq-kiosk-shell-identity .cq-identity-entry { min-height:100%; justify-content:center; gap:clamp(16px,2.3vh,25px); padding:clamp(24px,2.7vw,38px); border:1px solid rgba(8,145,178,.15); border-radius:30px; background:linear-gradient(155deg,rgba(255,255,255,.98),rgba(248,252,255,.96)); box-shadow:inset 0 1px 0 #fff,0 18px 44px rgba(15,23,42,.075); }
+                .cq-identity-brand { width:100%; display:flex; align-items:center; justify-content:center; gap:clamp(16px,2vw,26px); text-align:start; }
+                .cq-kiosk-shell-identity .cq-identity-logo { flex:0 0 auto; width:clamp(112px,11vw,142px); height:clamp(112px,11vw,142px); padding:8px; border:4px solid #fff; border-radius:34px; background:#fff; box-shadow:0 0 0 8px rgba(8,145,178,.075),0 20px 44px rgba(15,23,42,.16); }
+                .cq-identity-copy { min-width:0; }
+                .cq-identity-badge { display:inline-flex; align-items:center; gap:7px; margin-bottom:9px; padding:7px 11px; border:1px solid #cffafe; border-radius:999px; color:#0e7490; background:linear-gradient(135deg,#ecfeff,#eff6ff); font-size:11px; font-weight:950; }
+                .cq-identity-copy h1 { margin:0; color:#0f172a; font-size:clamp(29px,3.2vw,43px); line-height:1.18; font-weight:1000; letter-spacing:-.035em; }
+                .cq-identity-copy p { max-width:380px; margin:8px 0 0; color:#64748b; font-size:clamp(13px,1.25vw,15px); line-height:1.8; font-weight:650; }
+                .cq-kiosk-shell-identity .cq-identity-panel .cq-result-note { width:100%; margin:0; text-align:start; }
+                .cq-identity-form { width:100%; max-width:520px; }
+                .cq-identity-phone-field { width:100%; }
+                .cq-identity-label { display:flex !important; align-items:center; justify-content:space-between; gap:10px; margin-bottom:9px !important; color:#1e293b !important; }
+                .cq-identity-label b { font-size:14px; font-weight:950; }
+                .cq-identity-label small { color:#94a3b8; font-size:11px; font-weight:750; }
+                .cq-identity-input-wrap { position:relative; display:block; }
+                .cq-identity-input-wrap > i { position:absolute; z-index:1; top:50%; right:18px; transform:translateY(-50%); color:#0891b2; font-size:21px; pointer-events:none; }
+                .cq-kiosk-shell-identity .cq-identity-input-wrap .cq-identity-input { min-height:92px; padding:15px 58px 15px 18px; border:2px solid #cbd5e1; border-radius:20px; background:linear-gradient(180deg,#fff,#f8fbff); box-shadow:0 9px 22px rgba(15,23,42,.07),inset 0 2px 4px rgba(15,23,42,.025); font-size:clamp(28px,3.3vw,43px); }
+                .cq-kiosk-shell-identity .cq-identity-input-wrap .cq-identity-input:focus { border-color:#0891b2; box-shadow:0 0 0 6px rgba(8,145,178,.13),0 14px 30px rgba(8,145,178,.12); }
+                .cq-kiosk-shell-identity .cq-identity-actions { width:100%; justify-content:stretch; margin-top:15px; }
+                .cq-kiosk-shell-identity .cq-identity-actions .cq-btn { width:100%; min-width:0; min-height:66px; border-radius:18px; background:linear-gradient(110deg,#0891b2 0%,#2563eb 58%,#4f46e5 100%); box-shadow:0 15px 28px rgba(37,99,235,.23),inset 0 1px 0 rgba(255,255,255,.25); font-size:18px; }
+                .cq-identity-footnote { display:flex; align-items:center; justify-content:center; gap:8px; color:#64748b; font-size:11px; line-height:1.6; font-weight:750; }
+                .cq-identity-footnote i { color:#0891b2; }
+                .cq-keypad-area { min-width:0; min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; padding:clamp(22px,2.6vw,34px); border:1px solid rgba(8,145,178,.13); border-radius:30px; background:linear-gradient(145deg,rgba(239,250,255,.96),rgba(244,247,255,.98)); box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 18px 44px rgba(15,23,42,.07); }
+                .cq-keypad-heading { width:min(100%,430px); display:flex; align-items:center; justify-content:space-between; gap:12px; }
+                .cq-keypad-heading small { display:block; margin-bottom:4px; color:#0e7490; font-size:10px; font-weight:950; letter-spacing:.04em; }
+                .cq-keypad-heading strong { display:block; color:#0f172a; font-size:22px; font-weight:1000; }
+                .cq-keypad-chip { display:inline-flex; align-items:center; gap:6px; padding:8px 11px; border:1px solid #bae6fd; border-radius:999px; color:#0369a1; background:rgba(255,255,255,.78); font-size:10px; font-weight:900; white-space:nowrap; }
+                .cq-kiosk-shell-identity .cq-keypad { width:min(100%,430px); gap:12px; margin:0 auto; padding:17px; border:1px solid #d6e7f5; border-radius:28px; background:linear-gradient(145deg,#f8fcff,#eaf5ff); box-shadow:inset 0 1px 0 #fff,0 16px 36px rgba(15,23,42,.10); }
+                .cq-kiosk-shell-identity .cq-key { min-height:clamp(72px,8.6vh,90px); border-color:#d6e2ee; border-radius:19px; background:linear-gradient(180deg,#fff,#fafdff); box-shadow:0 5px 0 #d7e1ed,0 9px 16px rgba(15,23,42,.075); font-size:clamp(28px,3vw,36px); }
+                .cq-kiosk-shell-identity .cq-key:hover { border-color:#67e8f9; background:linear-gradient(180deg,#fff,#ecfeff); box-shadow:0 5px 0 #bae6fd,0 12px 20px rgba(8,145,178,.14); }
+                .cq-kiosk-shell-identity .cq-key:active { transform:translateY(3px); box-shadow:0 2px 0 #d7e1ed,0 4px 8px rgba(15,23,42,.06); }
+                .cq-kiosk-shell-identity .cq-key-action { font-family:inherit; font-size:15px; }
+                .cq-kiosk-shell-identity .cq-key-delete { font-family:Arial,sans-serif; font-size:27px; }
+                .cq-keypad-helper { width:min(100%,430px); margin:0; color:#64748b; text-align:center; font-size:11px; line-height:1.65; font-weight:750; }
+                .cq-keypad-helper i { margin-inline-end:5px; color:#0891b2; }
+                .cq-services-grid { width:min(1240px,100%); gap:24px; }
+                .cq-service-card { min-height:282px; padding:32px; border-radius:31px; border-color:rgba(255,255,255,.82); background:linear-gradient(155deg,rgba(255,255,255,.99),rgba(245,250,255,.97)); box-shadow:0 24px 56px rgba(2,6,23,.22),inset 0 1px 0 #fff; }
+                .cq-service-card:hover { transform:translateY(-7px); box-shadow:0 32px 66px rgba(2,6,23,.30),inset 0 1px 0 #fff; }
+                @media (max-width:900px) {
+                    .cq-kiosk-shell-identity { width:min(1100px,100%); }
+                    .cq-kiosk-shell-identity .cq-identity-panel { width:min(760px,100%); min-height:0; grid-template-columns:minmax(0,1fr); gap:18px; }
+                    .cq-keypad-area { min-height:0; }
+                }
+                @media (max-width:760px) {
+                    .cq-kiosk-shell-identity { gap:14px; padding:15px 12px; }
+                    .cq-kiosk-shell-identity .cq-kiosk-header { gap:8px; }
+                    .cq-kiosk-shell-identity .cq-brand-copy strong { font-size:14px; }
+                    .cq-kiosk-shell-identity .cq-terminal { padding:8px 10px; font-size:10px; }
+                    .cq-kiosk-shell-identity .cq-identity-panel { width:100%; padding:19px 14px; gap:14px; border-radius:25px; }
+                    .cq-kiosk-shell-identity .cq-identity-panel::before { inset:8px; border-radius:18px; }
+                    .cq-kiosk-shell-identity .cq-identity-entry { gap:14px; padding:17px 14px; border-radius:22px; }
+                    .cq-identity-brand { gap:12px; }
+                    .cq-kiosk-shell-identity .cq-identity-logo { width:76px; height:76px; padding:5px; border-width:3px; border-radius:20px; }
+                    .cq-identity-badge { margin-bottom:6px; padding:5px 8px; font-size:9px; }
+                    .cq-identity-copy h1 { font-size:25px; }
+                    .cq-identity-copy p { margin-top:5px; font-size:11px; line-height:1.6; }
+                    .cq-identity-label b { font-size:12px; }
+                    .cq-identity-label small { font-size:9px; }
+                    .cq-identity-input-wrap > i { right:13px; font-size:18px; }
+                    .cq-kiosk-shell-identity .cq-identity-input-wrap .cq-identity-input { min-height:66px; padding:12px 45px 12px 12px; border-radius:16px; font-size:clamp(23px,7vw,32px); }
+                    .cq-kiosk-shell-identity .cq-identity-actions .cq-btn { min-height:56px; border-radius:15px; font-size:16px; }
+                    .cq-identity-footnote { font-size:10px; }
+                    .cq-keypad-area { gap:12px; padding:14px 12px; border-radius:22px; }
+                    .cq-keypad-heading strong { font-size:19px; }
+                    .cq-keypad-chip { padding:6px 8px; font-size:9px; }
+                    .cq-kiosk-shell-identity .cq-keypad { gap:8px; padding:10px; border-radius:20px; }
+                    .cq-kiosk-shell-identity .cq-key { min-height:clamp(54px,8vh,68px); border-radius:15px; font-size:25px; }
+                    .cq-kiosk-shell-identity .cq-key-action { font-size:13px; }
+                    .cq-kiosk-shell-identity .cq-key-delete { font-size:23px; }
+                    .cq-keypad-helper { font-size:10px; }
+                    .cq-service-card { min-height:132px; padding:18px; border-radius:23px; }
+                    .cq-services-grid { gap:14px; }
+                }
+                @media (max-height:700px) and (min-width:901px) {
+                    .cq-kiosk-shell-identity { gap:10px; padding-top:12px; padding-bottom:12px; }
+                    .cq-kiosk-shell-identity .cq-identity-panel { min-height:0; padding:20px 30px; gap:24px; }
+                    .cq-kiosk-shell-identity .cq-identity-entry { gap:12px; padding:18px 22px; }
+                    .cq-kiosk-shell-identity .cq-identity-logo { width:100px; height:100px; }
+                    .cq-kiosk-shell-identity .cq-identity-input-wrap .cq-identity-input { min-height:68px; font-size:30px; }
+                    .cq-kiosk-shell-identity .cq-identity-actions .cq-btn { min-height:52px; }
+                    .cq-keypad-area { gap:10px; padding:15px; }
+                    .cq-kiosk-shell-identity .cq-keypad { gap:8px; padding:10px; }
+                    .cq-kiosk-shell-identity .cq-key { min-height:53px; }
+                }
                 #queueKioskPrintRoot { display:none; }
                 @media print {
                     @page { margin:4mm; }
@@ -16189,26 +16285,41 @@
             if (state.step === 'identity') {
                 return `<section class="cq-panel cq-identity-panel">
                         <div class="cq-identity-entry">
-                            <img class="cq-identity-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة">
+                            <div class="cq-identity-brand">
+                                <img class="cq-identity-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة">
+                                <div class="cq-identity-copy">
+                                    <span class="cq-identity-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> استقبال سريع وسهل</span>
+                                    <h1>أهلاً بك</h1>
+                                    <p>أدخل رقم الموبايل للمتابعة واختيار الخدمة المناسبة.</p>
+                                </div>
+                            </div>
                             ${queueKioskNoticeHtml()}
                             <form class="cq-identity-form" onsubmit="queueKioskSubmit(event,'identity')">
-                                <label class="cq-field"><input id="queueKioskPhoneInput" class="cq-input cq-identity-input" name="phone" type="tel" inputmode="none" required maxlength="18" autocomplete="tel" dir="ltr" aria-label="رقم الموبايل" value="${esc(state.phone)}" oninput="queueKioskPhoneInput(this)" placeholder="01xxxxxxxxx"></label>
+                                <label class="cq-field cq-identity-phone-field">
+                                    <span class="cq-identity-label"><b>رقم الموبايل</b><small>اكتب الرقم المسجّل لديك</small></span>
+                                    <span class="cq-identity-input-wrap"><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i><input id="queueKioskPhoneInput" class="cq-input cq-identity-input" name="phone" type="tel" inputmode="none" required maxlength="18" autocomplete="tel" dir="ltr" aria-label="رقم الموبايل" value="${esc(state.phone)}" oninput="queueKioskPhoneInput(this)" placeholder="01xxxxxxxxx"></span>
+                                </label>
                                 <div class="cq-actions cq-identity-actions"><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ تسجيل الوصول…' : 'متابعة <i class="fa-solid fa-arrow-left"></i>'}</button></div>
                             </form>
+                            <div class="cq-identity-footnote"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>تابع لإتمام تسجيل الوصول واختيار الخدمة.</span></div>
                         </div>
-                        <div class="cq-keypad" role="group" aria-label="لوحة أرقام الهاتف">
-                            <button type="button" class="cq-key" onclick="queueKioskKey('1')" aria-label="1">1</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('2')" aria-label="2">2</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('3')" aria-label="3">3</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('4')" aria-label="4">4</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('5')" aria-label="5">5</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('6')" aria-label="6">6</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('7')" aria-label="7">7</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('8')" aria-label="8">8</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('9')" aria-label="9">9</button>
-                            <button type="button" class="cq-key cq-key-action cq-key-clear" onclick="queueKioskKey('clear')" aria-label="مسح رقم الهاتف بالكامل">مسح</button>
-                            <button type="button" class="cq-key" onclick="queueKioskKey('0')" aria-label="0">0</button>
-                            <button type="button" class="cq-key cq-key-action cq-key-delete" onclick="queueKioskKey('backspace')" aria-label="حذف آخر رقم"><span aria-hidden="true">⌫</span></button>
+                        <div class="cq-keypad-area">
+                            <div class="cq-keypad-heading"><div><small>إدخال مباشر</small><strong>لوحة الأرقام</strong></div><span class="cq-keypad-chip"><i class="fa-solid fa-hand-pointer" aria-hidden="true"></i> لمس سهل</span></div>
+                            <div class="cq-keypad" role="group" aria-label="لوحة أرقام الهاتف">
+                                <button type="button" class="cq-key" onclick="queueKioskKey('1')" aria-label="1">1</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('2')" aria-label="2">2</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('3')" aria-label="3">3</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('4')" aria-label="4">4</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('5')" aria-label="5">5</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('6')" aria-label="6">6</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('7')" aria-label="7">7</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('8')" aria-label="8">8</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('9')" aria-label="9">9</button>
+                                <button type="button" class="cq-key cq-key-action cq-key-clear" onclick="queueKioskKey('clear')" aria-label="مسح رقم الهاتف بالكامل">مسح</button>
+                                <button type="button" class="cq-key" onclick="queueKioskKey('0')" aria-label="0">0</button>
+                                <button type="button" class="cq-key cq-key-action cq-key-delete" onclick="queueKioskKey('backspace')" aria-label="حذف آخر رقم"><span aria-hidden="true">⌫</span></button>
+                            </div>
+                            <p class="cq-keypad-helper"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> اضغط الأرقام بالترتيب لإدخال رقم هاتفك.</p>
                         </div>
                     </section>`;
             }
@@ -16412,7 +16523,7 @@
         function queueKioskPageHtml() {
             const systemName = (appData && appData.settings && appData.settings.systemName) || 'منظومة الرحمة';
             return `<div class="cq-kiosk-root" dir="rtl">
-                <div class="cq-kiosk-shell">
+                <div id="queueKioskShell" class="cq-kiosk-shell ${queueKioskState.step === 'identity' ? 'cq-kiosk-shell-identity' : ''}">
                     <header class="cq-kiosk-header"><div class="cq-brand"><span class="cq-brand-icon"><i class="fa-solid fa-door-open"></i></span><span class="cq-brand-copy"><small>مرحباً بك في</small><strong>${esc(systemName)}</strong></span></div><span class="cq-terminal"><i class="cq-terminal-dot"></i> استقبال العملاء</span></header>
                     <main id="queueKioskStage" class="cq-kiosk-stage ${queueKioskState.step !== 'identity' ? 'cq-kiosk-stage-has-progress' : ''}" aria-live="polite">${queueKioskContentHtml()}</main>
                 </div>
@@ -16440,6 +16551,8 @@
 
         function queueKioskRepaint() {
             const host = el('queueKioskStage');
+            const shell = el('queueKioskShell');
+            if (shell) shell.classList.toggle('cq-kiosk-shell-identity', queueKioskState.step === 'identity');
             if (host) {
                 host.innerHTML = queueKioskContentHtml();
                 host.classList.toggle('cq-kiosk-stage-has-progress', queueKioskState.step !== 'identity');
@@ -17014,6 +17127,8 @@
                 visitorArrivalHomeNoticeOpen = false;
                 clearTimeout(visitorArrivalHomeNoticeTimer);
                 visitorArrivalHomeNoticeTimer = null;
+                clearTimeout(visitorArrivalHomeCollapseTimer);
+                visitorArrivalHomeCollapseTimer = null;
             }
             const rows = Array.isArray(items) ? items : [];
             if (!visitorArrivalHasBaseline) {
@@ -17044,6 +17159,8 @@
             items.forEach(item => byKey.set(item.noticeKey, { ...item, dismissed: false }));
             visitorArrivalHomeNotices = [...byKey.values()].sort((a, b) => a.noticedAt - b.noticedAt).slice(-50);
             visitorArrivalHomeNoticeOpen = true;
+            clearTimeout(visitorArrivalHomeCollapseTimer);
+            visitorArrivalHomeCollapseTimer = null;
             if (!silent && homeCfg.soundOn) homeBeep();
             if (!silent && homeCfg.vibrateOn && navigator.vibrate) { try { navigator.vibrate([140, 70, 140]); } catch (_) {} }
             clearTimeout(visitorArrivalHomeNoticeTimer);
@@ -17060,6 +17177,8 @@
             visitorArrivalHomeNoticeOpen = false;
             clearTimeout(visitorArrivalHomeNoticeTimer);
             visitorArrivalHomeNoticeTimer = null;
+            clearTimeout(visitorArrivalHomeCollapseTimer);
+            visitorArrivalHomeCollapseTimer = null;
             visitorArrivalHomeNoticeSig = '';
             visitorArrivalHomeNoticeRender();
         }
@@ -17068,7 +17187,28 @@
             visitorArrivalHomeNoticeOpen = visitorArrivalHomeNotices.length > 0;
             clearTimeout(visitorArrivalHomeNoticeTimer);
             visitorArrivalHomeNoticeTimer = null;
+            clearTimeout(visitorArrivalHomeCollapseTimer);
+            visitorArrivalHomeCollapseTimer = null;
             visitorArrivalHomeNoticeSig = '';
+            visitorArrivalHomeNoticeRender();
+        }
+        function visitorArrivalHomeCollapse() {
+            clearTimeout(visitorArrivalHomeNoticeTimer);
+            visitorArrivalHomeNoticeTimer = null;
+            visitorArrivalHomeNoticeOpen = false;
+            visitorArrivalHomeNoticeSig = '';
+            clearTimeout(visitorArrivalHomeCollapseTimer);
+            const panel = document.getElementById('visitorArrivalSidePanel');
+            if (panel) {
+                panel.classList.remove('va-open');
+                visitorArrivalHomeCollapseTimer = setTimeout(() => {
+                    visitorArrivalHomeCollapseTimer = null;
+                    visitorArrivalHomeNoticeSig = '';
+                    visitorArrivalHomeNoticeRender();
+                }, 360);
+                return;
+            }
+            visitorArrivalHomeCollapseTimer = null;
             visitorArrivalHomeNoticeRender();
         }
         function visitorArrivalHomeClaim(arrivalId) {
@@ -17086,6 +17226,42 @@
                 && visitorArrivalCanLoadQueue();
             return globalMonitor || visitorSurface;
         }
+        let visitorArrivalOutsideDismissBound = false;
+        function visitorArrivalPopupSide() {
+            try { return debtPopupCfg && debtPopupCfg.side === 'right' ? 'right' : 'left'; }
+            catch (_) { return 'left'; }
+        }
+        function visitorArrivalPopupInjectStyle() {
+            if (document.getElementById('visitorArrivalPopupStyle')) return;
+            const style = document.createElement('style');
+            style.id = 'visitorArrivalPopupStyle';
+            style.textContent = `
+                .va-panel { position:fixed; top:4.8rem; z-index:45; width:min(21.5rem,calc(100vw - 1.5rem)); max-height:calc(100vh - 6rem); display:flex; flex-direction:column; border-radius:1rem; background:#fff; border:1px solid #a5f3fc; box-shadow:0 18px 42px -12px rgba(15,23,42,.28); will-change:transform,opacity; transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .28s ease; touch-action:pan-y; pointer-events:auto; }
+                .va-panel.va-left { left:.9rem; transform:translate3d(-115%,0,0); opacity:0; }
+                .va-panel.va-right { right:.9rem; transform:translate3d(115%,0,0); opacity:0; }
+                .va-panel.va-open { transform:translate3d(0,0,0)!important; opacity:1!important; }
+                .va-tab { position:fixed; top:5.2rem; z-index:44; display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .75rem; color:#fff; background:#0e7490; border:1px solid rgba(255,255,255,.18); box-shadow:0 8px 20px -6px rgba(8,145,178,.55); font-size:.75rem; font-weight:800; cursor:pointer; transition:transform .2s ease,background .2s ease; pointer-events:auto; }
+                .va-tab:hover { background:#155e75; }
+                .va-tab.va-left { left:0; border-radius:0 .85rem .85rem 0; }
+                .va-tab.va-left:hover { transform:translateX(2px); }
+                .va-tab.va-right { right:0; border-radius:.85rem 0 0 .85rem; }
+                .va-tab.va-right:hover { transform:translateX(-2px); }
+                @media (max-width:640px) {
+                    .va-panel { top:4.8rem; width:min(21.5rem,calc(100vw - 1rem)); max-height:calc(100dvh - 6rem); }
+                    .va-panel.va-left { left:.5rem; }
+                    .va-panel.va-right { right:.5rem; }
+                    .va-tab { top:5.2rem; }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+        function visitorArrivalHomeCollapse() {
+            clearTimeout(visitorArrivalHomeNoticeTimer);
+            visitorArrivalHomeNoticeTimer = null;
+            visitorArrivalHomeNoticeOpen = false;
+            visitorArrivalHomeNoticeSig = '';
+            visitorArrivalHomeNoticeRender();
+        }
         function visitorArrivalHomeNoticeRender() {
             const host = el('visitorArrivalHomeNoticeHost');
             if (!host) return;
@@ -17093,32 +17269,58 @@
             if (!visitorArrivalNoticeSurfaceAllowed() || !visitorArrivalHomeNotices.length) {
                 if (host.innerHTML) host.innerHTML = '';
                 visitorArrivalHomeNoticeSig = '';
+                clearTimeout(visitorArrivalHomeCollapseTimer);
+                visitorArrivalHomeCollapseTimer = null;
                 if (!visitorArrivalHomeNotices.length) { clearTimeout(visitorArrivalHomeNoticeTimer); visitorArrivalHomeNoticeTimer = null; }
                 return;
             }
-            const notices = visitorArrivalHomeNotices.filter(item => !item.dismissed).slice(-4).reverse();
+            if (visitorArrivalHomeCollapseTimer && !visitorArrivalHomeNoticeOpen) return;
+            visitorArrivalPopupInjectStyle();
+            if (!visitorArrivalOutsideDismissBound) {
+                document.addEventListener('pointerdown', event => {
+                    if (!visitorArrivalHomeNoticeOpen) return;
+                    const panel = document.getElementById('visitorArrivalSidePanel');
+                    const tab = document.getElementById('visitorArrivalSideTab');
+                    if (panel && panel.contains(event.target)) return;
+                    if (tab && tab.contains(event.target)) return;
+                    visitorArrivalHomeCollapse();
+                }, true);
+                visitorArrivalOutsideDismissBound = true;
+            }
+            const notices = visitorArrivalHomeNotices.filter(item => !item.dismissed).slice(-6).reverse();
             const showPopup = visitorArrivalHomeNoticeOpen && notices.length > 0;
+            const pendingCount = Math.max(visitorArrivalHomeNotices.length, visitorArrivalItems.filter(visitorArrivalHomeNotifyEligible).length);
             const noticeSig = `${showPopup ? 'open' : 'closed'}|${visitorArrivalHomeNotices.length}|${notices.map(item => item.noticeKey).join('|')}`;
             if (noticeSig === visitorArrivalHomeNoticeSig && host.innerHTML) return;
             visitorArrivalHomeNoticeSig = noticeSig;
-            const popup = showPopup ? `<section class="fixed inset-x-3 top-3 mx-auto w-full max-w-2xl pointer-events-auto rounded-2xl border border-cyan-200 bg-white/95 shadow-2xl backdrop-blur-md overflow-hidden" role="alert" aria-live="assertive">
-                <div class="flex items-center justify-between gap-3 px-4 py-3 bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white"><div class="min-w-0"><b class="block text-sm sm:text-base"><i class="fa-solid fa-bell-concierge me-1.5 text-cyan-200"></i>وصل زائر جديد</b><span class="text-[11px] text-slate-300">${notices.length > 1 ? `${notices.length} وصولات جديدة تنتظر المتابعة` : 'تم تسجيل رقم دخول جديد في الاستقبال'}</span></div><button type="button" onclick="visitorArrivalHomeDismissAll()" aria-label="إغلاق التنبيه" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20"><i class="fa-solid fa-xmark"></i></button></div>
-                <div class="divide-y divide-slate-100">${notices.map(item => {
+            const sideClass = visitorArrivalPopupSide();
+            const existingPanel = document.getElementById('visitorArrivalSidePanel');
+            const keepPanelOpen = !!(existingPanel && existingPanel.classList.contains('va-open'));
+            const popup = showPopup ? `<aside id="visitorArrivalSidePanel" class="va-panel va-${sideClass}" role="alert" aria-live="assertive" aria-label="وصولات العملاء الجديدة">
+                <div class="px-3.5 py-2.5 rounded-t-2xl bg-gradient-to-l from-cyan-700 to-slate-900 text-white flex items-center justify-between gap-2 shrink-0">
+                    <div class="min-w-0"><div class="font-black text-sm flex items-center gap-1.5"><i class="fa-solid fa-bell-concierge text-cyan-200"></i><span>وصولات العملاء</span><span class="px-1.5 py-0.5 rounded-full bg-white/20 text-[11px] font-mono">${pendingCount}</span></div><div class="text-[11px] text-cyan-100 font-bold mt-0.5">${notices.length > 1 ? `${notices.length} زوار بانتظار المتابعة` : 'يوجد زائر جديد بانتظار استلامك'}</div></div>
+                    <button type="button" onclick="visitorArrivalHomeCollapse()" title="إرجاع القائمة إلى الجانب" aria-label="إرجاع القائمة إلى الجانب" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div class="divide-y divide-slate-100 overflow-y-auto flex-1 px-1">${notices.map(item => {
                     const canClaim = visitorArrivalCanClaimItem(item);
-                    return `<article class="p-3 sm:p-4 flex flex-wrap items-center gap-3"><div class="min-w-11 min-h-11 px-1 rounded-xl bg-cyan-50 text-cyan-800 flex flex-col items-center justify-center font-black text-[9px] shrink-0 leading-tight" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="text-slate-500">#${esc(item.entryNo)}</small></div><div class="min-w-0 flex-1"><b class="block text-sm text-slate-900">كود <bdi dir="ltr">${esc(item.visitNo || item.entryNo)}</bdi> · ${esc(visitorArrivalStageLabel(item.stage))} · ${item.phoneLast3 ? `آخر 3 أرقام ••• ${esc(item.phoneLast3)}` : 'زائر جديد'}</b><span class="text-[11px] text-slate-500">وصول ${esc(item.entryNo)}${item.queueTicketNo ? ` · رقم الدور ${esc(item.queueTicketNo)}` : ''} · ${esc(queueAdminTime(item.arrivedAt))} · ${item.assignedRepName ? `المندوب ${esc(item.assignedRepName)}` : 'بانتظار الاستلام'}</span></div><div class="flex items-center gap-2"><button type="button" onclick="${canClaim ? `visitorArrivalHomeClaim('${esc(item.id)}')` : "navigate('reception/workspace')"}" class="px-3 py-2 rounded-xl ${canClaim ? 'bg-brand-600 hover:bg-brand-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-xs font-black">${canClaim ? 'استلام الآن' : 'فتح شاشة العمل'}</button><button type="button" onclick="visitorArrivalHomeDismiss('${esc(item.id)}')" aria-label="إخفاء" class="w-9 h-9 rounded-xl text-slate-400 hover:bg-slate-100"><i class="fa-solid fa-xmark"></i></button></div></article>`;
+                    return `<article class="px-2.5 py-2.5 hover:bg-cyan-50/50 rounded-xl transition-colors flex items-start justify-between gap-2">
+                        <div class="min-w-0 flex-1"><div class="font-black text-xs text-slate-800 flex items-center gap-1.5 flex-wrap"><bdi dir="ltr" class="text-cyan-800">${esc(item.visitNo || item.entryNo)}</bdi><span>${esc(visitorArrivalStageLabel(item.stage))}</span></div><div class="flex items-center gap-1.5 mt-1.5 flex-wrap"><span class="px-1.5 py-0.5 rounded border border-cyan-100 bg-cyan-50 text-[10px] font-bold text-cyan-800">وصول ${esc(item.entryNo)}</span>${item.phoneLast3 ? `<span class="text-[10px] font-bold text-slate-500">آخر 3 أرقام ••• ${esc(item.phoneLast3)}</span>` : ''}${item.assignedRepName ? `<span class="text-[10px] font-bold text-slate-500">المندوب ${esc(item.assignedRepName)}</span>` : ''}</div></div>
+                        <div class="flex flex-col items-end gap-1.5 shrink-0"><button type="button" onclick="${canClaim ? `visitorArrivalHomeClaim('${esc(item.id)}')` : "navigate('reception/workspace')"}" class="px-2.5 py-1.5 rounded-lg ${canClaim ? 'bg-cyan-700 hover:bg-cyan-800 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-[10px] font-black">${canClaim ? 'استلام الآن' : 'فتح المهام'}</button><button type="button" onclick="visitorArrivalHomeDismiss('${esc(item.id)}')" aria-label="إخفاء هذا الوصول" class="px-2 py-0.5 text-[10px] font-bold text-slate-400 hover:text-rose-600">إخفاء</button></div>
+                    </article>`;
                 }).join('')}</div>
-                <div class="px-4 py-2 border-t border-slate-100 flex justify-between items-center gap-2"><span class="text-[10px] text-slate-500"><i class="fa-solid fa-shield-halved me-1"></i>المعروض كود الزيارة وآخر 3 أرقام فقط</span><button type="button" onclick="navigate('reception/workspace')" class="text-xs text-cyan-800 font-black hover:underline">فتح قائمة العمل <i class="fa-solid fa-arrow-left ms-1"></i></button></div>
-            </section>` : '';
-            const pendingCount = Math.max(visitorArrivalHomeNotices.length, visitorArrivalItems.filter(visitorArrivalHomeNotifyEligible).length);
-            const persistent = !showPopup && pendingCount > 0 ? `<button type="button" onclick="visitorArrivalHomeReopenNotices()" class="fixed bottom-4 start-4 pointer-events-auto inline-flex items-center gap-2 rounded-2xl bg-slate-950 text-white px-4 py-3 shadow-2xl border border-cyan-300/40 hover:bg-cyan-950 focus:outline-none focus:ring-2 focus:ring-cyan-300" aria-label="فتح الوصولات الجديدة"><span class="relative"><i class="fa-solid fa-bell-concierge text-cyan-200"></i><b class="absolute -top-3 -end-3 min-w-5 h-5 rounded-full bg-rose-600 text-[10px] flex items-center justify-center px-1">${pendingCount}</b></span><span class="text-xs font-black">وصولات جديدة تنتظر المتابعة</span><i class="fa-solid fa-chevron-up text-[10px]"></i></button>` : '';
-            host.innerHTML = `${popup}${persistent}`;
-            if (showPopup && !visitorArrivalHomeNoticeTimer) visitorArrivalHomeNoticeTimer = setTimeout(() => {
-                visitorArrivalHomeNotices = visitorArrivalHomeNotices.map(item => ({ ...item, dismissed: true }));
-                visitorArrivalHomeNoticeOpen = false;
-                visitorArrivalHomeNoticeTimer = null;
-                visitorArrivalHomeNoticeSig = '';
-                visitorArrivalHomeNoticeRender();
-            }, 18000);
+                <div class="px-3 py-2 bg-slate-50 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-2 shrink-0"><span class="text-[10px] font-bold text-slate-400"><i class="fa-solid fa-arrow-pointer me-1"></i>اضغط خارج القائمة لإرجاعها إلى الجانب</span><button type="button" onclick="visitorArrivalHomeCollapse(); navigate('reception/workspace')" class="text-[11px] font-black text-cyan-800 hover:text-cyan-950">فتح مهام الزوار ←</button></div>
+            </aside>` : '';
+            const sideTab = !showPopup && pendingCount > 0 ? `<button type="button" id="visitorArrivalSideTab" onclick="visitorArrivalHomeReopenNotices()" class="va-tab va-${sideClass}" aria-label="فتح قائمة وصولات العملاء"><i class="fa-solid fa-bell-concierge"></i><span>وصولات (${pendingCount})</span><i class="fa-solid fa-chevron-${sideClass === 'right' ? 'left' : 'right'} text-[10px]"></i></button>` : '';
+            host.innerHTML = `${popup}${sideTab}`;
+            if (showPopup) {
+                const panel = document.getElementById('visitorArrivalSidePanel');
+                if (panel && keepPanelOpen) panel.classList.add('va-open');
+                else requestAnimationFrame(() => {
+                    const currentPanel = document.getElementById('visitorArrivalSidePanel');
+                    if (currentPanel && visitorArrivalHomeNoticeOpen) currentPanel.classList.add('va-open');
+                });
+            }
+            if (typeof sidePopupsReflow === 'function') requestAnimationFrame(sidePopupsReflow);
         }
 
         function visitorArrivalHomeItemCard(item) {
@@ -35296,9 +35498,11 @@
             const aPanel = document.getElementById('annSidePopup');
             const dTab = document.getElementById('debtSideTab');
             const aTab = document.getElementById('annSideTab');
+            const vPanel = document.getElementById('visitorArrivalSidePanel');
+            const vTab = document.getElementById('visitorArrivalSideTab');
 
             // Reset inline overrides first
-            [dPanel, aPanel, dTab, aTab].forEach(node => {
+            [dPanel, aPanel, dTab, aTab, vPanel, vTab].forEach(node => {
                 if (!node) return;
                 node.style.top = '';
                 node.style.maxHeight = '';
@@ -35309,6 +35513,55 @@
             const aSide = (aPos === 'left' || aPos === 'right') ? aPos : null;
             const dTabSide = (typeof debtPopupCfg !== 'undefined' && debtPopupCfg && debtPopupCfg.side === 'right') ? 'right' : 'left';
             const aTabSide = (typeof annPopupTabSide === 'function') ? annPopupTabSide() : 'right';
+
+            // When arrival notices use the side drawer, stack all side popups/tabs instead of allowing them to overlap.
+            if (vPanel || vTab) {
+                const visitorSide = (typeof visitorArrivalPopupSide === 'function') ? visitorArrivalPopupSide() : 'left';
+                const topStart = 76;
+                const tabStart = 82;
+                const bottomPad = 14;
+                const gap = 10;
+                const panelItems = [
+                    { node: dPanel, side: dSide },
+                    { node: vPanel, side: visitorSide },
+                    { node: aPanel, side: aSide }
+                ].filter(item => item.node && item.side);
+                const tabItems = [
+                    { node: dTab, side: dTabSide },
+                    { node: vTab, side: visitorSide },
+                    { node: aTab, side: aTabSide }
+                ].filter(item => item.node && item.side);
+
+                ['left', 'right'].forEach(side => {
+                    const panels = panelItems.filter(item => item.side === side);
+                    const tabs = tabItems.filter(item => item.side === side);
+                    const available = Math.max(180, window.innerHeight - topStart - bottomPad);
+                    const tabHeights = tabs.map(item => item.node.offsetHeight || 38);
+                    const tabSpace = tabHeights.reduce((sum, height) => sum + height, 0)
+                        + Math.max(0, tabs.length - 1) * gap;
+                    const panelGaps = Math.max(0, panels.length - 1) * gap;
+                    const panelTabGap = panels.length && tabs.length ? gap : 0;
+                    const panelBudget = Math.max(90, available - tabSpace - panelGaps - panelTabGap);
+                    const maxPanelHeight = panels.length ? Math.max(90, Math.floor(panelBudget / panels.length)) : 0;
+                    let cursor = topStart;
+                    panels.forEach((item, index) => {
+                        item.node.style.top = cursor + 'px';
+                        item.node.style.maxHeight = maxPanelHeight + 'px';
+                        const panelHeight = Math.min(item.node.offsetHeight || maxPanelHeight, maxPanelHeight);
+                        cursor += panelHeight + (index < panels.length - 1 ? gap : 0);
+                    });
+                    if (tabs.length) {
+                        let tabTop = panels.length ? cursor + gap : tabStart;
+                        tabs.forEach((item, index) => {
+                            const height = tabHeights[index] || 38;
+                            tabTop = Math.min(tabTop, Math.max(tabStart, window.innerHeight - bottomPad - height - (tabs.length - index - 1) * (38 + gap)));
+                            item.node.style.top = tabTop + 'px';
+                            tabTop += height + gap;
+                        });
+                    }
+                });
+                return;
+            }
 
             const topStart = 76;   // 4.75rem (below top header)
             const tabStart = 82;   // 5.125rem
@@ -41087,5 +41340,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a851de5f9f4c3e',t:'MTc5NzM2NzgxNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a851de5f9f4c3e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a8a7d0fcb6ee84',t:'MTc5NzM3MTMzOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a8a7d0fcb6ee84',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
