@@ -5306,7 +5306,9 @@
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
             const visitorQueueScreenActive = name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(param);
-            const visitorHomeMonitorActive = name === 'home' && typeof visitorArrivalHomeMonitorAllowed === 'function' && visitorArrivalHomeMonitorAllowed();
+            const visitorHomeMonitorActive = !(name === 'reception' && param === 'kiosk')
+                && typeof visitorArrivalHomeMonitorAllowed === 'function'
+                && visitorArrivalHomeMonitorAllowed();
             if (!(visitorQueueScreenActive || visitorHomeMonitorActive) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
             if (!(name === 'reception' && param === 'kiosk') && typeof queueKioskArrivalStatusStop === 'function') queueKioskArrivalStatusStop();
             if (document.body.classList.contains('customer-kiosk-on') && !(name === 'reception' && param === 'kiosk')) {
@@ -5374,6 +5376,7 @@
                 if (name !== 'finance' && !(name === 'reception' && param === 'kiosk')) contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
                 renderChrome(name);
                 if (view.after) view.after();
+                if (visitorHomeMonitorActive && typeof visitorArrivalStart === 'function') visitorArrivalStart();
                 if (window.App && App.Motion && !skipPageMotion) {
                     App.Motion.tagTilt();
                     if (animatePage) App.Motion.pageIn();
@@ -17076,11 +17079,12 @@
         }
         function visitorArrivalNoticeSurfaceAllowed() {
             const route = parseRoute();
-            const homeSurface = route.name === 'home' && visitorArrivalHomeMonitorAllowed();
+            const kioskSurface = route.name === 'reception' && route.param === 'kiosk';
+            const globalMonitor = !kioskSurface && visitorArrivalHomeMonitorAllowed();
             const visitorSurface = route.name === 'reception'
                 && ['arrivals', 'workflow', 'workspace'].includes(route.param)
                 && visitorArrivalCanLoadQueue();
-            return homeSurface || visitorSurface;
+            return globalMonitor || visitorSurface;
         }
         function visitorArrivalHomeNoticeRender() {
             const host = el('visitorArrivalHomeNoticeHost');
@@ -17297,8 +17301,8 @@
             visitorArrivalPollTimer = setInterval(() => {
                 const route = parseRoute();
                 const onVisitorPage = route.name === 'reception' && ['arrivals', 'workflow', 'workspace'].includes(route.param);
-                const onHome = route.name === 'home' && visitorArrivalHomeMonitorAllowed();
-                if (document.hidden || !(onVisitorPage || onHome)) return;
+                const monitorAllowed = !(route.name === 'reception' && route.param === 'kiosk') && visitorArrivalHomeMonitorAllowed();
+                if (document.hidden || !(onVisitorPage || monitorAllowed)) return;
                 visitorArrivalLoad(true);
             }, 5000);
         }
@@ -41083,5 +41087,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a83e49789c6073',t:'MTc5NzM2NzAxNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a83e49789c6073',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a851de5f9f4c3e',t:'MTc5NzM2NzgxNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a851de5f9f4c3e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
