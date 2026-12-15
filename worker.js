@@ -630,9 +630,10 @@ async function notifyActiveRepresentatives(db, env, arrival, now, fetchImpl = fe
         if (!user || user.active !== true || user.repId !== repId || rep.uid !== uid) return;
         const result = await sendWebPush(subscription, JSON.stringify({
           title: "\u0648\u0635\u0644 \u0632\u0627\u0626\u0631 \u062C\u062F\u064A\u062F",
-          body: `\u0631\u0642\u0645 \u0627\u0644\u062F\u062E\u0648\u0644 ${arrival.entryNo} \xB7 \u0622\u062E\u0631 \u0663 \u0623\u0631\u0642\u0627\u0645 ${arrival.phoneLast3}`,
+          body: `${arrival.visitNo ? `\u0643\u0648\u062F \u0627\u0644\u0632\u064A\u0627\u0631\u0629 ${arrival.visitNo} \xB7 ` : ""}\u0631\u0642\u0645 \u0627\u0644\u0648\u0635\u0648\u0644 ${arrival.entryNo} \xB7 \u0622\u062E\u0631 \u0663 \u0623\u0631\u0642\u0627\u0645 ${arrival.phoneLast3}`,
           url: "#/reception/arrivals",
           tag: `visitor-arrival-${arrival.id}`,
+          visitNo: arrival.visitNo || "",
           entryNo: arrival.entryNo
         }), jwk, now, fetchImpl, tokenCache, subject);
         if (result.status === 404 || result.status === 410) {
@@ -863,12 +864,199 @@ function complaintCategory(value) {
   return category;
 }
 __name(complaintCategory, "complaintCategory");
+function kioskReceptionVisitId(arrivalId) {
+  return `KIOSK-${arrivalId}`;
+}
+__name(kioskReceptionVisitId, "kioskReceptionVisitId");
+async function nextReceptionVisitNumber(db, year) {
+  const existingVisits = await db.get("receptionVisits");
+  const existingMaximum = entries(existingVisits).reduce((maximum, [, visit]) => {
+    const match = String(visit && visit.visitNo || "").match(/(\d+)$/);
+    return match ? Math.max(maximum, Number(match[1]) || 0) : maximum;
+  }, 0);
+  const allocated = await runTransaction(
+    db,
+    "receptionVisitCounters/global",
+    (current) => Math.max(Number(current) || 0, existingMaximum) + 1
+  );
+  if (!allocated.committed) throw new ApiError("aborted", "\u062A\u0639\u0630\u0631 \u062A\u062E\u0635\u064A\u0635 \u0643\u0648\u062F \u0632\u064A\u0627\u0631\u0629 \u0641\u0631\u064A\u062F. \u062D\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062E\u0631\u0649.", 409);
+  return `VIS-${year}-${String(Number(allocated.value) || 0).padStart(4, "0")}`;
+}
+__name(nextReceptionVisitNumber, "nextReceptionVisitNumber");
+async function ensureKioskReceptionVisit(db, { arrivalId, phone, day, actor, number, entryNo, createdAt }) {
+  const id = kioskReceptionVisitId(arrivalId);
+  const path = `receptionVisits/${id}`;
+  const existing = await db.get(path);
+  if (existing && (existing.workflowSource !== "customer_kiosk" || existing.workflowArrivalId !== arrivalId)) {
+    throw new ApiError("already-exists", "\u062A\u0639\u0630\u0631 \u0631\u0628\u0637 \u0643\u0648\u062F \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0628\u0633\u062C\u0644 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644\u061B \u0631\u0627\u062C\u0639 \u0627\u0644\u0625\u062F\u0627\u0631\u0629.", 409);
+  }
+  if (!existing) {
+    const visitNo = await nextReceptionVisitNumber(db, day.slice(0, 4));
+    const allocatedNumber = Math.max(0, Number(number) || 0);
+    const allocatedEntryNo = asText(entryNo, 12) || String(allocatedNumber).padStart(3, "0");
+    const candidate = {
+      id,
+      visitNo,
+      visitDate: day,
+      createdAt,
+      updatedAt: createdAt,
+      createdBy: "\u0634\u0627\u0634\u0629 \u0627\u0633\u062A\u0642\u0628\u0627\u0644 \u0627\u0644\u0639\u0645\u0644\u0627\u0621",
+      createdByUid: asText(actor && actor.uid, 128),
+      customerName: "\u0632\u0627\u0626\u0631 \u0634\u0627\u0634\u0629 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644",
+      phone,
+      phoneLast3: phone.slice(-3),
+      visitorType: "\u0632\u0627\u0626\u0631 \u0634\u0627\u0634\u0629 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644",
+      source: "\u0634\u0627\u0634\u0629 \u0627\u0633\u062A\u0642\u0628\u0627\u0644 \u0627\u0644\u0639\u0645\u0644\u0627\u0621",
+      interests: [],
+      requestedDetails: "",
+      estArea: 0,
+      estBudget: 0,
+      repId: "",
+      repName: "",
+      temperature: "warm",
+      status: "in_showroom",
+      purchaseAmt: 0,
+      invoiceNo: "",
+      boughtAt: "",
+      lossReason: "",
+      missedProduct: "",
+      nextFollowUp: "",
+      notes: "\u062A\u0645 \u0625\u0646\u0634\u0627\u0621 \u0633\u062C\u0644 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u062A\u0644\u0642\u0627\u0626\u064A\u064B\u0627 \u0645\u0646 \u0631\u0642\u0645 \u0627\u0644\u0645\u0648\u0628\u0627\u064A\u0644 \u0639\u0644\u0649 \u0634\u0627\u0634\u0629 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644.",
+      followUps: [],
+      workflowSource: "customer_kiosk",
+      workflowArrivalId: arrivalId,
+      workflowStage: "representative",
+      workflowStatus: "waiting",
+      workflowRevision: 0,
+      workflowOutcome: "",
+      workflowEntryNo: allocatedEntryNo,
+      workflowArrivalNumber: allocatedNumber,
+      workflowOrderNo: "",
+      workflowQueueTicketNo: "",
+      workflowUpdatedAt: createdAt
+    };
+    const result = await runTransaction(db, path, (current) => current ? void 0 : candidate);
+    const saved2 = result.value || (result.committed ? candidate : null);
+    if (!saved2 || saved2.workflowSource !== "customer_kiosk" || saved2.workflowArrivalId !== arrivalId) {
+      throw new ApiError("already-exists", "\u062A\u0639\u0630\u0631 \u0625\u0646\u0634\u0627\u0621 \u0633\u062C\u0644 \u0627\u0644\u0632\u064A\u0627\u0631\u0629\u061B \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.", 409);
+    }
+    return saved2;
+  }
+  const updated = await runTransaction(db, path, (current) => {
+    if (!current || current.workflowSource !== "customer_kiosk" || current.workflowArrivalId !== arrivalId) return void 0;
+    const canCorrectPhone = current.workflowStage === "representative" && current.workflowStatus === "waiting" && current.status === "in_showroom" && !current.repId;
+    const next = { ...current };
+    let changed = false;
+    if (!next.visitNo) {
+      next.visitNo = existing.visitNo;
+      changed = true;
+    }
+    if (!next.workflowEntryNo && entryNo) {
+      next.workflowEntryNo = asText(entryNo, 12);
+      changed = true;
+    }
+    if (!next.workflowArrivalNumber && Number(number) > 0) {
+      next.workflowArrivalNumber = Number(number);
+      changed = true;
+    }
+    if (canCorrectPhone && next.phone !== phone) {
+      next.phone = phone;
+      next.phoneLast3 = phone.slice(-3);
+      changed = true;
+    }
+    if (changed) next.updatedAt = createdAt;
+    return changed ? next : void 0;
+  });
+  const saved = updated.value || existing;
+  if (!saved || saved.workflowSource !== "customer_kiosk" || saved.workflowArrivalId !== arrivalId) {
+    throw new ApiError("already-exists", "\u062A\u0639\u0630\u0631 \u0631\u0628\u0637 \u0643\u0648\u062F \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0628\u0633\u062C\u0644 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644\u061B \u0631\u0627\u062C\u0639 \u0627\u0644\u0625\u062F\u0627\u0631\u0629.", 409);
+  }
+  if (!saved.visitNo) throw new ApiError("failed-precondition", "\u0633\u062C\u0644 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0644\u0627 \u064A\u062D\u062A\u0648\u064A \u0643\u0648\u062F\u064B\u0627 \u0635\u0627\u0644\u062D\u064B\u0627.", 409);
+  return saved;
+}
+__name(ensureKioskReceptionVisit, "ensureKioskReceptionVisit");
+async function syncKioskReceptionVisit(db, arrivalId, arrival, actor, now) {
+  if (!arrival || !arrival.visitNo) return false;
+  const path = `receptionVisits/${kioskReceptionVisitId(arrivalId)}`;
+  const stage = visitorStageOf(arrival);
+  const workflowStatus = VISITOR_ARRIVAL_STATUSES.has(arrival.status) ? arrival.status : "waiting";
+  const history = listValues(arrival.history || arrival.stageHistory);
+  const workflowRevision = history.length;
+  const changedAt = asText(arrival.lastMovementAt || arrival.updatedAt, 40) || new Date(now).toISOString();
+  const result = await runTransaction(db, path, (current) => {
+    if (!current || current.workflowSource !== "customer_kiosk" || current.workflowArrivalId !== arrivalId) return void 0;
+    const currentRevision = Number(current.workflowRevision) || 0;
+    if (currentRevision > workflowRevision) return void 0;
+    const next = {
+      ...current,
+      workflowRevision: Math.max(currentRevision, workflowRevision),
+      workflowStage: stage,
+      workflowStatus,
+      workflowOutcome: ["order", "purchased", "no_purchase"].includes(arrival.outcome) ? arrival.outcome : current.workflowOutcome || "",
+      workflowCompletedAt: workflowStatus === "completed" ? asText(arrival.completedAt, 40) || current.workflowCompletedAt || changedAt : current.workflowCompletedAt || "",
+      workflowEntryNo: asText(arrival.entryNo, 12) || current.workflowEntryNo || "",
+      workflowOrderNo: asText(arrival.orderNo, 30),
+      workflowQueueTicketNo: asText(arrival.queueTicketNo, 12) || current.workflowQueueTicketNo || "",
+      workflowDeliveryRequired: arrival.deliveryRequired === true,
+      workflowWindow: asText(arrival.currentStageWindow, 24),
+      workflowUpdatedAt: changedAt,
+      updatedAt: changedAt,
+      updatedBy: asText(actor && actor.name, 80) || current.updatedBy || "\u0627\u0644\u0646\u0638\u0627\u0645"
+    };
+    if (arrival.assignedRepId) next.repId = asText(arrival.assignedRepId, 128);
+    if (arrival.assignedRepName) next.repName = asText(arrival.assignedRepName, 80);
+    if (arrival.outcome === "no_purchase") {
+      next.status = "not_bought";
+      next.lossReason = next.lossReason || "\u0644\u0645 \u064A\u0634\u062A\u0631\u0650 \u0645\u0646 \u0632\u064A\u0627\u0631\u0629 \u0627\u0644\u0645\u0639\u0631\u0636";
+      next.nextFollowUp = "";
+      next.boughtAt = "";
+    } else if (arrival.outcome === "purchased" || arrival.outcome === "order") {
+      next.status = "bought";
+      next.boughtAt = asText(arrival.boughtAt, 40) || current.boughtAt || changedAt;
+      next.nextFollowUp = "";
+    } else if (workflowStatus === "claimed" && stage === "representative" && current.status === "in_showroom") {
+      next.status = "follow_up";
+    }
+    const followUps = listValues(current.followUps);
+    const known = new Set(followUps.map((event) => asText(event && event.workflowEventKey, 300)).filter(Boolean));
+    for (const event of history) {
+      const eventAt = asText(event && event.at, 40);
+      const eventStage = VISITOR_ARRIVAL_STAGES.has(event && event.stage) ? event.stage : "representative";
+      const action = asText(event && event.action, 24);
+      const toStage = VISITOR_ARRIVAL_STAGES.has(event && event.toStage) ? event.toStage : "";
+      const byName = asText(event && event.byName, 80) || "\u0627\u0644\u0646\u0638\u0627\u0645";
+      const eventKey = `${eventAt}|${eventStage}|${action}|${toStage}|${byName}`.slice(0, 300);
+      if (!eventAt || !action || known.has(eventKey)) continue;
+      const stageNames = { representative: "\u0627\u0644\u0645\u0646\u062F\u0648\u0628", computer: "\u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631", cashier: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629", shipping: "\u0627\u0644\u0646\u0642\u0644", closed: "\u0625\u063A\u0644\u0627\u0642 \u0627\u0644\u0632\u064A\u0627\u0631\u0629" };
+      let label = "\u062A\u062D\u062F\u064A\u062B \u062D\u0631\u0643\u0629 \u0627\u0644\u0632\u0627\u0626\u0631";
+      if (action === "arrived") label = "\u062A\u0633\u062C\u064A\u0644 \u0632\u0627\u0626\u0631 \u0645\u0646 \u0634\u0627\u0634\u0629 \u0627\u0644\u0627\u0633\u062A\u0642\u0628\u0627\u0644";
+      else if (action === "claimed") label = `\u0627\u0633\u062A\u0644\u0627\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A ${stageNames[eventStage] || "\u0627\u0644\u0642\u0633\u0645"}`;
+      else if (action === "transferred") label = `\u062A\u062D\u0648\u064A\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0625\u0644\u0649 ${stageNames[toStage] || "\u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u062A\u0627\u0644\u064A"}`;
+      else if (action === "completed") label = `\u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u062E\u062F\u0645\u0629 \u0641\u064A ${stageNames[eventStage] || "\u0627\u0644\u0642\u0633\u0645"}`;
+      else if (action === "no_purchase") label = "\u0625\u063A\u0644\u0627\u0642 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u2014 \u0644\u0645 \u064A\u0634\u062A\u0631\u0650";
+      followUps.push({
+        t: eventAt,
+        by: byName,
+        action: label,
+        note: `${asText(arrival.visitNo, 32)}${arrival.entryNo ? ` \xB7 \u0631\u0642\u0645 \u0627\u0644\u0648\u0635\u0648\u0644 ${asText(arrival.entryNo, 12)}` : ""}${toStage ? ` \xB7 \u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u062A\u0627\u0644\u064A ${stageNames[toStage] || ""}` : ""}`,
+        workflowEventKey: eventKey
+      });
+      known.add(eventKey);
+    }
+    next.followUps = followUps.slice(-40);
+    return next;
+  });
+  return !!(result.value && result.value.workflowArrivalId === arrivalId);
+}
+__name(syncKioskReceptionVisit, "syncKioskReceptionVisit");
 function visitorArrivalKioskStatusView(id, value) {
   const row = value && typeof value === "object" ? value : {};
   const view = visitorArrivalView(id, row);
   return {
     id: view.id,
+    visitNo: view.visitNo,
     entryNo: view.entryNo,
+    queueTicketNo: view.queueTicketNo,
     phoneLast3: view.phoneLast3,
     arrivedAt: view.arrivedAt,
     status: view.status,
@@ -983,7 +1171,9 @@ function visitorArrivalView(id, value, actor = {}) {
   }));
   return {
     id,
+    visitNo: asText(row.visitNo, 40),
     entryNo: asText(row.entryNo, 12),
+    queueTicketNo: asText(row.queueTicketNo, 12),
     phoneLast3: asText(row.phoneLast3, 3),
     arrivedAt: asText(row.createdAt, 40),
     status,
@@ -1019,28 +1209,64 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       }
       await consumeRateLimit(db, actor, "visitorArrival", 120, 10 * 60 * 1e3, now);
       const day = cairoDayKey(new Date(now));
+      const createdAt = new Date(now).toISOString();
       await ensureVisitorArrivalActiveDay(db, day);
       const path = `visitorArrivals/${day}/${idempotencyKey}`;
       const ownerPath = `visitorArrivalOwners/${day}/${idempotencyKey}`;
       const phoneLast3 = phone.slice(-3);
       const [existing] = await Promise.all([db.get(path)]);
-      const owner = await ensureVisitorArrivalOwner(db, ownerPath, actor.uid, new Date(now).toISOString());
+      const owner = await ensureVisitorArrivalOwner(db, ownerPath, actor.uid, createdAt);
+      if (owner.uid !== actor.uid) throw new ApiError("permission-denied", "\u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0644\u0648\u0635\u0648\u0644 \u0645\u0631\u062A\u0628\u0637\u0629 \u0628\u062D\u0633\u0627\u0628 \u0622\u062E\u0631.", 403);
       if (existing && typeof existing === "object") {
         let saved2 = existing;
-        if (owner && owner.uid === actor.uid && existing.status === "waiting" && visitorStageOf(existing) === "representative" && !existing.assignedRepId && existing.phoneLast3 !== phoneLast3) {
+        if (existing.status === "waiting" && visitorStageOf(existing) === "representative" && !existing.assignedRepId && existing.phoneLast3 !== phoneLast3) {
           const update = await runTransaction(db, path, (current) => {
             if (!current || current.status !== "waiting" || visitorStageOf(current) !== "representative" || current.assignedRepId) return void 0;
-            return { ...current, phoneLast3, updatedAt: new Date(now).toISOString() };
+            return { ...current, phoneLast3, updatedAt: createdAt };
           });
           saved2 = update.value || existing;
         }
+        const legacy2 = await ensureKioskReceptionVisit(db, {
+          arrivalId: idempotencyKey,
+          phone,
+          day,
+          actor,
+          number: Number(saved2.number) || 0,
+          entryNo: asText(saved2.entryNo, 12),
+          createdAt
+        });
+        const linkUpdate = await runTransaction(db, path, (current) => {
+          if (!current || current.visitNo === legacy2.visitNo && current.phoneLast3 === saved2.phoneLast3) return void 0;
+          return {
+            ...current,
+            visitNo: current.visitNo || legacy2.visitNo,
+            phoneLast3: current.status === "waiting" && visitorStageOf(current) === "representative" && !current.assignedRepId ? phoneLast3 : current.phoneLast3,
+            updatedAt: createdAt
+          };
+        });
+        saved2 = linkUpdate.value || saved2;
+        await syncKioskReceptionVisit(db, idempotencyKey, saved2, actor, now);
         return { day, arrival: visitorArrivalKioskStatusView(idempotencyKey, saved2) };
       }
-      const number = await nextDailyNumber(db, "visitorArrivalCounters", day);
-      const createdAt = new Date(now).toISOString();
-      const candidate = {
+      const legacyPath = `receptionVisits/${kioskReceptionVisitId(idempotencyKey)}`;
+      const existingLegacy = await db.get(legacyPath);
+      const number = Number(existingLegacy && existingLegacy.workflowArrivalNumber) || await nextDailyNumber(db, "visitorArrivalCounters", day);
+      const entryNo = asText(existingLegacy && existingLegacy.workflowEntryNo, 12) || String(number).padStart(3, "0");
+      const legacy = await ensureKioskReceptionVisit(db, {
+        arrivalId: idempotencyKey,
+        phone,
+        day,
+        actor,
         number,
-        entryNo: String(number).padStart(3, "0"),
+        entryNo,
+        createdAt
+      });
+      const arrivalNumber = Number(legacy.workflowArrivalNumber) || number;
+      const arrivalEntryNo = asText(legacy.workflowEntryNo, 12) || entryNo;
+      const candidate = {
+        number: arrivalNumber,
+        entryNo: arrivalEntryNo,
+        visitNo: legacy.visitNo,
         phoneLast3,
         createdAt,
         updatedAt: createdAt,
@@ -1060,6 +1286,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (execution.ctx && typeof execution.ctx.waitUntil === "function") execution.ctx.waitUntil(pushJob);
         else await pushJob;
       }
+      await syncKioskReceptionVisit(db, idempotencyKey, saved, actor, now);
       return { day, arrival: visitorArrivalKioskStatusView(idempotencyKey, saved) };
     }
     case "getVisitorArrivalReports": {
@@ -1112,6 +1339,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (!visitorStageCanClaim(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
       if (initial.status !== "waiting") {
         if (initial.status === "claimed" && visitorStageOwnedByActor(actor, initial, stage)) {
+          await syncKioskReceptionVisit(db, id, initial, actor, now);
           return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, initial, actor) };
         }
         if (initial.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
@@ -1142,11 +1370,13 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         const current = result.value;
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
         if (current.status === "claimed" && visitorStageOf(current) === stage && visitorStageOwnedByActor(actor, current, stage)) {
+          await syncKioskReceptionVisit(db, id, current, actor, now);
           return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor) };
         }
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0630\u0627\u062A\u0647\u0627\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 409);
       }
+      await syncKioskReceptionVisit(db, id, result.value, actor, now);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
     }
     case "completeVisitorArrival": {
@@ -1158,6 +1388,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
       if (initial.status === "completed") {
         if (!visitorCanReadCompletedResult(actor, initial)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
+        await syncKioskReceptionVisit(db, id, initial, actor, now);
         return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor) };
       }
       const stage = visitorStageOf(initial);
@@ -1192,6 +1423,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
           status: "completed",
           stage: "closed",
           outcome,
+          ...outcome === "purchased" ? { boughtAt: completedAt } : {},
           completedAt,
           completedByUid: actor.uid,
           lastMovementAt: completedAt,
@@ -1203,12 +1435,14 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
         if (current.status === "completed") {
           if (!visitorCanReadCompletedResult(actor, current)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
+          await syncKioskReceptionVisit(db, id, current, actor, now);
           return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor) };
         }
         if (!visitorStageOwnedByActor(actor, current, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
         if (stage === "cashier" && current.deliveryRequired === true) throw new ApiError("failed-precondition", "\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0627\u0644\u0646\u0642\u0644\u061B \u0627\u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644 \u0623\u0648\u0644\u0627\u064B.", 412);
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u064A\u0628\u062F\u0623 \u0627\u0644\u0645\u0648\u0638\u0641 \u062E\u062F\u0645\u062A\u0647 \u0628\u0639\u062F\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
+      await syncKioskReceptionVisit(db, id, result.value, actor, now);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
     }
     case "transferVisitorArrival": {
@@ -1254,7 +1488,8 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
           history: visitorHistoryWith(current, visitorHistoryEvent(stage, "transferred", actor, transferredAt, { toStage: nextStage }))
         };
         if (stage === "representative") {
-          updated.outcome = "order";
+          updated.outcome = "purchased";
+          updated.boughtAt = current.boughtAt || transferredAt;
           updated.deliveryRequired = deliveryRequired;
         }
         if (stage === "computer") updated.orderNo = orderNo;
@@ -1267,6 +1502,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u062A\u0639\u062F \u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0646\u0642\u0644\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
+      await syncKioskReceptionVisit(db, id, result.value, actor, now);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor) };
     }
     case "registerVisitorPushSubscription": {
@@ -1352,26 +1588,106 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (!repName) throw new ApiError("invalid-argument", "\u0627\u0644\u0645\u0646\u062F\u0648\u0628 \u0627\u0644\u0645\u062E\u062A\u0627\u0631 \u063A\u064A\u0631 \u0645\u062A\u0627\u062D.", 400);
       }
       const day = cairoDayKey(new Date(now));
-      const number = await nextDailyNumber(db, "customerQueueCounters", day);
       const createdAt = new Date(now).toISOString();
-      const ticket = {
-        day,
-        number,
-        ticketNo: String(number).padStart(3, "0"),
-        phone,
-        service: "new_visitor",
-        status: "waiting",
-        createdAt,
-        createdByUid: actor.uid
-      };
-      if (name2) ticket.name = name2;
-      if (repId) {
-        ticket.repId = repId;
-        ticket.repName = repName;
+      const arrivalId = asText(data.arrivalId, 80);
+      const arrivalDayInput = asText(data.arrivalDay || data.day, 10);
+      let linkedArrival = null;
+      let linkedLegacyVisit = null;
+      if (arrivalId || arrivalDayInput) {
+        if (!arrivalId || !arrivalDayInput || !/^[A-Za-z0-9_-]{24,80}$/.test(arrivalId)) {
+          throw new ApiError("invalid-argument", "\u0628\u064A\u0627\u0646\u0627\u062A \u0631\u0628\u0637 \u0631\u0642\u0645 \u0627\u0644\u062F\u0648\u0631 \u0628\u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D\u0629.", 400);
+        }
+        const arrivalDay = validateDay(arrivalDayInput);
+        if (arrivalDay !== day) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0625\u0635\u062F\u0627\u0631 \u062F\u0648\u0631 \u0627\u0644\u064A\u0648\u0645 \u0644\u0644\u0632\u064A\u0627\u0631\u0629 \u0627\u0644\u0646\u0634\u0637\u0629 \u0641\u0642\u0637.", 412);
+        const [arrival, owner, legacy] = await Promise.all([
+          db.get(`visitorArrivals/${arrivalDay}/${arrivalId}`),
+          db.get(`visitorArrivalOwners/${arrivalDay}/${arrivalId}`),
+          db.get(`receptionVisits/${kioskReceptionVisitId(arrivalId)}`)
+        ]);
+        if (!arrival || !owner || owner.uid !== actor.uid) {
+          throw new ApiError("permission-denied", "\u0644\u0627 \u064A\u0645\u0643\u0646 \u0631\u0628\u0637 \u0631\u0642\u0645 \u0627\u0644\u062F\u0648\u0631 \u0628\u0645\u062D\u0627\u0648\u0644\u0629 \u0648\u0635\u0648\u0644 \u0645\u0646 \u062D\u0633\u0627\u0628 \u0622\u062E\u0631.", 403);
+        }
+        if (!legacy || legacy.workflowSource !== "customer_kiosk" || legacy.workflowArrivalId !== arrivalId || normalizePhone(legacy.phone) !== phone || !/^VIS-\d{4}-\d{4,}$/.test(String(arrival.visitNo || ""))) {
+          throw new ApiError("failed-precondition", "\u0644\u0645 \u064A\u0643\u062A\u0645\u0644 \u0633\u062C\u0644 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0627\u0644\u0645\u0631\u062A\u0628\u0637 \u0628\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641\u061B \u0623\u0639\u062F \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0648\u0635\u0648\u0644.", 412);
+        }
+        linkedArrival = { id: arrivalId, day: arrivalDay, row: arrival };
+        linkedLegacyVisit = legacy;
       }
-      await db.post(`customerQueue/${day}`, ticket);
-      const publicTicket = { ticketNo: ticket.ticketNo, createdAt: ticket.createdAt };
+      let ticket;
+      if (linkedArrival) {
+        const ticketId = `KIOSK-${linkedArrival.id}`;
+        const ticketPath = `customerQueue/${day}/${ticketId}`;
+        const existingTicket = await db.get(ticketPath);
+        if (existingTicket && existingTicket.createdByUid !== actor.uid) {
+          throw new ApiError("permission-denied", "\u0631\u0642\u0645 \u0627\u0644\u062F\u0648\u0631 \u0645\u0631\u062A\u0628\u0637 \u0628\u0645\u062D\u0627\u0648\u0644\u0629 \u0627\u0633\u062A\u0642\u0628\u0627\u0644 \u0623\u062E\u0631\u0649.", 403);
+        }
+        if (existingTicket) {
+          ticket = existingTicket;
+        } else {
+          const number = await nextDailyNumber(db, "customerQueueCounters", day);
+          const candidate = {
+            day,
+            number,
+            ticketNo: String(number).padStart(3, "0"),
+            phone,
+            service: "new_visitor",
+            status: "waiting",
+            createdAt,
+            createdByUid: actor.uid,
+            visitorArrivalId: linkedArrival.id,
+            visitorArrivalDay: linkedArrival.day,
+            visitNo: linkedLegacyVisit.visitNo,
+            arrivalEntryNo: asText(linkedArrival.row.entryNo, 12)
+          };
+          if (name2) candidate.name = name2;
+          if (repId) {
+            candidate.repId = repId;
+            candidate.repName = repName;
+          }
+          const result = await runTransaction(db, ticketPath, (current) => current ? void 0 : candidate);
+          ticket = result.value || (result.committed ? candidate : null);
+          if (!ticket || ticket.createdByUid !== actor.uid || ticket.visitorArrivalId !== linkedArrival.id) {
+            throw new ApiError("already-exists", "\u062A\u0639\u0630\u0631 \u062A\u062B\u0628\u064A\u062A \u0631\u0642\u0645 \u0627\u0644\u062F\u0648\u0631 \u0639\u0644\u0649 \u0627\u0644\u0632\u064A\u0627\u0631\u0629\u061B \u0623\u0639\u062F \u0627\u0644\u0645\u062D\u0627\u0648\u0644\u0629.", 409);
+          }
+        }
+        const arrivalPath = `visitorArrivals/${linkedArrival.day}/${linkedArrival.id}`;
+        const arrivalUpdate = await runTransaction(db, arrivalPath, (current) => {
+          if (!current || current.visitNo !== linkedLegacyVisit.visitNo) return void 0;
+          if (current.queueTicketNo === ticket.ticketNo && current.queueTicketId === ticketId) return void 0;
+          return {
+            ...current,
+            queueTicketNo: ticket.ticketNo,
+            queueTicketId: ticketId,
+            updatedAt: createdAt
+          };
+        });
+        const savedArrival = arrivalUpdate.value || linkedArrival.row;
+        await syncKioskReceptionVisit(db, linkedArrival.id, savedArrival, actor, now);
+      } else {
+        const number = await nextDailyNumber(db, "customerQueueCounters", day);
+        ticket = {
+          day,
+          number,
+          ticketNo: String(number).padStart(3, "0"),
+          phone,
+          service: "new_visitor",
+          status: "waiting",
+          createdAt,
+          createdByUid: actor.uid
+        };
+        if (name2) ticket.name = name2;
+        if (repId) {
+          ticket.repId = repId;
+          ticket.repName = repName;
+        }
+        await db.post(`customerQueue/${day}`, ticket);
+      }
+      const publicTicket = { ticketNo: asText(ticket.ticketNo, 12), createdAt: asText(ticket.createdAt, 40) };
       if (repName) publicTicket.repName = repName;
+      if (linkedArrival) {
+        publicTicket.visitNo = linkedLegacyVisit.visitNo;
+        publicTicket.entryNo = asText(linkedArrival.row.entryNo, 12);
+      }
       return { ticket: publicTicket };
     }
     case "submitCustomerComplaint": {
