@@ -1074,7 +1074,15 @@
                 ['reception.analytics', 'عرض تحليلات أسباب عدم الشراء وأداء المندوبين ومصادر الزيارة والتصدير والطباعة'],
                 ['reception.delete', 'حذف سجلات الزوار'],
                 ['reception.kiosk', 'فتح شاشة كشك استقبال العملاء بعد تسجيل الدخول بحساب مخصص'],
-                ['reception.queue.manage', 'عرض لوحة طابور العملاء وصندوق شكاوى العملاء وإدارتهما']
+                ['reception.queue.manage', 'عرض لوحة طابور العملاء وصندوق شكاوى العملاء وإدارتهما'],
+                ['reception.visitors.view', 'قراءة حركة زوار المعرض ومتابعة جميع المراحل'],
+                ['reception.visitors.claim', 'استلام العميل في القسم المسموح به'],
+                ['reception.visitors.complete', 'إتمام الخدمة أو المرحلة الحالية'],
+                ['reception.visitors.transfer', 'نقل العميل إلى المرحلة التالية'],
+                ['reception.visitors.computer', 'شاشة قسم الكمبيوتر وإدخال رقم الطلبية'],
+                ['reception.visitors.cashier', 'شاشة قسم الخزينة وإتمام الشراء'],
+                ['reception.visitors.shipping', 'شاشة قسم النقل وإتمام التوصيل'],
+                ['reception.visitors.manage', 'إدارة كاملة لحركة الزوار وجميع الأقسام']
             ] },
             { title: 'الموارد البشرية والرواتب (HR)', items: [
                 ['hr.self', 'عرض مرتبي ومستحقاتي فقط (الراتب، الحضور، التأخيرات، الغيابات، الإجازات، الطلبات الخاصة بي وحدي 🔒)'],
@@ -1673,7 +1681,8 @@
                     active: u.active !== false,
                     createdAt: u.createdAt || new Date().toISOString(),
                     lastLoginAt: u.lastLoginAt || null,
-                    repId: String(u.repId || '')
+                    repId: String(u.repId || ''),
+                    visitorWindow: String(u.visitorWindow || '').replace(/[^\d٠-٩۰-۹]/g, '').slice(0, 3)
                 }));
 
             d.companies = (Array.isArray(d.companies) ? d.companies : []).filter(c => c && typeof c === 'object').map(c => ({
@@ -1699,9 +1708,22 @@
                 }))
             }));
 
+            const linkedRepUidById = new Map();
+            const ambiguousRepIds = new Set();
+            (d.users || []).forEach(u => {
+                const repId = String(u && u.repId || '');
+                const userId = String(u && u.id || '');
+                if (!repId || !userId) return;
+                if (linkedRepUidById.has(repId) && linkedRepUidById.get(repId) !== userId) ambiguousRepIds.add(repId);
+                else linkedRepUidById.set(repId, userId);
+            });
             d.custReps = (Array.isArray(d.custReps) ? d.custReps : Object.values(d.custReps || {}))
                 .filter(x => x && typeof x === 'object' && x.id)
-                .map(x => ({ id: String(x.id), name: String(x.name || '').trim() }));
+                .map(x => {
+                    const id = String(x.id);
+                    const uid = String(x.uid || (!ambiguousRepIds.has(id) ? linkedRepUidById.get(id) : '') || '');
+                    return { id, name: String(x.name || '').trim(), ...(uid ? { uid } : {}) };
+                });
             d.custOrders = (Array.isArray(d.custOrders) ? d.custOrders : Object.values(d.custOrders || {}))
                 .filter(c => c && typeof c === 'object' && c.id)
                 .map(c => ({
@@ -1943,7 +1965,8 @@
                 (d.users || []).forEach(u => {
                     out.set('users/' + u.id, {
                         name: u.name, email: u.email, roleId: u.roleId, active: u.active,
-                        createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, repId: u.repId || null
+                        createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, repId: u.repId || null,
+                        visitorWindow: u.visitorWindow || ''
                     });
                     out.set('userDirectory/' + u.id, buildDirectoryDoc(u, d.roles));
                 });
@@ -5260,7 +5283,8 @@
             }
             if (parseRoute().name !== 'home') { debtPopupUnmount(); annPopupUnmount(); }
             let { name, param } = parseRoute();
-            if (!(name === 'reception' && param === 'arrivals') && typeof visitorArrivalStop === 'function') visitorArrivalStop();
+            if (!(name === 'reception' && ['arrivals', 'workflow'].includes(param)) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
+            if (!(name === 'reception' && param === 'kiosk') && typeof queueKioskArrivalStatusStop === 'function') queueKioskArrivalStatusStop();
             if (document.body.classList.contains('customer-kiosk-on') && !(name === 'reception' && param === 'kiosk')) {
                 if (typeof queueKioskIdleStop === 'function') queueKioskIdleStop();
                 if (typeof queueKioskClearState === 'function') queueKioskClearState();
@@ -5272,7 +5296,7 @@
             }
             if (!ROUTES[name]) name = 'dashboard';
             if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
-            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals'].includes(param))) return navigate('reception/queue');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && ['queue', 'arrivals', 'workflow'].includes(param))) return navigate('reception/queue');
             if (name === 'reception') {
                 const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
                 const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
@@ -5281,12 +5305,13 @@
                 if (!param && !canReceptionAdmin) {
                     if (canQueueAdmin) return navigate('reception/queue');
                     if (canKiosk) return navigate('reception/kiosk');
-                    if (canVisitorArrivals) return navigate('reception/arrivals');
+                    if (canVisitorArrivals) return navigate(currentRepId() && !recCanVisitorViewAll() ? 'reception/arrivals' : 'reception/workflow');
                 }
                 if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
                 if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/arrivals' : 'home');
                 if (param === 'arrivals' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : 'home');
-                if (param && !['kiosk', 'queue', 'arrivals'].includes(param)) return navigate('reception');
+                if (param === 'workflow' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : 'home');
+                if (param && !['kiosk', 'queue', 'arrivals', 'workflow'].includes(param)) return navigate('reception');
             }
             document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
             if (!canAccessRoute(name)) {
@@ -14300,6 +14325,11 @@
         ];
         let queueKioskLastPrintKey = '';
         let queueKioskRequestToken = 0;
+        let queueKioskArrivalPollTimer = null;
+        let queueKioskArrivalPollRequestId = 0;
+        let queueKioskArrivalPollBusy = false;
+        let queueKioskArrivalPollKey = '';
+        let queueKioskArrivalStatusError = '';
         let queueKioskRepDirectory = [];
         let queueKioskRepsLoaded = false;
         let queueKioskRepsLoading = false;
@@ -14334,6 +14364,7 @@
         let visitorArrivalPushState = 'unknown';
         let visitorArrivalPushBusy = false;
         let visitorArrivalActionBusyId = '';
+        let visitorArrivalWorkflowStage = '';
 
         const recCanViewAll   = () => isSystemAdmin() || can('reception.viewAll') || (can('reception.view') && !can('reception.ownRep'));
         const recCanView      = () => recCanViewAll() || can('reception.ownRep') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete');
@@ -14343,13 +14374,21 @@
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
-        const recCanUseVisitorArrivals = () => isSystemAdmin() || recCanQueueManage() || !!currentRepId();
+        const recCanVisitorManage = () => isSystemAdmin() || recCanQueueManage() || can('reception.visitors.manage');
+        const recCanVisitorViewAll = () => recCanVisitorManage() || can('reception.visitors.view');
+        const recCanVisitorStage = stage => stage === 'representative' ? !!currentRepId() : recCanVisitorManage() || can(`reception.visitors.${stage}`);
+        const recCanVisitorAction = (action, stage) => recCanVisitorManage() || (stage === 'representative' && !!currentRepId()) || (recCanVisitorStage(stage) && can(`reception.visitors.${action}`));
+        const recCanUseVisitorArrivals = () => recCanVisitorViewAll() || !!currentRepId() || ['computer', 'cashier', 'shipping'].some(stage => can(`reception.visitors.${stage}`));
+        const recCanVisitorRealtime = () => isSystemAdmin() || recCanQueueManage();
         const recCanOpenKiosk = () => isSystemAdmin() || can('reception.kiosk');
         // Kiosk-only accounts are pinned to the customer screen, even if they also have the legacy
         // reception.create permission needed to read the existing representative name directory.
         const recIsKioskAccount = () => !isSystemAdmin() && can('reception.kiosk') && ![
             'reception.viewAll', 'reception.view', 'reception.manage', 'reception.outcome',
-            'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage'
+            'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage',
+            'reception.visitors.view', 'reception.visitors.claim', 'reception.visitors.complete',
+            'reception.visitors.transfer', 'reception.visitors.computer', 'reception.visitors.cashier',
+            'reception.visitors.shipping', 'reception.visitors.manage'
         ].some(can);
         const recIsQueueOnly = () => !isSystemAdmin() && recCanQueueManage() && !recCanView();
         const recOwnRepOnly   = () => !isSystemAdmin() && !recCanViewAll() && can('reception.ownRep');
@@ -15972,6 +16011,105 @@
             return phone ? `•••• ${phone.slice(-3)}` : '';
         }
 
+        function queueKioskArrivalStatusStop() {
+            clearInterval(queueKioskArrivalPollTimer);
+            queueKioskArrivalPollTimer = null;
+            queueKioskArrivalPollKey = '';
+            queueKioskArrivalPollRequestId++;
+            queueKioskArrivalPollBusy = false;
+        }
+
+        function queueKioskArrivalStatusStart() {
+            const arrival = queueKioskState && queueKioskState.arrival;
+            const route = parseRoute();
+            if (!arrival || !arrival.id || !arrival.day || route.name !== 'reception' || route.param !== 'kiosk') {
+                queueKioskArrivalStatusStop();
+                return;
+            }
+            const key = `${arrival.day}/${arrival.id}`;
+            if (arrival.status === 'completed') {
+                clearInterval(queueKioskArrivalPollTimer);
+                queueKioskArrivalPollTimer = null;
+                queueKioskArrivalPollKey = key;
+                return;
+            }
+            if (queueKioskArrivalPollKey === key && (queueKioskArrivalPollTimer || queueKioskArrivalPollBusy)) return;
+            queueKioskArrivalStatusStop();
+            queueKioskArrivalPollKey = key;
+            const hadStatusError = !!queueKioskArrivalStatusError;
+            queueKioskArrivalStatusError = '';
+            if (hadStatusError) queueKioskRepaint();
+            queueKioskArrivalStatusPoll();
+            queueKioskArrivalPollTimer = setInterval(() => {
+                if (document.hidden || parseRoute().name !== 'reception' || parseRoute().param !== 'kiosk') return;
+                queueKioskArrivalStatusPoll();
+            }, 5000);
+        }
+
+        function queueKioskArrivalStatusPoll() {
+            const arrival = queueKioskState && queueKioskState.arrival;
+            if (!arrival || !arrival.id || !arrival.day || queueKioskArrivalPollBusy) return Promise.resolve(false);
+            const arrivalId = String(arrival.id);
+            const day = String(arrival.day);
+            const key = `${day}/${arrivalId}`;
+            const requestId = ++queueKioskArrivalPollRequestId;
+            queueKioskArrivalPollBusy = true;
+            return queueCall('getVisitorArrivalStatus', { day, arrivalId }).then(data => {
+                if (requestId !== queueKioskArrivalPollRequestId || queueKioskArrivalPollKey !== key
+                    || !queueKioskState.arrival || String(queueKioskState.arrival.id) !== arrivalId) return false;
+                const updated = data && data.arrival;
+                if (!updated || String(updated.id || '') !== arrivalId) throw new Error('Arrival status response was incomplete');
+                const current = queueKioskState.arrival;
+                const fields = ['entryNo', 'status', 'stage', 'outcome', 'assignedRepName', 'currentStageAssigneeName', 'currentStageWindow', 'lastMovementAt'];
+                const changed = !!queueKioskArrivalStatusError || fields.some(field => String(current[field] || '') !== String(updated[field] || ''));
+                queueKioskState.arrival = { ...current, ...updated, day };
+                queueKioskArrivalStatusError = '';
+                if (updated.status === 'completed') {
+                    clearInterval(queueKioskArrivalPollTimer);
+                    queueKioskArrivalPollTimer = null;
+                    queueKioskArrivalPollKey = key;
+                }
+                if (changed) queueKioskRepaint();
+                return true;
+            }).catch(err => {
+                if (requestId !== queueKioskArrivalPollRequestId || queueKioskArrivalPollKey !== key) return false;
+                const message = queueFunctionErrorMessage(err, 'تعذر تحديث حالة وصولك الآن.');
+                const changed = message !== queueKioskArrivalStatusError;
+                queueKioskArrivalStatusError = message;
+                const code = String(err && err.code || '').toLowerCase();
+                if (['failed-precondition', 'not-found', 'permission-denied', 'invalid-argument'].some(value => code.includes(value))) {
+                    clearInterval(queueKioskArrivalPollTimer);
+                    queueKioskArrivalPollTimer = null;
+                    queueKioskArrivalPollKey = '';
+                }
+                if (changed) queueKioskRepaint();
+                return false;
+            }).finally(() => {
+                if (requestId === queueKioskArrivalPollRequestId) queueKioskArrivalPollBusy = false;
+            });
+        }
+
+        function queueKioskArrivalStatusCardHtml() {
+            const item = queueKioskState && queueKioskState.arrival;
+            if (!item || !item.entryNo) return '';
+            const stageLabels = { representative: 'المندوب', computer: 'الكمبيوتر', cashier: 'الخزينة', shipping: 'النقل', closed: 'مغلقة' };
+            const stage = stageLabels[item.stage] || 'المندوب';
+            const completed = item.status === 'completed';
+            const claimed = item.status === 'claimed';
+            const statusText = completed
+                ? item.outcome === 'no_purchase' ? 'انتهت الزيارة — لم يشترِ' : item.outcome === 'purchased' ? 'اكتملت الخدمة — تم الشراء' : 'اكتملت الزيارة'
+                : claimed ? `قيد الخدمة في ${stage}` : `بانتظار ${stage}`;
+            const statusStyle = completed
+                ? item.outcome === 'no_purchase' ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                : claimed ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800';
+            const employee = item.currentStageAssigneeName || item.assignedRepName || '';
+            const windowLabel = claimed && item.currentStageWindow ? ` · ${esc(item.currentStageWindow)}` : '';
+            const changed = item.lastMovementAt ? queueAdminTime(item.lastMovementAt) : queueAdminTime(item.arrivedAt);
+            const error = queueKioskArrivalStatusError
+                ? `<div class="mt-2 text-[11px] text-rose-700" role="status">${esc(queueKioskArrivalStatusError)}</div>` : '';
+            return `<section class="cq-result-note ${completed ? 'cq-result-success' : 'cq-result-info'} flex flex-wrap items-center justify-between gap-3" role="status" aria-live="polite"><div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><i class="fa-solid fa-door-open"></i><b>رقم الدخول <span dir="ltr">${esc(item.entryNo)}</span></b><span class="px-2.5 py-1 rounded-full text-[10px] font-black ${statusStyle}">${statusText}</span></div><div class="mt-2 text-xs">القسم الحالي: <b>${stage}</b>${employee ? ` · ${esc(employee)}` : ''}${windowLabel}</div><div class="mt-1 text-[10px] opacity-75">آخر تحديث ${esc(changed)}</div>${error}</div><i class="fa-solid ${completed ? 'fa-circle-check text-emerald-600' : claimed ? 'fa-user-check text-sky-600' : 'fa-hourglass-half text-amber-600'} text-xl"></i></section>`;
+        }
+
         function queueKioskProgressHtml(current) {
             const labels = ['رقم الهاتف', 'القسم', 'التفاصيل'];
             return `<div class="cq-progress" aria-label="خطوات الاستقبال">${labels.map((label, i) => {
@@ -16021,7 +16159,7 @@
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
                     </div>
-                    ${state.arrival && state.arrival.entryNo ? `<div class="cq-result-note cq-result-success"><i class="fa-solid fa-door-open me-1"></i>تم تسجيل وصولك — رقم الدخول <b dir="ltr">${esc(state.arrival.entryNo)}</b></div>` : ''}
+                    ${queueKioskArrivalStatusCardHtml()}
                     <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر ما تحتاجه</span><h1>أهلاً بك</h1><p>كيف يمكننا مساعدتك اليوم؟</p></div>
                     <div class="cq-services-grid">
                         <button type="button" class="cq-service-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>أدخل رقم فاتورة واحدة وتحقق منها بهاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
@@ -16092,6 +16230,7 @@
             }
             return `${queueKioskProgressHtml(3)}
                 <div class="cq-visitor-greeting"><div><strong>أهلاً بك</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
+                ${queueKioskArrivalStatusCardHtml()}
                 <section class="cq-panel cq-panel-narrow">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
                     <div class="mt-4">${form}</div>
@@ -16235,6 +16374,7 @@
                 queueKioskIdleHide();
                 queueKioskIdleInstallListeners();
                 queueBackendCheck();
+                queueKioskArrivalStatusStart();
                 queueKioskIdleRefresh();
             } };
         }
@@ -16351,6 +16491,8 @@
         }
 
         function queueKioskClearState() {
+            queueKioskArrivalStatusStop();
+            queueKioskArrivalStatusError = '';
             clearTimeout(queueKioskPrivacyTimer);
             queueKioskPrivacyTimer = null;
             queueKioskRequestToken++;
@@ -16434,8 +16576,9 @@
                         idempotencyKey: queueKioskState.arrivalKey
                     });
                     if (requestToken !== queueKioskRequestToken) return;
-                    queueKioskState.arrival = result.arrival || null;
-                    if (!queueKioskState.arrival || !queueKioskState.arrival.entryNo) throw new Error('Arrival response was incomplete');
+                    queueKioskState.arrival = result.arrival ? { ...result.arrival, day: String(result.day || '') } : null;
+                    if (!queueKioskState.arrival || !queueKioskState.arrival.entryNo || !queueKioskState.arrival.id || !queueKioskState.arrival.day) throw new Error('Arrival response was incomplete');
+                    queueKioskArrivalStatusError = '';
                     queueKioskState.step = 'services';
                     queueKioskState.notice = '';
                 } catch (err) {
@@ -16448,6 +16591,7 @@
                         queueKioskState.busy = false;
                         queueKioskArmPrivacyTimer();
                         queueKioskRepaint();
+                        if (queueKioskState.arrival) queueKioskArrivalStatusStart();
                     }
                 }
                 return;
@@ -16572,9 +16716,35 @@
             const entries = Array.isArray(raw)
                 ? raw.filter(Boolean).map((value, index) => [String(value && value.id || index), value])
                 : Object.entries(raw && typeof raw === 'object' ? raw : {});
+            const myUid = (fbUser && fbUser.uid) || sessionUserId || '';
+            const myRepId = currentRepId();
             return entries.map(([id, value]) => {
                 const item = value && typeof value === 'object' ? value : {};
                 const status = ['waiting', 'claimed', 'completed'].includes(item.status) ? item.status : 'waiting';
+                const stage = ['representative', 'computer', 'cashier', 'shipping', 'closed'].includes(item.stage)
+                    ? item.stage : (status === 'completed' ? 'closed' : 'representative');
+                const assignedRepId = String(item.assignedRepId || '');
+                const currentStageAssigneeUid = String(item.currentStageAssigneeUid || '');
+                const claimedByMe = item.claimedByMe === true || (stage === 'representative'
+                    ? !!myRepId && assignedRepId === myRepId
+                    : !!myUid && currentStageAssigneeUid === myUid);
+                const stageHistory = Array.isArray(item.stageHistory || item.history)
+                    ? (item.stageHistory || item.history).slice(-20).map(event => ({
+                        stage: String(event && event.stage || ''),
+                        action: String(event && event.action || ''),
+                        byName: String(event && event.byName || ''),
+                        window: String(event && event.window || ''),
+                        at: String(event && event.at || ''),
+                        toStage: String(event && event.toStage || '')
+                    }))
+                    : Object.values(item.stageHistory || item.history || {}).slice(-20).map(event => ({
+                        stage: String(event && event.stage || ''),
+                        action: String(event && event.action || ''),
+                        byName: String(event && event.byName || ''),
+                        window: String(event && event.window || ''),
+                        at: String(event && event.at || ''),
+                        toStage: String(event && event.toStage || '')
+                    }));
                 return {
                     id: String(id),
                     number: Number(item.number) || 0,
@@ -16582,18 +16752,61 @@
                     phoneLast3: String(item.phoneLast3 || '').replace(/\D/g, '').slice(-3),
                     arrivedAt: String(item.createdAt || item.arrivedAt || ''),
                     status,
-                    assignedRepId: String(item.assignedRepId || ''),
+                    stage,
+                    outcome: ['order', 'no_purchase', 'purchased'].includes(item.outcome) ? item.outcome : '',
+                    orderNo: String(item.orderNo || ''),
+                    deliveryRequired: item.deliveryRequired === true,
+                    assignedRepId,
                     assignedRepName: String(item.assignedRepName || ''),
                     assignedAt: String(item.assignedAt || ''),
-                    completedAt: String(item.completedAt || '')
+                    currentStageAssigneeName: String(item.currentStageAssigneeName || ''),
+                    currentStageAssigneeUid,
+                    currentStageWindow: String(item.currentStageWindow || ''),
+                    currentStageAssignedAt: String(item.currentStageAssignedAt || ''),
+                    lastMovementAt: String(item.lastMovementAt || ''),
+                    stageHistory,
+                    canClaim: item.canClaim === true,
+                    canComplete: item.canComplete === true,
+                    canTransfer: item.canTransfer === true,
+                    claimedByMe
                 };
             }).filter(item => item.id && item.entryNo).sort((a, b) => a.number - b.number || a.entryNo.localeCompare(b.entryNo, 'en', { numeric: true }));
         }
 
+        function visitorArrivalStageLabel(stage) {
+            return ({ representative: 'المندوب', computer: 'الكمبيوتر', cashier: 'الخزينة', shipping: 'النقل', closed: 'مغلقة' })[stage] || 'المندوب';
+        }
+
         function visitorArrivalStatus(item) {
-            const labels = { waiting: 'بانتظار الاستلام', claimed: 'قيد الخدمة', completed: 'اكتملت الخدمة' };
-            const styles = { waiting: 'bg-amber-100 text-amber-800', claimed: 'bg-sky-100 text-sky-800', completed: 'bg-emerald-100 text-emerald-800' };
-            return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${styles[item.status] || 'bg-slate-100 text-slate-600'}">${labels[item.status] || 'غير معروفة'}</span>`;
+            if (item.status === 'completed') {
+                const noPurchase = item.outcome === 'no_purchase';
+                const label = noPurchase ? 'لم يشترِ · أُغلقت الزيارة' : item.outcome === 'purchased' ? 'تم الشراء · اكتملت الزيارة' : 'اكتملت الخدمة';
+                const style = noPurchase ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800';
+                return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${style}">${label}</span>`;
+            }
+            const stage = visitorArrivalStageLabel(item.stage);
+            const label = item.status === 'claimed' ? `قيد الخدمة · ${stage}` : `بانتظار ${stage}`;
+            const style = item.status === 'claimed' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800';
+            return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${style}">${label}</span>`;
+        }
+
+        function visitorArrivalCanClaimItem(item) {
+            if (!item || item.status !== 'waiting') return false;
+            if (recCanVisitorManage() && item.stage !== 'representative') return true;
+            if (item.stage === 'representative') return !!currentRepId();
+            return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.claim'));
+        }
+
+        function visitorArrivalCanProcessItem(item) {
+            if (!item || item.status !== 'claimed') return false;
+            if (!item.claimedByMe && !recCanVisitorManage()) return false;
+            if (item.stage === 'representative') return !!currentRepId() || recCanVisitorManage();
+            if (item.stage === 'computer') return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.transfer'));
+            if (item.stage === 'cashier') return item.deliveryRequired
+                ? recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.transfer'))
+                : recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.complete'));
+            if (item.stage === 'shipping') return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.complete'));
+            return false;
         }
 
         function visitorArrivalPushPanelHtml() {
@@ -16606,43 +16819,116 @@
             return `<section class="rounded-2xl border ${enabled ? 'border-emerald-200 bg-emerald-50/60' : 'border-sky-200 bg-sky-50/70'} p-4 flex flex-wrap items-center justify-between gap-3"><div><b class="block text-sm ${enabled ? 'text-emerald-900' : 'text-sky-900'}">${enabled ? 'التنبيه بالخلفية مفعّل على هذا الجهاز' : 'استقبل تنبيهًا عند وصول زائر حتى لو أُغلقت الصفحة'}</b><p class="text-xs text-slate-600 mt-1">لا يظهر في الإشعار إلا رقم الدخول وآخر 3 أرقام من الهاتف.</p></div>${button}</section>`;
         }
 
+        function visitorArrivalHistorySummary(item) {
+            const event = Array.isArray(item && item.stageHistory) ? item.stageHistory[item.stageHistory.length - 1] : null;
+            if (!event) return 'سُجل الوصول';
+            const actions = { arrived: 'سُجل الوصول', claimed: 'استلام', transferred: 'نقل', completed: 'إتمام', no_purchase: 'لم يشترِ' };
+            const movement = actions[event.action] || 'تحديث';
+            const stage = visitorArrivalStageLabel(event.stage);
+            const who = event.byName ? ` · ${esc(event.byName)}` : '';
+            const window = event.window ? ` · ${esc(event.window)}` : '';
+            return `${movement} · ${stage}${who}${window}`;
+        }
+
         function visitorArrivalBoardHtml() {
             const items = visitorArrivalItems;
-            const waiting = items.filter(item => item.status !== 'completed').length;
-            const unassigned = items.filter(item => item.status === 'waiting').length;
+            const active = items.filter(item => item.status !== 'completed').length;
+            const waitingRep = items.filter(item => item.stage === 'representative' && item.status === 'waiting').length;
+            const waitingComputer = items.filter(item => item.stage === 'computer' && item.status === 'waiting').length;
+            const waitingCashier = items.filter(item => item.stage === 'cashier' && item.status === 'waiting').length;
+            const waitingShipping = items.filter(item => item.stage === 'shipping' && item.status === 'waiting').length;
             const claimed = items.filter(item => item.status === 'claimed').length;
-            const completed = items.filter(item => item.status === 'completed').length;
-            const myRepId = currentRepId();
-            const canManage = recCanQueueManage();
+            const completed = items.filter(item => item.status === 'completed' && item.outcome !== 'no_purchase').length;
+            const noPurchase = items.filter(item => item.status === 'completed' && item.outcome === 'no_purchase').length;
             const rows = items.slice().reverse().map(item => {
-                const mine = !!myRepId && item.assignedRepId === myRepId;
-                const actions = item.status === 'waiting' && myRepId
-                    ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام الزائر</button>`
-                    : item.status === 'claimed' && (mine || canManage)
-                        ? `<button type="button" onclick="visitorArrivalComplete('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-check'} me-1"></i>إنهاء الخدمة</button>`
-                        : '<span class="text-xs text-slate-400">—</span>';
-                return `<tr class="border-t border-slate-100"><td class="px-4 py-3 font-black text-cyan-800" dir="ltr">${esc(item.entryNo)}</td><td class="px-4 py-3 font-mono text-sm" dir="ltr">••• ${esc(item.phoneLast3 || '—')}</td><td class="px-4 py-3 text-xs text-slate-600">${esc(queueAdminTime(item.arrivedAt))}</td><td class="px-4 py-3">${visitorArrivalStatus(item)}</td><td class="px-4 py-3 font-bold">${esc(item.assignedRepName || (item.status === 'waiting' ? '—' : 'مندوب'))}</td><td class="px-4 py-3">${actions}</td></tr>`;
+                let action = '<span class="text-xs text-slate-400">—</span>';
+                if (visitorArrivalCanClaimItem(item)) {
+                    action = `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`;
+                } else if (visitorArrivalCanProcessItem(item)) {
+                    action = `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-right me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : 'نقل / إتمام'}</button>`;
+                }
+                const employeeName = item.currentStageAssigneeName || (item.stage === 'representative' ? item.assignedRepName : '');
+                const employee = employeeName
+                    ? `<b>${esc(employeeName)}</b>${item.currentStageWindow ? `<span class="block text-[10px] text-cyan-800 font-black mt-0.5">${esc(item.currentStageWindow)}</span>` : ''}`
+                    : '<span class="text-slate-400">—</span>';
+                return `<tr class="border-t border-slate-100 align-top"><td class="px-4 py-3 font-black text-cyan-800 whitespace-nowrap" dir="ltr">${esc(item.entryNo)}</td><td class="px-4 py-3 font-mono text-sm whitespace-nowrap" dir="ltr">••• ${esc(item.phoneLast3 || '—')}</td><td class="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">${esc(queueAdminTime(item.arrivedAt))}</td><td class="px-4 py-3 text-xs font-black">${esc(visitorArrivalStageLabel(item.stage))}</td><td class="px-4 py-3">${visitorArrivalStatus(item)}</td><td class="px-4 py-3 text-xs">${esc(item.assignedRepName || '—')}</td><td class="px-4 py-3 text-xs">${employee}</td><td class="px-4 py-3 text-xs text-slate-600 min-w-48">${visitorArrivalHistorySummary(item)}</td><td class="px-4 py-3">${action}</td></tr>`;
             }).join('');
             const body = visitorArrivalLoading && !items.length
-                ? `<tr><td colspan="6" class="px-4 py-12 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل وصول الزوار…</td></tr>`
+                ? `<tr><td colspan="9" class="px-4 py-12 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل حركة الزوار…</td></tr>`
                 : visitorArrivalError && !items.length
-                    ? `<tr><td colspan="6" class="px-4 py-12 text-center text-rose-700">${esc(visitorArrivalError)}</td></tr>`
-                    : rows || `<tr><td colspan="6" class="px-4 py-14 text-center text-slate-500"><i class="fa-solid fa-door-open text-2xl text-slate-300"></i><b class="block mt-3">لم يصل زوار اليوم بعد</b><span class="text-xs">تظهر القائمة فور تسجيل رقم الهاتف من شاشة الاستقبال.</span></td></tr>`;
-            const liveLabel = visitorArrivalLiveMode === 'live' ? 'متصل مباشر' : visitorArrivalLiveMode === 'poll' ? 'تحديث دوري احتياطي' : 'جارٍ الاتصال';
+                    ? `<tr><td colspan="9" class="px-4 py-12 text-center text-rose-700">${esc(visitorArrivalError)}</td></tr>`
+                    : rows || `<tr><td colspan="9" class="px-4 py-14 text-center text-slate-500"><i class="fa-solid fa-door-open text-2xl text-slate-300"></i><b class="block mt-3">لا توجد حركة ظاهرة لحسابك الآن</b><span class="text-xs">تظهر هنا المراحل التي تسمح بها صلاحيات حسابك.</span></td></tr>`;
+            const liveLabel = visitorArrivalLiveMode === 'live' ? 'متصل مباشر' : visitorArrivalLiveMode === 'poll' ? 'تحديث دوري آمن' : 'جارٍ الاتصال';
             const liveClass = visitorArrivalLiveMode === 'live' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-800 bg-amber-50 border-amber-200';
             return `<div class="space-y-4">
                 ${visitorArrivalPushPanelHtml()}
-                <section class="rounded-2xl bg-gradient-to-l from-slate-900 via-slate-800 to-cyan-900 text-white p-4 sm:p-5 shadow-lg"><div class="flex flex-wrap items-center justify-between gap-3"><div><span class="text-[11px] font-black text-cyan-200">LIVE SHOWROOM ARRIVALS</span><h2 class="text-xl sm:text-2xl font-black mt-1">قائمة وصول زوار المعرض · ${esc(visitorArrivalDay || 'اليوم')}</h2><p class="text-xs text-slate-300 mt-1">يظهر رقم الدخول وآخر 3 أرقام فقط؛ أول مندوب يستلم الزائر يُسند إليه حتى إنهاء الخدمة.</p></div><div class="flex items-center gap-2"><span class="px-2.5 py-1 rounded-full border ${liveClass} text-[10px] font-black"><i class="fa-solid fa-circle text-[7px] me-1"></i>${liveLabel}</span><button type="button" onclick="visitorArrivalLoad(false)" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-black"><i class="fa-solid fa-rotate me-1"></i>تحديث</button></div></div></section>
+                <section class="rounded-2xl bg-gradient-to-l from-slate-900 via-slate-800 to-cyan-900 text-white p-4 sm:p-5 shadow-lg"><div class="flex flex-wrap items-center justify-between gap-3"><div><span class="text-[11px] font-black text-cyan-200">LIVE SHOWROOM WORKFLOW</span><h2 class="text-xl sm:text-2xl font-black mt-1">حركة زوار المعرض · ${esc(visitorArrivalDay || 'اليوم')}</h2><p class="text-xs text-slate-300 mt-1">رقم العميل، المندوب، الشباك الثابت، وآخر حركة في مسار الكمبيوتر والخزينة والنقل.</p></div><div class="flex items-center gap-2"><span class="px-2.5 py-1 rounded-full border ${liveClass} text-[10px] font-black"><i class="fa-solid fa-circle text-[7px] me-1"></i>${liveLabel}</span><button type="button" onclick="visitorArrivalLoad(false)" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-black"><i class="fa-solid fa-rotate me-1"></i>تحديث</button></div></div></section>
                 ${visitorArrivalError && items.length ? `<div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">${esc(visitorArrivalError)}</div>` : ''}
-                <div class="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3"><div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">إجمالي الوصول اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">${visitorArrivalTotal || items.length}</b></div><div class="bg-white rounded-2xl border border-violet-200 p-4"><span class="text-xs font-bold text-violet-700">بانتظار إكمال الخدمة</span><b class="block text-2xl font-black text-violet-700 mt-1">${waiting}</b></div><div class="bg-white rounded-2xl border border-amber-200 p-4"><span class="text-xs font-bold text-amber-700">بانتظار مندوب</span><b class="block text-2xl font-black text-amber-700 mt-1">${unassigned}</b></div><div class="bg-white rounded-2xl border border-sky-200 p-4"><span class="text-xs font-bold text-sky-700">استلمهم مندوبون</span><b class="block text-2xl font-black text-sky-700 mt-1">${claimed}</b></div><div class="bg-white rounded-2xl border border-emerald-200 p-4"><span class="text-xs font-bold text-emerald-700">اكتملت خدمتهم</span><b class="block text-2xl font-black text-emerald-700 mt-1">${completed}</b></div></div>
-                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم الدخول</th><th class="px-4 py-3">آخر 3 أرقام</th><th class="px-4 py-3">وقت الوصول</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody>${body}</tbody></table></div></div>
-                <p class="text-[11px] text-slate-500 text-center"><i class="fa-solid fa-shield-halved me-1"></i>لا يُطلب اسم الزائر ولا يُعرض رقم الهاتف كاملًا. الزوار المكتملة تبقى ظاهرة في سجل اليوم.</p>
+                <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8 gap-3"><div class="bg-white rounded-2xl border border-slate-200 p-4"><span class="text-xs font-bold text-slate-500">الوصول اليوم</span><b class="block text-2xl font-black text-slate-800 mt-1">${visitorArrivalTotal || items.length}</b></div><div class="bg-white rounded-2xl border border-amber-200 p-4"><span class="text-xs font-bold text-amber-700">بانتظار مندوب</span><b class="block text-2xl font-black text-amber-700 mt-1">${waitingRep}</b></div><div class="bg-white rounded-2xl border border-cyan-200 p-4"><span class="text-xs font-bold text-cyan-700">بانتظار الكمبيوتر</span><b class="block text-2xl font-black text-cyan-700 mt-1">${waitingComputer}</b></div><div class="bg-white rounded-2xl border border-teal-200 p-4"><span class="text-xs font-bold text-teal-700">بانتظار الخزينة</span><b class="block text-2xl font-black text-teal-700 mt-1">${waitingCashier}</b></div><div class="bg-white rounded-2xl border border-orange-200 p-4"><span class="text-xs font-bold text-orange-700">بانتظار النقل</span><b class="block text-2xl font-black text-orange-700 mt-1">${waitingShipping}</b></div><div class="bg-white rounded-2xl border border-sky-200 p-4"><span class="text-xs font-bold text-sky-700">قيد الخدمة</span><b class="block text-2xl font-black text-sky-700 mt-1">${claimed}</b></div><div class="bg-white rounded-2xl border border-emerald-200 p-4"><span class="text-xs font-bold text-emerald-700">تم الشراء</span><b class="block text-2xl font-black text-emerald-700 mt-1">${completed}</b></div><div class="bg-white rounded-2xl border border-rose-200 p-4"><span class="text-xs font-bold text-rose-700">لم يشترِ</span><b class="block text-2xl font-black text-rose-700 mt-1">${noPurchase}</b></div></div>
+                <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden"><div class="overflow-x-auto"><table class="min-w-full text-sm text-start"><thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">رقم العميل</th><th class="px-4 py-3">آخر 3 أرقام</th><th class="px-4 py-3">وقت الوصول</th><th class="px-4 py-3">القسم الحالي</th><th class="px-4 py-3">الحالة</th><th class="px-4 py-3">المندوب</th><th class="px-4 py-3">الموظف / الشباك</th><th class="px-4 py-3">آخر حركة</th><th class="px-4 py-3">الإجراء</th></tr></thead><tbody>${body}</tbody></table></div></div>
+                <p class="text-[11px] text-slate-500 text-center"><i class="fa-solid fa-shield-halved me-1"></i>لا يُعرض الهاتف كاملاً. يمنع النظام استلام العميل مرتين في المرحلة نفسها، وتُسجل كل حركة مع الموظف والشباك.</p>
             </div>`;
         }
 
         function visitorArrivalRepaint() {
-            const host = el('visitorArrivalBoard');
-            if (host) host.innerHTML = visitorArrivalBoardHtml();
+            const board = el('visitorArrivalBoard');
+            if (board) board.innerHTML = visitorArrivalBoardHtml();
+            const workflow = el('visitorArrivalWorkflow');
+            if (workflow) workflow.innerHTML = visitorArrivalWorkflowHtml();
+        }
+
+        function visitorArrivalAccessibleStages() {
+            const all = ['representative', 'computer', 'cashier', 'shipping'];
+            if (recCanVisitorViewAll()) return all;
+            return all.filter(stage => recCanVisitorStage(stage));
+        }
+
+        function visitorArrivalWorkflowSetStage(stage) {
+            if (!visitorArrivalAccessibleStages().includes(stage)) return;
+            visitorArrivalWorkflowStage = stage;
+            visitorArrivalRepaint();
+        }
+
+        function visitorArrivalWorkflowHtml() {
+            const stages = visitorArrivalAccessibleStages();
+            if (!stages.length) return `<div class="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-rose-800">لا توجد صلاحية لعرض أي شاشة من شاشات حركة العملاء.</div>`;
+            if (!stages.includes(visitorArrivalWorkflowStage)) visitorArrivalWorkflowStage = stages[0];
+            const stage = visitorArrivalWorkflowStage;
+            const stageItems = visitorArrivalItems.filter(item => item.stage === stage && item.status !== 'completed');
+            const waiting = stageItems.filter(item => item.status === 'waiting').length;
+            const inService = stageItems.filter(item => item.status === 'claimed').length;
+            const tabs = stages.map(key => {
+                const count = visitorArrivalItems.filter(item => item.stage === key && item.status !== 'completed').length;
+                const selected = key === stage;
+                return `<button type="button" onclick="visitorArrivalWorkflowSetStage('${key}')" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-black ${selected ? 'bg-brand-600 text-white shadow' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'}"><i class="fa-solid ${({ representative: 'fa-user-tie', computer: 'fa-computer', cashier: 'fa-vault', shipping: 'fa-truck' })[key]}"></i>${visitorArrivalStageLabel(key)}<span class="px-2 py-0.5 rounded-full text-[10px] ${selected ? 'bg-white/20' : 'bg-slate-100'}">${count}</span></button>`;
+            }).join('');
+            const rows = stageItems.map(item => {
+                const employeeName = item.currentStageAssigneeName || (stage === 'representative' ? item.assignedRepName : '');
+                const employee = employeeName ? `${esc(employeeName)}${item.currentStageWindow ? `<span class="block text-[10px] text-cyan-800 font-black">${esc(item.currentStageWindow)}</span>` : ''}` : '—';
+                const orderDetails = item.orderNo ? `طلبية <b dir="ltr">${esc(item.orderNo)}</b>` : (item.outcome === 'order' ? 'طلبية قيد الإدخال' : '—');
+                const delivery = item.deliveryRequired ? '<span class="text-orange-700 font-black">يحتاج نقل</span>' : '<span class="text-slate-500">بدون نقل</span>';
+                const actions = visitorArrivalCanClaimItem(item)
+                    ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`
+                    : visitorArrivalCanProcessItem(item)
+                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-left me-1"></i>${stage === 'representative' ? 'تحديد النتيجة' : stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : 'إنهاء / نقل'}</button>`
+                        : '<span class="text-xs text-slate-400">—</span>';
+                return `<article class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div><div class="flex flex-wrap items-center gap-2"><span class="text-2xl font-black text-cyan-800" dir="ltr">${esc(item.entryNo)}</span>${visitorArrivalStatus(item)}</div><div class="mt-2 text-xs text-slate-600">هاتف العميل: <span dir="ltr" class="font-mono">••• ${esc(item.phoneLast3 || '—')}</span> · وصل ${esc(queueAdminTime(item.arrivedAt))}</div></div><div class="text-xs text-slate-600">${stage === 'representative' ? 'المندوب' : 'المندوب المسؤول'}: <b class="text-slate-900">${esc(item.assignedRepName || '—')}</b><div class="mt-1">موظف المرحلة: <b>${employee}</b></div></div></div><div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-xs"><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">رقم الطلبية</span><div class="mt-1 text-slate-900">${orderDetails}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">التوصيل</span><div class="mt-1">${delivery}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">آخر حركة</span><div class="mt-1 text-slate-700">${visitorArrivalHistorySummary(item)}</div></div></div><div class="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-slate-100"><div class="text-[11px] text-slate-500">${item.currentStageWindow ? `<b class="text-cyan-800">${esc(item.currentStageWindow)}</b> · ` : ''}الشباك ثابت حسب إعداد الإدارة</div>${actions}</div></article>`;
+            }).join('');
+            const error = visitorArrivalError ? `<div class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">${esc(visitorArrivalError)}</div>` : '';
+            const empty = visitorArrivalLoading && !stageItems.length
+                ? '<div class="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500"><i class="fa-solid fa-spinner fa-spin me-2"></i>جارٍ تحميل شاشة القسم…</div>'
+                : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-slate-500"><i class="fa-solid fa-inbox text-3xl text-slate-300"></i><b class="block mt-3">لا يوجد عملاء في قسم ${visitorArrivalStageLabel(stage)} حالياً</b><span class="text-xs">تُحدّث القائمة تلقائياً، ويظهر كل عميل في القسم الموافق لصلاحيتك.</span></div>`;
+            const currentWindow = currentUser()?.visitorWindow ? `شباك ${esc(currentUser().visitorWindow)}` : 'لم يُعيّن شباك ثابت لهذا الحساب';
+            return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-slate-950 via-slate-800 to-cyan-900 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap items-start justify-between gap-4"><div><span class="text-xs font-black text-cyan-200">SHOWROOM CUSTOMER FLOW</span><h1 class="text-2xl sm:text-3xl font-black mt-1">شاشات حركة العملاء</h1><p class="text-sm text-slate-300 mt-2">رقم العميل والمندوب والطلبية والتوصيل والحركات المسجلة تظهر حسب صلاحية القسم.</p></div><div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black"><i class="fa-solid fa-window-maximize me-1 text-cyan-200"></i>${currentWindow}</div></div></section>${error}<div class="flex flex-wrap gap-2">${tabs}</div><div class="grid grid-cols-2 gap-3"><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs font-bold text-amber-700">بانتظار الاستلام في ${visitorArrivalStageLabel(stage)}</span><b class="block text-2xl font-black text-amber-700 mt-1">${waiting}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs font-bold text-sky-700">قيد الخدمة في ${visitorArrivalStageLabel(stage)}</span><b class="block text-2xl font-black text-sky-700 mt-1">${inService}</b></div></div><div class="space-y-3">${rows || empty}</div><p class="text-center text-[11px] text-slate-500"><i class="fa-solid fa-lock me-1"></i>لا يمكن لموظفين استلام العميل نفسه في المرحلة ذاتها. كل انتقال يسجل اسم الموظف والوقت والشباك الثابت.</p></div>`;
+        }
+
+        function visitorArrivalWorkflowView() {
+            return {
+                title: 'شاشات حركة العملاء',
+                actions: `<div class="flex flex-wrap gap-2">${btn("navigate('reception/arrivals')", 'عرض حركة اليوم', 'fa-list', BTN_SECONDARY)}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                html: `<div id="visitorArrivalWorkflow">${visitorArrivalWorkflowHtml()}</div>`,
+                after: visitorArrivalStart
+            };
         }
 
         function visitorArrivalStop() {
@@ -16668,13 +16954,13 @@
             visitorArrivalRepaint();
             visitorArrivalLoad(true);
             visitorArrivalPollTimer = setInterval(() => {
-                if (document.hidden || parseRoute().name !== 'reception' || parseRoute().param !== 'arrivals') return;
+                if (document.hidden || parseRoute().name !== 'reception' || !['arrivals', 'workflow'].includes(parseRoute().param)) return;
                 visitorArrivalLoad(true);
-            }, 10000);
+            }, 5000);
         }
 
         function visitorArrivalAttachRealtime(day, sessionId) {
-            if (!rtdb || typeof rtdb.ref !== 'function') {
+            if (!recCanVisitorRealtime() || !rtdb || typeof rtdb.ref !== 'function') {
                 visitorArrivalStartFallback();
                 return;
             }
@@ -16776,16 +17062,23 @@
             });
         }
 
+        function visitorArrivalActionError(err, fallback) {
+            return err && err.message && !String(err.code || '').startsWith('functions/')
+                ? err.message
+                : queueFunctionErrorMessage(err, fallback);
+        }
+
         function visitorArrivalClaim(arrivalId) {
-            if (!arrivalId || !currentRepId() || visitorArrivalActionBusyId) return;
+            const item = visitorArrivalItems.find(row => row.id === arrivalId);
+            if (!item || !visitorArrivalCanClaimItem(item) || visitorArrivalActionBusyId) return;
             visitorArrivalActionBusyId = arrivalId;
             visitorArrivalRepaint();
-            queueCall('claimVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(() => {
-                toast('تم استلام الزائر. سيظهر اسمك للجميع حتى إكمال الخدمة.', 'success');
+            return queueCall('claimVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(data => {
+                const windowText = data && data.arrival && data.arrival.currentStageWindow ? ` · ${data.arrival.currentStageWindow}` : '';
+                toast(`تم استلام العميل رقم ${item.entryNo}${windowText}.`, 'success');
                 return visitorArrivalLoad(true);
             }).catch(err => {
-                const message = err && err.message && !String(err.code || '').startsWith('functions/') ? err.message : queueFunctionErrorMessage(err, 'تعذر استلام الزائر. حدّث القائمة وحاول مرة أخرى.');
-                toast(message, 'error', null, 6000);
+                toast(visitorArrivalActionError(err, 'تعذر استلام العميل. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
                 return visitorArrivalLoad(true);
             }).finally(() => {
                 visitorArrivalActionBusyId = '';
@@ -16793,21 +17086,84 @@
             });
         }
 
-        function visitorArrivalComplete(arrivalId) {
-            if (!arrivalId || visitorArrivalActionBusyId) return;
+        function visitorArrivalComplete(arrivalId, values = {}) {
+            if (!arrivalId || visitorArrivalActionBusyId) return Promise.resolve(false);
             visitorArrivalActionBusyId = arrivalId;
             visitorArrivalRepaint();
-            queueCall('completeVisitorArrival', { day: visitorArrivalDay, arrivalId }).then(() => {
-                toast('تم تسجيل إكمال الخدمة.', 'success');
-                return visitorArrivalLoad(true);
+            return queueCall('completeVisitorArrival', { day: visitorArrivalDay, arrivalId, ...values }).then(data => {
+                const outcome = data && data.arrival && data.arrival.outcome;
+                toast(outcome === 'no_purchase' ? 'أُغلقت الزيارة بحالة «لم يشترِ».': 'تم إتمام خدمة العميل وإغلاق الحركة.', 'success');
+                return visitorArrivalLoad(true).then(() => true);
             }).catch(err => {
-                const message = err && err.message && !String(err.code || '').startsWith('functions/') ? err.message : queueFunctionErrorMessage(err, 'تعذر إنهاء الخدمة. حدّث القائمة وحاول مرة أخرى.');
-                toast(message, 'error', null, 6000);
-                return visitorArrivalLoad(true);
+                toast(visitorArrivalActionError(err, 'تعذر إتمام الخدمة. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
+                return false;
             }).finally(() => {
                 visitorArrivalActionBusyId = '';
                 visitorArrivalRepaint();
             });
+        }
+
+        function visitorArrivalTransfer(arrivalId, values = {}) {
+            if (!arrivalId || visitorArrivalActionBusyId) return Promise.resolve(false);
+            visitorArrivalActionBusyId = arrivalId;
+            visitorArrivalRepaint();
+            return queueCall('transferVisitorArrival', { day: visitorArrivalDay, arrivalId, ...values }).then(data => {
+                const stage = data && data.arrival && data.arrival.stage;
+                toast(`تم نقل العميل إلى ${visitorArrivalStageLabel(stage)}.`, 'success');
+                return visitorArrivalLoad(true).then(() => true);
+            }).catch(err => {
+                toast(visitorArrivalActionError(err, 'تعذر نقل العميل. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
+                return false;
+            }).finally(() => {
+                visitorArrivalActionBusyId = '';
+                visitorArrivalRepaint();
+            });
+        }
+
+        function visitorArrivalProcess(arrivalId) {
+            const item = visitorArrivalItems.find(row => row.id === arrivalId);
+            if (!item || !visitorArrivalCanProcessItem(item)) return toast('لا توجد صلاحية لمعالجة هذه الحركة أو أنها مسندة إلى موظف آخر.', 'error', null, 5000);
+            const base = `<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm"><b>العميل رقم <span dir="ltr">${esc(item.entryNo)}</span></b><div class="text-xs text-slate-600 mt-1">المندوب: ${esc(item.assignedRepName || '—')} · القسم: ${esc(visitorArrivalStageLabel(item.stage))}${item.currentStageWindow ? ` · ${esc(item.currentStageWindow)}` : ''}</div></div>`;
+            if (item.stage === 'representative') {
+                openModal({
+                    title: 'نتيجة خدمة العميل',
+                    submitText: 'حفظ النتيجة',
+                    body: `${base}<label class="block text-sm font-bold text-slate-700">نتيجة الزيارة<select name="result" class="${INPUT_CLS} mt-2"><option value="order">أنشأ طلبًا — نقله إلى الكمبيوتر</option><option value="no_purchase">لم يشترِ — إغلاق الزيارة</option></select></label><label class="flex items-start gap-2 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><input type="checkbox" name="deliveryRequired" class="mt-1"><span><b class="block text-orange-900">الطلب يحتاج إلى توصيل</b><span class="text-xs text-orange-800">بعد الكمبيوتر والخزينة يُرسل العميل إلى النقل.</span></span></label>`,
+                    onSubmit: fd => fd.get('result') === 'no_purchase'
+                        ? visitorArrivalComplete(arrivalId, { outcome: 'no_purchase' })
+                        : visitorArrivalTransfer(arrivalId, { deliveryRequired: fd.get('deliveryRequired') === 'on' })
+                });
+                return;
+            }
+            if (item.stage === 'computer') {
+                openModal({
+                    title: 'إدخال الطلبية على الكمبيوتر',
+                    submitText: 'إرسال إلى الخزينة',
+                    body: `${base}<label class="block text-sm font-bold text-slate-700">رقم الطلبية المسجلة *<input name="orderNo" inputmode="numeric" dir="ltr" required maxlength="12" class="${INPUT_CLS} mt-2" placeholder="رقم الطلبية"></label><p class="text-xs text-slate-500">بعد حفظ رقم الطلبية ينتقل العميل تلقائيًا إلى شاشة الخزينة.</p>`,
+                    onSubmit: fd => visitorArrivalTransfer(arrivalId, { orderNo: String(fd.get('orderNo') || '').trim() })
+                });
+                return;
+            }
+            if (item.stage === 'cashier') {
+                const needsShipping = item.deliveryRequired === true;
+                openModal({
+                    title: needsShipping ? 'تحويل العميل إلى النقل' : 'إتمام الشراء في الخزينة',
+                    submitText: needsShipping ? 'نقل إلى قسم النقل' : 'تأكيد إتمام الشراء',
+                    body: `${base}<div class="rounded-xl ${needsShipping ? 'bg-orange-50 border-orange-200 text-orange-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'} border p-3 text-sm">${needsShipping ? 'الطلب يحتاج إلى توصيل؛ بعد تأكيد الخزينة سينتقل العميل إلى قسم النقل.' : `رقم الطلبية ${item.orderNo ? `<b dir="ltr">${esc(item.orderNo)}</b>` : '—'} ولا يحتاج إلى توصيل؛ إتمام الخزينة سيغلق الزيارة.`}</div>`,
+                    onSubmit: () => needsShipping
+                        ? visitorArrivalTransfer(arrivalId)
+                        : visitorArrivalComplete(arrivalId, { outcome: 'purchased' })
+                });
+                return;
+            }
+            if (item.stage === 'shipping') {
+                openModal({
+                    title: 'إتمام حركة النقل',
+                    submitText: 'تأكيد إتمام التوصيل',
+                    body: `${base}<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">بعد تسجيل إتمام النقل ستُغلق الزيارة بحالة «تم الشراء».</div>`,
+                    onSubmit: () => visitorArrivalComplete(arrivalId, { outcome: 'purchased' })
+                });
+            }
         }
 
         function visitorPushKeyBytes(value) {
@@ -16902,7 +17258,7 @@
         function visitorArrivalBoardView() {
             return {
                 title: 'وصول زوار المعرض',
-                actions: `<div class="flex flex-wrap gap-2">${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'فتح شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
+                actions: `<div class="flex flex-wrap gap-2">${btn("navigate('reception/workflow')", 'شاشات الأقسام', 'fa-route', BTN_SECONDARY)}${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'فتح شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}${recCanQueueManage() ? btn("navigate('reception/queue')", 'إدارة الطابور', 'fa-list-check', BTN_SECONDARY) : ''}</div>`,
                 html: `<div class="space-y-4"><div id="visitorArrivalBoard">${visitorArrivalBoardHtml()}</div></div>`,
                 after: visitorArrivalStart
             };
@@ -17064,7 +17420,7 @@
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
             const canViewArrivals = typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals();
-            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/arrivals')" class="${BTN_PRIMARY}"><i class="fa-solid fa-bell-concierge"></i><span>وصول زوار المعرض</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
+            const links = `${canViewArrivals ? `<button type="button" onclick="navigate('reception/arrivals')" class="${BTN_PRIMARY}"><i class="fa-solid fa-bell-concierge"></i><span>وصول زوار المعرض</span></button><button type="button" onclick="navigate('reception/workflow')" class="${BTN_SECONDARY}"><i class="fa-solid fa-route"></i><span>شاشات حركة العملاء</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>` : ''}`;
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة إدارة مستقلة للطابور وصندوق شكاوى العملاء.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
@@ -17081,6 +17437,7 @@
             if (param === 'kiosk') return queueKioskView();
             if (param === 'queue') return queueAdminView();
             if (param === 'arrivals') return visitorArrivalBoardView();
+            if (param === 'workflow') return visitorArrivalWorkflowView();
             if (!recIsKioskAccount()) recStart();
             const actions = `<div class="flex flex-wrap gap-2 justify-end">
                 ${recCanOpenKiosk() ? btn("navigate('reception/kiosk')", 'شاشة الاستقبال', 'fa-tablet-screen-button', BTN_PRIMARY) : ''}
@@ -37530,6 +37887,7 @@
                     <td class="py-3 px-4"><div class="flex items-center gap-3">${avatarHtml(u.name, 'w-9 h-9')}<div class="min-w-0"><p class="font-bold truncate">${esc(u.name)}${u.id === me?.id ? ' <span class="text-[10px] bg-brand-100 text-brand-700 px-1.5 py-0.5 rounded-full">أنت</span>' : ''}</p></div></div></td>
                     <td class="py-3 px-4 font-mono text-xs" dir="ltr">${esc(u.email)}</td>
                     <td class="py-3 px-4"><span class="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">${esc(roleName(u.roleId))}</span></td>
+                    <td class="py-3 px-4">${u.visitorWindow ? `<span class="px-2 py-1 rounded-lg bg-cyan-50 border border-cyan-200 text-cyan-800 text-xs font-black">شباك ${esc(u.visitorWindow)}</span>` : '<span class="text-xs text-slate-400">—</span>'}</td>
                     <td class="py-3 px-4">${u.active ? '<span class="text-xs px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-semibold">فعّال</span>' : '<span class="text-xs px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-semibold">موقوف</span>'}</td>
                     <td class="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">${u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'لم يسجل دخول'}</td>
                     <td class="py-3 px-4"><div class="flex justify-center gap-1">
@@ -37541,9 +37899,9 @@
             return `<div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div class="overflow-x-auto"><table class="w-full text-right text-sm">
                     <thead class="bg-slate-50 text-slate-600 text-xs font-bold border-b border-slate-200">
-                        <tr><th class="py-3 px-4">المستخدم</th><th class="py-3 px-4">اسم الدخول</th><th class="py-3 px-4">الدور</th><th class="py-3 px-4">الحالة</th><th class="py-3 px-4">آخر دخول</th><th class="py-3 px-4 text-center">إجراءات</th></tr>
+                        <tr><th class="py-3 px-4">المستخدم</th><th class="py-3 px-4">اسم الدخول</th><th class="py-3 px-4">الدور</th><th class="py-3 px-4">الشباك</th><th class="py-3 px-4">الحالة</th><th class="py-3 px-4">آخر دخول</th><th class="py-3 px-4 text-center">إجراءات</th></tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">${rows || '<tr><td colspan="6" class="py-8 text-center text-slate-400">لا يوجد مستخدمون</td></tr>'}</tbody>
+                    <tbody class="divide-y divide-slate-100">${rows || '<tr><td colspan="7" class="py-8 text-center text-slate-400">لا يوجد مستخدمون</td></tr>'}</tbody>
                 </table></div></div>`;
         }
 
@@ -37801,6 +38159,7 @@
                         ? field('البريد الإلكتروني', `<input value="${esc(user.email)}" disabled dir="ltr" class="${INPUT_CLS} bg-slate-50">`)
                         : `<div id="uEmailBox">${field('البريد الإلكتروني *', `<input name="email" type="email" required dir="ltr" class="${INPUT_CLS}">`, 'يُستخدم لتسجيل الدخول')}</div>`}
                     ${field('الدور *', `<select name="roleId" required ${isSelf ? 'disabled' : ''} onchange="onUserRoleChange(this.value)" class="${INPUT_CLS}">${roleOpts}</select>`)}
+                    ${field('رقم الشباك الثابت', `<input name="visitorWindow" inputmode="numeric" maxlength="3" pattern="[0-9٠-٩۰-۹]{0,3}" value="${esc(user?.visitorWindow || '')}" class="${INPUT_CLS}" placeholder="مثال: 4">`, 'يُربط بالموظف من الإدارة ويظهر له عند استلام العميل: شباك 4. اتركه فارغاً إذا لا يستخدم شباكاً ثابتاً.') }
                     <div id="uRepBox" class="hidden space-y-3 rounded-xl border-2 border-brand-200 bg-brand-50/40 p-3">
                         ${field('المندوب *', `<select name="repId" class="${INPUT_CLS}"><option value="">— اختر المندوب —</option>${repOptsHtml}</select>`, 'الحساب ده هيشوف طلبيات المندوب ده بس')}
                         ${user ? '' : field('اسم الدخول *', `<input name="loginName" dir="auto" autocomplete="off" class="${INPUT_CLS}" placeholder="ahmed1 أو أحمد">`, 'إنجليزي: حروف وأرقام و . _ - (3 لـ 30). عربي: حروف عربية (3 لـ 15)')}
@@ -37824,6 +38183,7 @@
                     const email = user ? user.email : (isRepNew ? loginAddressFor(fd.get('loginName')) : String(fd.get('email') || '').trim().toLowerCase());
                     const roleId = isSelf ? user.roleId : String(fd.get('roleId') || '');
                     const active = isSelf ? true : fd.get('active') === 'on';
+                    const visitorWindow = String(fd.get('visitorWindow') || '').replace(/[٠-٩۰-۹]/g, ch => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(ch) % 10)).replace(/\D/g, '').slice(0, 3);
                     const pw = String(fd.get('password') || '');
                     const pw2 = String(fd.get('password2') || '');
 
@@ -37849,7 +38209,7 @@
 
                     let savedUid = user ? user.id : '';
                     if (user) {
-                        Object.assign(user, { name, roleId, active, repId });
+                        Object.assign(user, { name, roleId, active, repId, visitorWindow });
                         log('تعديل مستخدم', name);
                     } else {
                         let uid;
@@ -37860,7 +38220,7 @@
                             return toast(authErrorMessage(err), 'error', null, 5000), false;
                         }
                         savedUid = uid;
-                        appData.users.push({ id: uid, name, email, roleId, active, createdAt: new Date().toISOString(), lastLoginAt: null, repId });
+                        appData.users.push({ id: uid, name, email, roleId, active, createdAt: new Date().toISOString(), lastLoginAt: null, repId, visitorWindow });
                         log('إضافة مستخدم', `${name} (${roleName(roleId)})`);
                     }
                     if (savedUid && Array.isArray(appData.custReps)) {
@@ -40315,5 +40675,5 @@
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a69f22d0fda8e238',t:'MTc5NzI3MTUxOA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a69f22d0fda8e238',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6a6c7172e0937a8',t:'MTc5NzM1MTY0Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6a6c7172e0937a8',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
