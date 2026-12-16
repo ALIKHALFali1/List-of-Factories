@@ -14407,6 +14407,7 @@
         let visitorArrivalRealtimeRef = null;
         let visitorArrivalRealtimeCallback = null;
         let visitorArrivalPollTimer = null;
+        let visitorArrivalPollInFlight = false;
         let visitorArrivalFallbackTimer = null;
         let visitorArrivalPushState = 'unknown';
         let visitorArrivalPushBusy = false;
@@ -17120,7 +17121,7 @@
                 : visitorArrivalError && !items.length
                     ? `<tr><td colspan="9" class="px-4 py-12 text-center text-rose-700">${esc(visitorArrivalError)}</td></tr>`
                     : rows || `<tr><td colspan="9" class="px-4 py-14 text-center text-slate-500"><i class="fa-solid fa-door-open text-2xl text-slate-300"></i><b class="block mt-3">لا توجد حركة ظاهرة لحسابك الآن</b><span class="text-xs">تظهر هنا المراحل التي تسمح بها صلاحيات حسابك.</span></td></tr>`;
-            const liveLabel = visitorArrivalLiveMode === 'live' ? 'متصل مباشر' : visitorArrivalLiveMode === 'poll' ? 'تحديث دوري آمن' : 'جارٍ الاتصال';
+            const liveLabel = visitorArrivalLiveMode === 'live' ? 'متصل مباشر' : visitorArrivalLiveMode === 'poll' ? 'تحديث سريع كل ثانيتين' : 'جارٍ الاتصال';
             const liveClass = visitorArrivalLiveMode === 'live' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-amber-800 bg-amber-50 border-amber-200';
             return `<div class="space-y-4">
                 ${visitorArrivalPushPanelHtml()}
@@ -17682,15 +17683,15 @@
             if (visitorArrivalPollTimer) return;
             visitorArrivalLiveMode = 'poll';
             visitorArrivalRepaint();
-            visitorArrivalLoad(true);
+            visitorArrivalLoad(true, true);
             visitorArrivalPollTimer = setInterval(() => {
                 const route = parseRoute();
                 const onVisitorPage = route.name === 'reception'
                     && (['arrivals', 'workflow', 'workspace'].includes(route.param) || visitorArrivalIsCallScreenRoute(route.param));
                 const monitorAllowed = !(route.name === 'reception' && route.param === 'kiosk') && visitorArrivalHomeMonitorAllowed();
                 if (document.hidden || !(onVisitorPage || monitorAllowed)) return;
-                visitorArrivalLoad(true);
-            }, 5000);
+                visitorArrivalLoad(true, true);
+            }, 2000);
         }
 
         function visitorArrivalAttachRealtime(day, sessionId) {
@@ -17709,6 +17710,8 @@
                 visitorArrivalObserveItems(visitorArrivalItems);
                 visitorArrivalRealtimeReady = true;
                 visitorArrivalLiveMode = 'live';
+                clearInterval(visitorArrivalPollTimer);
+                visitorArrivalPollTimer = null;
                 visitorArrivalError = '';
                 visitorArrivalCallScreenDispatch();
                 clearTimeout(visitorArrivalFallbackTimer);
@@ -17767,12 +17770,14 @@
             });
         }
 
-        function visitorArrivalLoad(quiet = false) {
+        function visitorArrivalLoad(quiet = false, fromPoll = false) {
+            if (fromPoll && (visitorArrivalPollInFlight || visitorArrivalLoading)) return Promise.resolve(false);
             if (visitorArrivalLoading && !quiet) return Promise.resolve(false);
+            if (fromPoll) visitorArrivalPollInFlight = true;
             if (!quiet) { visitorArrivalLoading = true; visitorArrivalError = ''; visitorArrivalRepaint(); }
             const requestId = ++visitorArrivalRequestId;
             const sessionId = visitorArrivalSessionId;
-            return queueCall('getVisitorArrivalsToday').then(data => {
+            const load = queueCall('getVisitorArrivalsToday').then(data => {
                 if (sessionId !== visitorArrivalSessionId || requestId !== visitorArrivalRequestId) return false;
                 const nextDay = String(data.day || '');
                 if (visitorArrivalDay && nextDay && visitorArrivalDay !== nextDay) {
@@ -17803,6 +17808,24 @@
                 }
                 return false;
             });
+            return fromPoll ? load.finally(() => { visitorArrivalPollInFlight = false; }) : load;
+        }
+
+        function visitorArrivalApplyActionArrival(arrival) {
+            if (!arrival || !arrival.id) return false;
+            const updated = visitorArrivalNormalizeItems([arrival])[0];
+            if (!updated) return false;
+            visitorArrivalRequestId++;
+            visitorArrivalLoading = false;
+            const index = visitorArrivalItems.findIndex(item => item.id === updated.id);
+            if (index >= 0) visitorArrivalItems[index] = updated;
+            else visitorArrivalItems.push(updated);
+            visitorArrivalTotal = Math.max(visitorArrivalTotal, visitorArrivalItems.length);
+            visitorArrivalObserveItems(visitorArrivalItems);
+            visitorArrivalError = '';
+            visitorArrivalRepaint();
+            visitorArrivalCallScreenDispatch();
+            return true;
         }
 
         function visitorArrivalCallScreenDispatch() {
@@ -17848,7 +17871,7 @@
             return queueCall('claimVisitorArrival', { day: item.arrivalDay || visitorArrivalDay, arrivalId }).then(data => {
                 const windowText = data && data.arrival && data.arrival.currentStageWindow ? ` · ${data.arrival.currentStageWindow}` : '';
                 toast(`تم استلام كود الزيارة ${item.visitNo || item.entryNo}${windowText}.`, 'success');
-                return visitorArrivalLoad(true);
+                return visitorArrivalApplyActionArrival(data && data.arrival) || visitorArrivalLoad(true);
             }).catch(err => {
                 toast(visitorArrivalActionError(err, 'تعذر استلام العميل. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
                 return visitorArrivalLoad(true);
@@ -17866,7 +17889,7 @@
             return queueCall('completeVisitorArrival', { day: itemForAction && itemForAction.arrivalDay || visitorArrivalDay, arrivalId, ...values }).then(data => {
                 const outcome = data && data.arrival && data.arrival.outcome;
                 toast(outcome === 'no_purchase' ? 'أُغلقت الزيارة بحالة «لم يشترِ».': itemForAction?.stage === 'shipping' ? 'تم تسجيل «تم التحميل» وإغلاق الزيارة.' : 'تم إتمام خدمة العميل وإغلاق الحركة.', 'success');
-                return visitorArrivalLoad(true).then(() => true);
+                return visitorArrivalApplyActionArrival(data && data.arrival) || visitorArrivalLoad(true).then(() => true);
             }).catch(err => {
                 toast(visitorArrivalActionError(err, 'تعذر إتمام الخدمة. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
                 return false;
@@ -17884,7 +17907,7 @@
             return queueCall('transferVisitorArrival', { day: itemForAction && itemForAction.arrivalDay || visitorArrivalDay, arrivalId, ...values }).then(data => {
                 const stage = data && data.arrival && data.arrival.stage;
                 toast(`تم نقل العميل إلى ${visitorArrivalStageLabel(stage)}.`, 'success');
-                return visitorArrivalLoad(true).then(() => true);
+                return visitorArrivalApplyActionArrival(data && data.arrival) || visitorArrivalLoad(true).then(() => true);
             }).catch(err => {
                 toast(visitorArrivalActionError(err, 'تعذر نقل العميل. حدّث القائمة وحاول مرة أخرى.'), 'error', null, 6000);
                 return false;
