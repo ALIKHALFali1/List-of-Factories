@@ -1075,6 +1075,19 @@ async function syncKioskReceptionVisit(db, arrivalId, arrival, actor, now) {
   return !!(result.value && result.value.workflowArrivalId === arrivalId);
 }
 __name(syncKioskReceptionVisit, "syncKioskReceptionVisit");
+async function syncKioskReceptionVisitForResponse(db, arrivalId, arrival, actor, now, execution = {}) {
+  const ctx = execution && execution.ctx;
+  if (!ctx || typeof ctx.waitUntil !== "function") {
+    return syncKioskReceptionVisit(db, arrivalId, arrival, actor, now);
+  }
+  const syncJob = syncKioskReceptionVisit(db, arrivalId, arrival, actor, now).catch((error) => {
+    console.warn("visitor arrival legacy mirror sync failed:", error && (error.code || error.message) || "error");
+    return false;
+  });
+  ctx.waitUntil(syncJob);
+  return true;
+}
+__name(syncKioskReceptionVisitForResponse, "syncKioskReceptionVisitForResponse");
 function visitorArrivalKioskStatusView(id, value) {
   const row = value && typeof value === "object" ? value : {};
   const view = visitorArrivalView(id, row);
@@ -1344,7 +1357,7 @@ function visitorAssertShippingOwner(actor, row) {
   }
 }
 __name(visitorAssertShippingOwner, "visitorAssertShippingOwner");
-async function autoClaimVisitorArrival(db, actor, data, now) {
+async function autoClaimVisitorArrival(db, actor, data, now, execution = {}) {
   const stage = asText(data && data.stage, 24);
   if (!["representative", "computer", "cashier", "shipping"].includes(stage)) {
     throw new ApiError("invalid-argument", "\u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0646\u062F\u0627\u0621 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D.", 400);
@@ -1429,7 +1442,7 @@ async function autoClaimVisitorArrival(db, actor, data, now) {
       continue;
     }
     const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, result.value, now);
-    await syncKioskReceptionVisit(db, id, withTicket, actor, now);
+    await syncKioskReceptionVisitForResponse(db, id, withTicket, actor, now, execution);
     return { ok: true, called: true, arrival: visitorArrivalView(id, withTicket, actor, day) };
   }
   return { ok: true, called: false, arrival: null };
@@ -1753,7 +1766,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       return { day, totalToday: items.length, items };
     }
     case "autoClaimVisitorArrival":
-      return autoClaimVisitorArrival(db, actor, data, now);
+      return autoClaimVisitorArrival(db, actor, data, now, execution);
     case "getVisitorShippingOptions":
       return getVisitorShippingOptions(db, actor, data, now);
     case "assignVisitorShipping":
@@ -1772,7 +1785,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       }
       if (initial.status !== "waiting") {
         if (initial.status === "claimed" && visitorStageOwnedByActor(actor, initial, stage)) {
-          await syncKioskReceptionVisit(db, id, initial, actor, now);
+          await syncKioskReceptionVisitForResponse(db, id, initial, actor, now, execution);
           return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, initial, actor, day) };
         }
         if (initial.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
@@ -1803,13 +1816,13 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         const current = result.value;
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
         if (current.status === "claimed" && visitorStageOf(current) === stage && visitorStageOwnedByActor(actor, current, stage)) {
-          await syncKioskReceptionVisit(db, id, current, actor, now);
+          await syncKioskReceptionVisitForResponse(db, id, current, actor, now, execution);
           return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor, day) };
         }
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0630\u0627\u062A\u0647\u0627\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 409);
       }
-      await syncKioskReceptionVisit(db, id, result.value, actor, now);
+      await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "completeVisitorArrival": {
@@ -1823,7 +1836,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (day !== today && !scheduledShippingToday) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0625\u0646\u0647\u0627\u0621 \u062D\u0631\u0643\u0629 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637\u061B \u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0627\u0644\u0646\u0642\u0644 \u0645\u062A\u0627\u062D \u0641\u064A \u064A\u0648\u0645 \u0627\u0644\u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0645\u062D\u062F\u062F.", 412);
       if (initial.status === "completed") {
         if (!visitorCanReadCompletedResult(actor, initial)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
-        await syncKioskReceptionVisit(db, id, initial, actor, now);
+        await syncKioskReceptionVisitForResponse(db, id, initial, actor, now, execution);
         return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor, day) };
       }
       const stage = visitorStageOf(initial);
@@ -1886,7 +1899,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (!current) throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
         if (current.status === "completed") {
           if (!visitorCanReadCompletedResult(actor, current)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0642\u0631\u0627\u0621\u0629 \u0646\u062A\u064A\u062C\u0629 \u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629.", 403);
-          await syncKioskReceptionVisit(db, id, current, actor, now);
+          await syncKioskReceptionVisitForResponse(db, id, current, actor, now, execution);
           return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, current, actor, day) };
         }
         if (!visitorStageOwnedByActor(actor, current, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
@@ -1894,7 +1907,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u064A\u0628\u062F\u0623 \u0627\u0644\u0645\u0648\u0638\u0641 \u062E\u062F\u0645\u062A\u0647 \u0628\u0639\u062F\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
       await releaseVisitorWindowLock(db, day, stage, actor, id);
-      await syncKioskReceptionVisit(db, id, result.value, actor, now);
+      await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "transferVisitorArrival": {
@@ -1967,7 +1980,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u062A\u0639\u062F \u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0646\u0642\u0644\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
       await releaseVisitorWindowLock(db, day, stage, actor, id);
-      await syncKioskReceptionVisit(db, id, result.value, actor, now);
+      await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
     case "registerVisitorPushSubscription": {
