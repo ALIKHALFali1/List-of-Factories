@@ -3021,10 +3021,18 @@
                     : [1, 2].includes(window.performance?.navigation?.type);
             } catch (e) {}
             const currentRoute = parseRoute();
-            const preserveRoute = !!(preserveCurrentRouteOnEntry && location.hash && ROUTES[currentRoute.name] && canAccessRoute(currentRoute.name));
-            const pinnedReceptionRoute = typeof recIsKioskAccount === 'function' && recIsKioskAccount()
-                ? '#/reception/kiosk'
-                : (typeof recIsQueueOnly === 'function' && recIsQueueOnly() ? '#/reception/queue' : '');
+            const requestedCallScreen = currentRoute.name === 'reception' ? visitorArrivalCallScreenInfo(currentRoute.param) : null;
+            const authorizedCallScreenEntry = !!(requestedCallScreen
+                && visitorArrivalCanOpenCallScreen(requestedCallScreen.stage, requestedCallScreen.windowNo));
+            // A call-screen link opens in a new tab, whose navigation type is "navigate".
+            // Preserve that authorized hash on first entry instead of resetting it to #/home.
+            const preserveCallScreenEntry = !!requestedCallScreen;
+            const preserveRoute = !!((preserveCurrentRouteOnEntry || preserveCallScreenEntry)
+                && location.hash && ROUTES[currentRoute.name] && canAccessRoute(currentRoute.name));
+            const pinnedReceptionRoute = authorizedCallScreenEntry ? ''
+                : typeof recIsKioskAccount === 'function' && recIsKioskAccount()
+                    ? '#/reception/kiosk'
+                    : (typeof recIsQueueOnly === 'function' && recIsQueueOnly() ? '#/reception/queue' : '');
             const startHash = pinnedReceptionRoute || (preserveRoute ? location.hash : '#/home');
             lastAnimatedRoute = '';
             if (!keepScreen && location.hash !== startHash) { suppressEnterHashRender = true; location.hash = startHash; }
