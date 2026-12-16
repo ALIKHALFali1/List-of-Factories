@@ -16969,6 +16969,7 @@
                     arrivedAt: String(item.createdAt || item.arrivedAt || ''),
                     status,
                     stage,
+                    representativeFollowUp: item.representativeFollowUp === true,
                     outcome: ['order', 'no_purchase', 'purchased'].includes(item.outcome) ? item.outcome : '',
                     orderNo: String(item.orderNo || ''),
                     deliveryRequired: item.deliveryRequired === true,
@@ -17014,6 +17015,9 @@
                 return `<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black ${style}">${label}</span>`;
             }
             const stage = visitorArrivalStageLabel(item.stage);
+            if (item.representativeFollowUp && item.status === 'waiting') {
+                return '<span class="inline-flex px-2.5 py-1 rounded-full text-[11px] font-black bg-violet-100 text-violet-800">عاد من الكمبيوتر · متابعة المندوب</span>';
+            }
             const purchase = item.outcome === 'purchased' ? 'تم الشراء · ' : '';
             const label = `${purchase}${item.status === 'claimed' ? `قيد الخدمة · ${stage}` : `بانتظار ${stage}`}`;
             const style = item.outcome === 'purchased' ? 'bg-emerald-100 text-emerald-800' : item.status === 'claimed' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800';
@@ -17022,14 +17026,19 @@
 
         function visitorArrivalCanClaimItem(item) {
             if (!item || item.status !== 'waiting') return false;
+            if (item.stage === 'representative' && item.representativeFollowUp && item.assignedRepId) return false;
             if (recCanVisitorManage()) return true;
             if (item.stage === 'representative') return !!currentRepId();
             return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.claim'));
         }
 
         function visitorArrivalCanProcessItem(item) {
-            if (!item || item.status !== 'claimed') return false;
-            if (!item.claimedByMe && !recCanVisitorManage()) return false;
+            if (!item) return false;
+            const representativeFollowUpWaiting = item.stage === 'representative'
+                && item.representativeFollowUp === true && item.status === 'waiting'
+                && (recCanVisitorManage() || (!!currentRepId() && item.assignedRepId === currentRepId()));
+            if (item.status !== 'claimed' && !representativeFollowUpWaiting) return false;
+            if (!representativeFollowUpWaiting && !item.claimedByMe && !recCanVisitorManage()) return false;
             if (item.stage === 'representative') return !!currentRepId() || recCanVisitorManage();
             if (item.stage === 'computer') return recCanVisitorStage(item.stage) && (recCanVisitorManage() || can('reception.visitors.transfer'));
             if (item.stage === 'cashier') return item.deliveryRequired
@@ -17076,7 +17085,7 @@
                 if (visitorArrivalCanClaimItem(item)) {
                     action = `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`;
                 } else if (visitorArrivalCanProcessItem(item)) {
-                    action = `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-right me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'نقل / إتمام'}</button>`;
+                    action = `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-[11px] font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-right me-1"></i>${item.stage === 'representative' ? (item.representativeFollowUp ? 'نقل / إتمام' : 'تحديد النتيجة') : item.stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : item.stage === 'computer' ? 'إرجاع للمندوب' : 'نقل / إتمام'}</button>`;
                 }
                 const employeeName = item.currentStageAssigneeName || (item.stage === 'representative' ? item.assignedRepName : '');
                 const employee = employeeName
@@ -17436,9 +17445,13 @@
                 </div>
                 <div class="divide-y divide-slate-100 overflow-y-auto flex-1 px-1">${notices.map(item => {
                     const canClaim = visitorArrivalCanClaimItem(item);
+                    const canProcess = visitorArrivalCanProcessItem(item);
+                    const action = canClaim ? `visitorArrivalHomeClaim('${esc(item.id)}')`
+                        : canProcess ? `visitorArrivalProcess('${esc(item.id)}')` : "navigate('reception/workspace')";
+                    const actionText = canClaim ? 'استلام الآن' : canProcess && item.representativeFollowUp ? 'نقل / إتمام' : canProcess ? 'متابعة' : 'فتح المهام';
                     return `<article class="px-2.5 py-2.5 hover:bg-cyan-50/50 rounded-xl transition-colors flex items-start justify-between gap-2">
                         <div class="min-w-0 flex-1"><div class="font-black text-xs text-slate-800 flex items-center gap-1.5 flex-wrap"><bdi dir="ltr" class="text-cyan-800">${esc(item.visitNo || item.entryNo)}</bdi><span>${esc(visitorArrivalStageLabel(item.stage))}</span></div><div class="flex items-center gap-1.5 mt-1.5 flex-wrap"><span class="px-1.5 py-0.5 rounded border border-cyan-100 bg-cyan-50 text-[10px] font-bold text-cyan-800">وصول ${esc(item.entryNo)}</span>${item.phoneLast3 ? `<span class="text-[10px] font-bold text-slate-500">آخر 3 أرقام ••• ${esc(item.phoneLast3)}</span>` : ''}${item.assignedRepName ? `<span class="text-[10px] font-bold text-slate-500">المندوب ${esc(item.assignedRepName)}</span>` : ''}</div></div>
-                        <div class="flex flex-col items-end gap-1.5 shrink-0"><button type="button" onclick="${canClaim ? `visitorArrivalHomeClaim('${esc(item.id)}')` : "navigate('reception/workspace')"}" class="px-2.5 py-1.5 rounded-lg ${canClaim ? 'bg-cyan-700 hover:bg-cyan-800 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-[10px] font-black">${canClaim ? 'استلام الآن' : 'فتح المهام'}</button><button type="button" onclick="visitorArrivalHomeDismiss('${esc(item.id)}')" aria-label="إخفاء هذا الوصول" class="px-2 py-0.5 text-[10px] font-bold text-slate-400 hover:text-rose-600">إخفاء</button></div>
+                        <div class="flex flex-col items-end gap-1.5 shrink-0"><button type="button" onclick="${action}" class="px-2.5 py-1.5 rounded-lg ${canClaim || canProcess ? 'bg-cyan-700 hover:bg-cyan-800 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-[10px] font-black">${actionText}</button><button type="button" onclick="visitorArrivalHomeDismiss('${esc(item.id)}')" aria-label="إخفاء هذا الوصول" class="px-2 py-0.5 text-[10px] font-bold text-slate-400 hover:text-rose-600">إخفاء</button></div>
                     </article>`;
                 }).join('')}</div>
                 <div class="px-3 py-2 bg-slate-50 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-2 shrink-0"><span class="text-[10px] font-bold text-slate-400"><i class="fa-solid fa-arrow-pointer me-1"></i>اضغط خارج القائمة لإرجاعها إلى الجانب</span><button type="button" onclick="visitorArrivalHomeCollapse(); navigate('reception/workspace')" class="text-[11px] font-black text-cyan-800 hover:text-cyan-950">فتح مهام الزوار ←</button></div>
@@ -17457,15 +17470,22 @@
         }
 
         function visitorArrivalHomeItemCard(item) {
-            const action = visitorArrivalCanClaimItem(item)
-                ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black"><i class="fa-solid fa-hand me-1"></i>استلام</button>`
-                : visitorArrivalCanProcessItem(item)
-                    ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"><i class="fa-solid fa-arrow-left me-1"></i>${item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'متابعة الإجراء'}</button>`
-                    : `<span class="text-[11px] text-slate-400">${item.status === 'claimed' ? 'قيد الخدمة لدى الموظف' : 'متابعة فقط'}</span>`;
-            const employee = item.currentStageAssigneeName || item.assignedRepName || '';
+            const myVisitInOtherDepartment = !!currentRepId() && item.assignedRepId === currentRepId()
+                && item.stage !== 'representative' && item.status === 'waiting';
+            const action = myVisitInOtherDepartment
+                ? `<span class="text-[11px] font-bold text-slate-500">بانتظار ${esc(visitorArrivalStageLabel(item.stage))}</span>`
+                : visitorArrivalCanClaimItem(item)
+                    ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black"><i class="fa-solid fa-hand me-1"></i>استلام</button>`
+                    : visitorArrivalCanProcessItem(item)
+                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black"><i class="fa-solid fa-arrow-left me-1"></i>${item.representativeFollowUp ? 'نقل / إتمام' : item.stage === 'representative' ? 'تحديد النتيجة' : item.stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'متابعة الإجراء'}</button>`
+                        : `<span class="text-[11px] text-slate-400">${item.status === 'claimed' ? 'قيد الخدمة لدى الموظف' : 'متابعة فقط'}</span>`;
+            const employee = item.currentStageAssigneeName || '';
+            const employeeLabel = item.status === 'waiting' && item.stage !== 'representative'
+                ? (item.assignedRepName ? `المندوب المسؤول: <b>${esc(item.assignedRepName)}</b>` : `بانتظار ${esc(visitorArrivalStageLabel(item.stage))}`)
+                : employee ? `الموظف: <b>${esc(employee)}</b>` : item.assignedRepName ? `المندوب: <b>${esc(item.assignedRepName)}</b>` : 'بانتظار الاستلام';
             const order = item.orderNo ? `طلبية <b dir="ltr">${esc(item.orderNo)}</b>` : (item.outcome === 'purchased' || item.outcome === 'order' ? 'تم الشراء · طلبية قيد الإدخال' : 'لا يوجد رقم طلبية بعد');
             const transport = item.shippingAssignment ? `<div class="text-[10px] text-orange-800 mt-1">النقل: ${esc(item.shippingAssignment.plate || `عربية ${item.shippingAssignment.car}`)}${item.shippingAssignment.driver ? ` · السائق ${esc(item.shippingAssignment.driver)}` : ''}${item.shippingAssignment.time ? ` · ${esc(item.shippingAssignment.time)}` : ''}</div>` : '';
-            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div class="flex items-center gap-3"><span class="min-w-12 h-12 px-2 rounded-xl bg-cyan-50 text-cyan-900 flex flex-col items-center justify-center text-[11px] font-black leading-tight" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="text-[9px] text-slate-500">#${esc(item.entryNo)}</small></span><div><div class="flex flex-wrap items-center gap-2"><b class="text-slate-900">${esc(visitorArrivalStageLabel(item.stage))}</b>${visitorArrivalStatus(item)}</div><div class="text-[11px] text-slate-500 mt-1">${esc(queueAdminTime(item.arrivedAt))} · ${item.phoneLast3 ? `••• ${esc(item.phoneLast3)}` : 'الهاتف غير معروض'}</div></div></div><div class="text-xs text-slate-600">${employee ? `الموظف: <b>${esc(employee)}</b>` : 'بانتظار الاستلام'}${item.currentStageWindow ? `<div class="text-cyan-800 font-black mt-1">${esc(item.currentStageWindow)}</div>` : ''}</div></div><div class="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-slate-100"><div class="text-xs text-slate-600">${order}${item.deliveryRequired ? ' · <b class="text-orange-700">يحتاج توصيل</b>' : ''}<div class="text-[10px] text-slate-500 mt-1">${visitorArrivalHistorySummary(item)}</div>${transport}</div>${action}</div></article>`;
+            return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div class="flex items-center gap-3"><span class="min-w-12 h-12 px-2 rounded-xl bg-cyan-50 text-cyan-900 flex flex-col items-center justify-center text-[11px] font-black leading-tight" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="text-[9px] text-slate-500">#${esc(item.entryNo)}</small></span><div><div class="flex flex-wrap items-center gap-2"><b class="text-slate-900">${esc(visitorArrivalStageLabel(item.stage))}</b>${visitorArrivalStatus(item)}</div><div class="text-[11px] text-slate-500 mt-1">${esc(queueAdminTime(item.arrivedAt))} · ${item.phoneLast3 ? `••• ${esc(item.phoneLast3)}` : 'الهاتف غير معروض'}</div></div></div><div class="text-xs text-slate-600">${employeeLabel}${item.currentStageWindow ? `<div class="text-cyan-800 font-black mt-1">${esc(item.currentStageWindow)}</div>` : ''}</div></div><div class="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-slate-100"><div class="text-xs text-slate-600">${order}${item.deliveryRequired ? ' · <b class="text-orange-700">يحتاج توصيل</b>' : ''}<div class="text-[10px] text-slate-500 mt-1">${visitorArrivalHistorySummary(item)}</div>${transport}</div>${action}</div></article>`;
         }
 
         function visitorArrivalHomeDeskHtml(profile = visitorArrivalHomeProfile()) {
@@ -17475,10 +17495,13 @@
             if (profile.kind === 'representative') {
                 const repId = currentRepId();
                 const available = visitorArrivalItems.filter(item => item.stage === 'representative' && item.status === 'waiting' && !item.assignedRepId);
-                const myActive = visitorArrivalItems.filter(item => item.assignedRepId === repId && item.status !== 'completed');
+                const myActive = visitorArrivalItems.filter(item => item.assignedRepId === repId && item.status !== 'completed'
+                    && !(item.stage === 'computer' && item.representativeFollowUp !== true));
                 const myDone = visitorArrivalItems.filter(item => item.assignedRepId === repId && item.status === 'completed');
                 const myFollowUp = myActive.filter(item => item.stage !== 'representative');
-                const extraStageItems = visitorArrivalItems.filter(item => (profile.extraStages || []).includes(item.stage) && item.status !== 'completed');
+                const extraStageItems = visitorArrivalItems.filter(item => (profile.extraStages || []).includes(item.stage)
+                    && item.status !== 'completed'
+                    && !(item.assignedRepId === repId && item.stage !== 'representative'));
                 const connection = visitorArrivalError ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">${esc(visitorArrivalError)}</div>` : '';
                 return `<div class="space-y-4"><section class="rounded-3xl bg-gradient-to-l from-cyan-950 via-slate-900 to-indigo-950 text-white p-5 sm:p-7 shadow-xl"><div class="flex flex-wrap justify-between gap-3"><div><span class="text-xs font-black text-cyan-200">REPRESENTATIVE WORKSPACE</span><h1 class="text-2xl sm:text-3xl font-black mt-1">أهلاً ${esc(currentUser()?.name || 'بك')} — شغل المندوب</h1><p class="text-sm text-slate-300 mt-2">تظهر لك الوصولات الجديدة قبل استلامها، وبعد الاستلام تتابع زوارك أنت فقط حتى إغلاق الزيارة.</p></div><div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-black"><i class="fa-solid fa-window-maximize me-1 text-cyan-200"></i>${currentUser()?.visitorWindow ? `شباك ${esc(currentUser().visitorWindow)}` : 'مندوب مرتبط'}</div></div></section>${visitorArrivalPushPanelHtml()}${recCanVisitorReports() ? `<div class="flex justify-end">${btn("navigate('reception/reports')", 'تقارير الأقسام والموظفين', 'fa-chart-column', BTN_SECONDARY)}</div>` : ''}${connection}<div class="grid grid-cols-2 xl:grid-cols-4 gap-3"><div class="rounded-2xl bg-white border border-amber-200 p-4"><span class="text-xs font-bold text-amber-800">وصولات جديدة تنتظر مندوبًا</span><b class="block text-2xl font-black text-amber-800 mt-1">${available.length}</b></div><div class="rounded-2xl bg-white border border-cyan-200 p-4"><span class="text-xs font-bold text-cyan-800">زياراتك قيد المتابعة</span><b class="block text-2xl font-black text-cyan-800 mt-1">${myActive.length}</b></div><div class="rounded-2xl bg-white border border-sky-200 p-4"><span class="text-xs font-bold text-sky-800">تحتاج متابعة في قسم آخر</span><b class="block text-2xl font-black text-sky-800 mt-1">${myFollowUp.length}</b></div><div class="rounded-2xl bg-white border border-emerald-200 p-4"><span class="text-xs font-bold text-emerald-800">زياراتك المكتملة اليوم</span><b class="block text-2xl font-black text-emerald-800 mt-1">${myDone.length}</b></div></div><section class="space-y-3"><div class="flex items-center justify-between gap-2"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-bell text-amber-600 me-1"></i>وصولات جديدة للاستلام</h2><span class="text-xs text-slate-500">تُحدّث تلقائيًا</span></div>${available.length ? available.map(visitorArrivalHomeItemCard).join('') : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-7 text-center text-slate-500"><i class="fa-solid fa-mug-hot text-2xl text-slate-300"></i><b class="block mt-2">لا توجد وصولات جديدة الآن</b><span class="text-xs">عند تسجيل زائر في الاستقبال ستظهر نافذة تنبيه هنا.</span></div>`}</section>${myActive.length ? `<section class="space-y-3"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-route text-cyan-700 me-1"></i>متابعة زوارك</h2>${myActive.map(visitorArrivalHomeItemCard).join('')}</section>` : ''}${(profile.extraStages || []).length ? `<section class="space-y-3"><div class="flex items-center justify-between gap-2"><h2 class="font-black text-lg text-slate-900"><i class="fa-solid fa-layer-group text-violet-700 me-1"></i>صلاحيات الأقسام الإضافية</h2><span class="text-xs text-slate-500">${(profile.extraStages || []).map(visitorArrivalStageLabel).join(' · ')}</span></div>${extraStageItems.length ? extraStageItems.map(visitorArrivalHomeItemCard).join('') : `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-5 text-center text-xs text-slate-500">لا توجد حركات في الأقسام الإضافية المصرح بها.</div>`}</section>` : ''}${myDone.length ? `<details class="rounded-2xl border border-slate-200 bg-white"><summary class="cursor-pointer p-4 font-bold text-sm text-slate-700">زياراتك المكتملة اليوم (${myDone.length})</summary><div class="p-4 pt-0 space-y-2">${myDone.slice(0, 10).map(item => `<div class="flex justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs"><b>كود الزيارة <bdi dir="ltr">${esc(item.visitNo || item.entryNo)}</bdi></b><span>${esc(visitorArrivalStatus(item))}</span></div>`).join('')}</div></details>` : ''}<p class="text-center text-[11px] text-slate-500"><i class="fa-solid fa-shield-halved me-1"></i>بعد استلام الزائر، لا تظهر بياناته لمندوب آخر. الهاتف الكامل غير متاح.</p></div>`;
             }
@@ -17583,7 +17606,7 @@
                 const actions = visitorArrivalCanClaimItem(item)
                     ? `<button type="button" onclick="visitorArrivalClaim('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid ${visitorArrivalActionBusyId === item.id ? 'fa-spinner fa-spin' : 'fa-hand'} me-1"></i>استلام</button>`
                     : visitorArrivalCanProcessItem(item)
-                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-left me-1"></i>${stage === 'representative' ? 'تحديد النتيجة' : stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'إنهاء / نقل'}</button>`
+                        ? `<button type="button" onclick="visitorArrivalProcess('${esc(item.id)}')" class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-black" ${visitorArrivalActionBusyId === item.id ? 'disabled' : ''}><i class="fa-solid fa-arrow-left me-1"></i>${stage === 'representative' ? (item.representativeFollowUp ? 'نقل / إتمام' : 'تحديد النتيجة') : stage === 'computer' ? 'إرجاع للمندوب' : stage === 'cashier' && !item.deliveryRequired ? 'إتمام الشراء' : stage === 'shipping' ? (item.shippingAssignment ? 'تأكيد التحميل' : 'اختيار سيارة وموعد') : 'إنهاء / نقل'}</button>`
                         : '<span class="text-xs text-slate-400">—</span>';
                 return `<article class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-start justify-between gap-3"><div><div class="flex flex-wrap items-center gap-2"><span class="text-base sm:text-lg font-black text-cyan-800" dir="ltr"><bdi>${esc(item.visitNo || item.entryNo)}</bdi><small class="block text-[10px] text-slate-500">وصول ${esc(item.entryNo)}${item.queueTicketNo ? ` · دور ${esc(item.queueTicketNo)}` : ''}</small></span>${visitorArrivalStatus(item)}</div><div class="mt-2 text-xs text-slate-600">هاتف العميل: <span dir="ltr" class="font-mono">••• ${esc(item.phoneLast3 || '—')}</span> · وصل ${esc(queueAdminTime(item.arrivedAt))}</div></div><div class="text-xs text-slate-600">${stage === 'representative' ? 'المندوب' : 'المندوب المسؤول'}: <b class="text-slate-900">${esc(item.assignedRepName || '—')}</b><div class="mt-1">موظف المرحلة: <b>${employee}</b></div></div></div><div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-xs"><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">رقم الطلبية</span><div class="mt-1 text-slate-900">${orderDetails}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">التوصيل</span><div class="mt-1">${delivery}</div></div><div class="rounded-xl bg-slate-50 border border-slate-100 p-3"><span class="text-slate-500">آخر حركة</span><div class="mt-1 text-slate-700">${visitorArrivalHistorySummary(item)}</div></div></div><div class="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-slate-100"><div class="text-[11px] text-slate-500">${item.currentStageWindow ? `<b class="text-cyan-800">${esc(item.currentStageWindow)}</b> · ` : ''}الشباك ثابت حسب إعداد الإدارة</div>${actions}</div></article>`;
             }).join('');
@@ -17952,11 +17975,31 @@
             const item = visitorArrivalItems.find(row => row.id === arrivalId);
             if (!item || !visitorArrivalCanProcessItem(item)) return toast('لا توجد صلاحية لمعالجة هذه الحركة أو أنها مسندة إلى موظف آخر.', 'error', null, 5000);
             const base = `<div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm"><b>كود الزيارة <bdi dir="ltr">${esc(item.visitNo || item.entryNo)}</bdi></b><div class="text-xs text-slate-600 mt-1">رقم الوصول ${esc(item.entryNo)}${item.queueTicketNo ? ` · رقم الدور ${esc(item.queueTicketNo)}` : ''}</div><div class="text-xs text-slate-600 mt-1">المندوب: ${esc(item.assignedRepName || '—')} · القسم: ${esc(visitorArrivalStageLabel(item.stage))}${item.currentStageWindow ? ` · ${esc(item.currentStageWindow)}` : ''}</div></div>`;
+            if (item.stage === 'representative' && item.representativeFollowUp) {
+                if (item.deliveryRequired) {
+                    openModal({
+                        title: 'متابعة العميل بعد الكمبيوتر',
+                        submitText: 'نقل للخزينة',
+                        body: `${base}<div class="rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900"><b>الطلب يحتاج إلى توصيل.</b><p class="text-xs mt-1">ينتهي دور المندوب بإرسال العميل إلى الخزينة؛ وبعدها ينتقل إلى النقل لإتمام التسليم.</p></div>`,
+                        onSubmit: () => visitorArrivalTransfer(arrivalId)
+                    });
+                } else {
+                    openModal({
+                        title: 'متابعة العميل بعد الكمبيوتر',
+                        submitText: 'حفظ الإجراء',
+                        body: `${base}<label class="block text-sm font-bold text-slate-700">الإجراء التالي<select name="followUpAction" class="${INPUT_CLS} mt-2"><option value="transfer">نقل العميل إلى الخزينة</option><option value="complete">إتمام الزيارة وإغلاقها</option></select></label><p class="text-xs text-slate-500 mt-2">اختيار النقل ينهي خطوة المندوب ويرسل الطلب للخزينة. اختيار الإتمام يغلق الزيارة بالكامل.</p>`,
+                        onSubmit: fd => fd.get('followUpAction') === 'complete'
+                            ? visitorArrivalComplete(arrivalId, { outcome: 'purchased' })
+                            : visitorArrivalTransfer(arrivalId)
+                    });
+                }
+                return;
+            }
             if (item.stage === 'representative') {
                 openModal({
                     title: 'نتيجة خدمة العميل',
                     submitText: 'حفظ النتيجة',
-                    body: `${base}<label class="block text-sm font-bold text-slate-700">نتيجة الزيارة<select name="result" class="${INPUT_CLS} mt-2"><option value="order">أنشأ طلبًا — نقله إلى الكمبيوتر</option><option value="no_purchase">لم يشترِ — إغلاق الزيارة</option></select></label><label class="flex items-start gap-2 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><input type="checkbox" name="deliveryRequired" class="mt-1"><span><b class="block text-orange-900">الطلب يحتاج إلى توصيل</b><span class="text-xs text-orange-800">بعد الكمبيوتر والخزينة يُرسل العميل إلى النقل.</span></span></label>`,
+                    body: `${base}<label class="block text-sm font-bold text-slate-700">نتيجة الزيارة<select name="result" class="${INPUT_CLS} mt-2"><option value="order">أنشأ طلبًا — نقله إلى الكمبيوتر</option><option value="no_purchase">لم يشترِ — إغلاق الزيارة</option></select></label><label class="flex items-start gap-2 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm"><input type="checkbox" name="deliveryRequired" class="mt-1"><span><b class="block text-orange-900">الطلب يحتاج إلى توصيل</b><span class="text-xs text-orange-800">بعد الكمبيوتر يعود العميل للمندوب، ثم يذهب للخزينة والنقل عند الحاجة.</span></span></label>`,
                     onSubmit: fd => fd.get('result') === 'no_purchase'
                         ? visitorArrivalComplete(arrivalId, { outcome: 'no_purchase' })
                         : visitorArrivalTransfer(arrivalId, { deliveryRequired: fd.get('deliveryRequired') === 'on' })
@@ -17966,8 +18009,8 @@
             if (item.stage === 'computer') {
                 openModal({
                     title: 'إدخال الطلبية على الكمبيوتر',
-                    submitText: 'إرسال إلى الخزينة',
-                    body: `${base}<label class="block text-sm font-bold text-slate-700">رقم الطلبية المسجلة *<input name="orderNo" inputmode="numeric" dir="ltr" required maxlength="12" class="${INPUT_CLS} mt-2" placeholder="رقم الطلبية"></label><p class="text-xs text-slate-500">بعد حفظ رقم الطلبية ينتقل العميل تلقائيًا إلى شاشة الخزينة.</p>`,
+                    submitText: 'إنهاء الكمبيوتر وإرجاع للمندوب',
+                    body: `${base}<label class="block text-sm font-bold text-slate-700">رقم الطلبية المسجلة *<input name="orderNo" inputmode="numeric" dir="ltr" required maxlength="12" class="${INPUT_CLS} mt-2" placeholder="رقم الطلبية"></label><p class="text-xs text-slate-500">بعد حفظ رقم الطلبية ينتهي دور الكمبيوتر ويعود العميل إلى المندوب الأصلي لاستكماله؛ بعدها ينقله المندوب للخزينة أو يُتم الزيارة.</p>`, 
                     onSubmit: fd => visitorArrivalTransfer(arrivalId, { orderNo: String(fd.get('orderNo') || '').trim() })
                 });
                 return;
