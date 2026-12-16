@@ -1,6 +1,5 @@
-// Cloudflare Worker — current single-file bundle.
-// Generated from src/index.js and src/validation.js with Wrangler (dry-run build).
-// No deployment has been performed; this file contains no service-account or VAPID private secrets.
+// Paste-ready single-file bundle for the Cloudflare Dashboard editor.
+// Generated from src/index.js and src/validation.js with Wrangler; do not add secrets here.
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -1274,6 +1273,22 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
   };
 }
 __name(visitorArrivalView, "visitorArrivalView");
+function visitorArrivalOtherRepFollowUpInfoView(item) {
+  return {
+    id: item.id,
+    visitNo: item.visitNo,
+    entryNo: item.entryNo,
+    stage: item.stage,
+    status: item.status,
+    representativeFollowUp: true,
+    assignedRepName: item.assignedRepName,
+    otherRepFollowUpInfo: true,
+    canClaim: false,
+    canComplete: false,
+    canTransfer: false
+  };
+}
+__name(visitorArrivalOtherRepFollowUpInfoView, "visitorArrivalOtherRepFollowUpInfoView");
 async function restoreVisitorArrivalQueueTicket(db, day, id, row, now) {
   if (!row || asText(row.queueTicketNo, 12)) return row;
   const matches = entries(await db.get(`customerQueue/${day}`)).filter(([, ticket2]) => ticket2 && ticket2.visitorArrivalId === id && (!ticket2.visitorArrivalDay || ticket2.visitorArrivalDay === day) && asText(ticket2.ticketNo, 12));
@@ -1769,17 +1784,19 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const rows = await db.get(`visitorArrivals/${day}`);
       const rowEntries = entries(rows);
       const allItems = rowEntries.map(([id, value]) => visitorArrivalView(id, value, actor, day));
-      const items = actor.canManageVisitors ? allItems : actor.isRep ? allItems.filter((item, index) => {
+      const visibleItems = actor.canManageVisitors ? allItems : actor.isRep ? allItems.filter((item, index) => {
         const raw = rowEntries[index][1] && typeof rowEntries[index][1] === "object" ? rowEntries[index][1] : {};
         const isAvailableForRep = item.stage === "representative" && item.status === "waiting" && !item.assignedRepId;
         const isAssignedToRep = item.assignedRepId === actor.repId;
+        const isOtherRepFollowUpInfo = item.stage === "representative" && item.status === "waiting" && item.representativeFollowUp === true && !!item.assignedRepId && item.assignedRepId !== actor.repId;
         const hasDepartmentAccess = item.stage !== "representative" && visitorStageCanView(actor, item.stage) && (item.status !== "claimed" || raw.currentStageAssigneeUid === actor.uid) && (!item.assignedRepId || item.assignedRepId === actor.repId);
-        return isAvailableForRep || isAssignedToRep || hasDepartmentAccess;
+        return isAvailableForRep || isAssignedToRep || isOtherRepFollowUpInfo || hasDepartmentAccess;
       }) : actor.canViewAll ? allItems : allItems.filter((item, index) => {
         const raw = rowEntries[index][1] && typeof rowEntries[index][1] === "object" ? rowEntries[index][1] : {};
         return visitorStageCanView(actor, item.stage) && (item.status !== "claimed" || raw.currentStageAssigneeUid === actor.uid);
       });
-      items.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
+      visibleItems.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
+      const items = actor.isRep && !actor.canManageVisitors ? visibleItems.map((item) => item.stage === "representative" && item.status === "waiting" && item.representativeFollowUp === true && !!item.assignedRepId && item.assignedRepId !== actor.repId ? visitorArrivalOtherRepFollowUpInfoView(item) : item) : visibleItems;
       return { day, totalToday: items.length, items, realtimeSignals: true };
     }
     case "autoClaimVisitorArrival":
