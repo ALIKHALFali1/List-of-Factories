@@ -17191,21 +17191,46 @@
 
         function visitorArrivalCallScreenNumberHtml() {
             const info = visitorArrivalCallScreenInfo();
-            const hostUid = (fbUser && fbUser.uid) || sessionUserId || '';
-            if (!info || !hostUid || !visitorArrivalCanOpenCallScreen(info.stage, info.windowNo)) return '';
-            const item = visitorArrivalItems.find(row => row.stage === info.stage && row.status === 'claimed'
-                && row.claimedByMe === true);
-            const raw = String(item && item.queueTicketNo || '').trim();
-            const number = /^\d+$/.test(raw) ? String(Number(raw)) : raw;
-            return number ? esc(number) : '';
+            if (!info || !visitorArrivalCanOpenCallScreen(info.stage, info.windowNo)) {
+                return '<span class="visitor-call-screen-state">تعذر التحقق من صلاحية شاشة النداء</span>';
+            }
+            const windowMatches = row => {
+                const digits = String(row && row.currentStageWindow || '')
+                    .replace(/[٠-٩۰-۹]/g, ch => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(ch) % 10))
+                    .replace(/\D/g, '').slice(0, 3);
+                return !!digits && String(Number(digits)) === String(info.windowNo);
+            };
+            const stageItems = visitorArrivalItems.filter(row => row.stage === info.stage);
+            const item = stageItems.find(row => row.status === 'claimed'
+                && (windowMatches(row) || (row.claimedByMe === true && !row.currentStageWindow)));
+            const ticketNo = String(item && item.queueTicketNo || '').trim();
+            const fallbackNo = String(item && (item.entryNo || item.visitNo) || '').trim();
+            const raw = ticketNo || fallbackNo;
+            if (raw) {
+                const number = /^\d+$/.test(raw) ? String(Number(raw)) : raw;
+                const label = ticketNo ? 'رقم الدور' : 'كود الوصول — رقم الدور غير مرتبط';
+                return `<span class="visitor-call-screen-value">${esc(number)}</span><span class="visitor-call-screen-caption">${label} · ${esc(visitorArrivalStageLabel(info.stage))} · شباك ${esc(info.windowNo)}</span>`;
+            }
+            const waitingCount = stageItems.filter(row => row.status === 'waiting').length;
+            const serviceCount = stageItems.filter(row => row.status === 'claimed').length;
+            let message = '';
+            if (visitorArrivalError) message = visitorArrivalError;
+            else if (visitorArrivalLoading && !stageItems.length) message = 'جارٍ تحميل قائمة النداء…';
+            else if (serviceCount) message = `يوجد ${serviceCount} قيد الخدمة، لكن لا توجد تذكرة مرتبطة بالشباك ${info.windowNo}`;
+            else if (waitingCount) message = `${waitingCount} بانتظار الاستلام — جارٍ محاولة النداء تلقائيًا`;
+            else message = `لا يوجد زائر قيد الخدمة على شباك ${info.windowNo} الآن`;
+            return `<span class="visitor-call-screen-state">${esc(message)}</span><span class="visitor-call-screen-caption">${esc(visitorArrivalStageLabel(info.stage))} · شباك ${esc(info.windowNo)}${waitingCount ? ` · انتظار ${waitingCount}` : ''}</span>`;
         }
 
         function visitorArrivalCallScreenHtml() {
             return `<style id="visitorArrivalCallScreenStyles">
                 body.visitor-call-screen-on { overflow:hidden !important; }
-                #visitorArrivalCallScreen { position:fixed; inset:0; z-index:999999; display:grid; place-items:center; overflow:hidden; background:radial-gradient(circle at 50% 35%,#164e63 0%,#0b1b2b 52%,#050b14 100%); color:#fff; }
-                #visitorArrivalCallScreenNumber { max-width:96vw; overflow:hidden; text-overflow:clip; white-space:nowrap; direction:ltr; font-family:Arial,sans-serif; font-size:clamp(7rem,min(38vw,40vh),38rem); line-height:.9; font-weight:1000; letter-spacing:.025em; font-variant-numeric:tabular-nums; text-shadow:0 16px 50px rgba(0,0,0,.38); }
-            </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><span id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</span></div>`;
+                #visitorArrivalCallScreen { position:fixed; inset:0; z-index:999999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:2rem; overflow:hidden; background:radial-gradient(circle at 50% 35%,#164e63 0%,#0b1b2b 52%,#050b14 100%); color:#fff; text-align:center; }
+                #visitorArrivalCallScreenNumber { display:flex; flex-direction:column; align-items:center; gap:1.5rem; max-width:96vw; overflow:hidden; font-family:Arial,sans-serif; }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-value { max-width:96vw; overflow:hidden; text-overflow:clip; white-space:nowrap; direction:ltr; font-size:clamp(7rem,min(38vw,40vh),38rem); line-height:.9; font-weight:1000; letter-spacing:.025em; font-variant-numeric:tabular-nums; text-shadow:0 16px 50px rgba(0,0,0,.38); }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-state { max-width:min(90vw,56rem); font-size:clamp(1.3rem,4vw,3rem); line-height:1.5; font-weight:900; }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-caption { max-width:90vw; color:#a5f3fc; font-size:clamp(1rem,2vw,1.75rem); font-weight:800; }
+            </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><div id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</div></div>`;
         }
 
         function visitorArrivalCallScreenView() {
