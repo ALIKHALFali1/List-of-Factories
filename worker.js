@@ -1088,6 +1088,20 @@ async function syncKioskReceptionVisitForResponse(db, arrivalId, arrival, actor,
   return true;
 }
 __name(syncKioskReceptionVisitForResponse, "syncKioskReceptionVisitForResponse");
+async function publishVisitorArrivalSignal(db, day, now, execution = {}) {
+  const revision = `${Math.max(0, Math.trunc(Number(now) || Date.now()))}-${Math.random().toString(36).slice(2, 12)}`;
+  const publishJob = db.put(`visitorArrivalSignals/${day}`, revision).then(() => true).catch((error) => {
+    console.warn("visitor arrival realtime signal failed:", error && (error.code || error.message) || "error");
+    return false;
+  });
+  const ctx = execution && execution.ctx;
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(publishJob);
+    return true;
+  }
+  return publishJob;
+}
+__name(publishVisitorArrivalSignal, "publishVisitorArrivalSignal");
 function visitorArrivalKioskStatusView(id, value) {
   const row = value && typeof value === "object" ? value : {};
   const view = visitorArrivalView(id, row);
@@ -1442,6 +1456,7 @@ async function autoClaimVisitorArrival(db, actor, data, now, execution = {}) {
       continue;
     }
     const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, result.value, now);
+    await publishVisitorArrivalSignal(db, day, now, execution);
     await syncKioskReceptionVisitForResponse(db, id, withTicket, actor, now, execution);
     return { ok: true, called: true, arrival: visitorArrivalView(id, withTicket, actor, day) };
   }
@@ -1507,7 +1522,7 @@ async function getVisitorShippingOptions(db, actor, data, now) {
   };
 }
 __name(getVisitorShippingOptions, "getVisitorShippingOptions");
-async function assignVisitorShipping(db, actor, data, now, env = {}) {
+async function assignVisitorShipping(db, actor, data, now, env = {}, execution = {}) {
   const arrivalDay = validateDay(data && data.day);
   const today = cairoDayKey(new Date(now));
   if (arrivalDay !== today) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0631\u0628\u0637 \u062E\u0627\u0646\u0629 \u0627\u0644\u0646\u0642\u0644 \u0628\u0632\u064A\u0627\u0631\u0629 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
@@ -1603,7 +1618,8 @@ async function assignVisitorShipping(db, actor, data, now, env = {}) {
     }
     throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u062D\u0627\u0644\u0629 \u0627\u0644\u0632\u064A\u0627\u0631\u0629\u061B \u062D\u062F\u0651\u062B \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u0646\u0642\u0644 \u0642\u0628\u0644 \u0627\u0644\u062D\u0641\u0638.", 412);
   }
-  await syncKioskReceptionVisit(db, id, saved, actor, now);
+  await publishVisitorArrivalSignal(db, arrivalDay, now, execution);
+  await syncKioskReceptionVisitForResponse(db, id, saved, actor, now, execution);
   return { ok: true, assignment: savedAssignment, arrival: visitorArrivalView(id, saved, actor, arrivalDay) };
 }
 __name(assignVisitorShipping, "assignVisitorShipping");
@@ -1722,6 +1738,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         const pushJob = Promise.resolve().then(() => notifyActiveRepresentatives(db, env, { ...arrival, id: idempotencyKey }, now, execution.fetchImpl || fetch)).catch((error) => console.warn("visitor arrival push delivery failed:", error && error.code || error && error.message || "error"));
         if (execution.ctx && typeof execution.ctx.waitUntil === "function") execution.ctx.waitUntil(pushJob);
         else await pushJob;
+        await publishVisitorArrivalSignal(db, day, now, execution);
       }
       await syncKioskReceptionVisit(db, idempotencyKey, saved, actor, now);
       return { day, arrival: visitorArrivalKioskStatusView(idempotencyKey, saved) };
@@ -1763,14 +1780,14 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         return visitorStageCanView(actor, item.stage) && (item.status !== "claimed" || raw.currentStageAssigneeUid === actor.uid);
       });
       items.sort((a, b) => String(b.arrivedAt).localeCompare(String(a.arrivedAt)) || a.entryNo.localeCompare(b.entryNo, "en", { numeric: true }));
-      return { day, totalToday: items.length, items };
+      return { day, totalToday: items.length, items, realtimeSignals: true };
     }
     case "autoClaimVisitorArrival":
       return autoClaimVisitorArrival(db, actor, data, now, execution);
     case "getVisitorShippingOptions":
       return getVisitorShippingOptions(db, actor, data, now);
     case "assignVisitorShipping":
-      return assignVisitorShipping(db, actor, data, now);
+      return assignVisitorShipping(db, actor, data, now, env, execution);
     case "claimVisitorArrival": {
       const day = validateDay(data.day);
       if (day !== cairoDayKey(new Date(now))) throw new ApiError("failed-precondition", "\u064A\u0645\u0643\u0646 \u0627\u0633\u062A\u0644\u0627\u0645 \u0632\u0648\u0627\u0631 \u0627\u0644\u064A\u0648\u0645 \u0641\u0642\u0637.", 412);
@@ -1822,6 +1839,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         if (current.status === "completed") throw new ApiError("failed-precondition", "\u0623\u064F\u063A\u0644\u0642\u062A \u062D\u0631\u0643\u0629 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0628\u0627\u0644\u0641\u0639\u0644.", 412);
         throw new ApiError("already-exists", "\u0627\u0633\u062A\u0644\u0645 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631 \u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0630\u0627\u062A\u0647\u0627\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 409);
       }
+      await publishVisitorArrivalSignal(db, day, now, execution);
       await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
@@ -1907,6 +1925,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u064A\u0628\u062F\u0623 \u0627\u0644\u0645\u0648\u0638\u0641 \u062E\u062F\u0645\u062A\u0647 \u0628\u0639\u062F\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
       await releaseVisitorWindowLock(db, day, stage, actor, id);
+      await publishVisitorArrivalSignal(db, day, now, execution);
       await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
@@ -1980,6 +1999,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         throw new ApiError("failed-precondition", "\u062A\u063A\u064A\u0631\u062A \u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u0639\u0645\u064A\u0644 \u0623\u0648 \u0644\u0645 \u062A\u0639\u062F \u0642\u0627\u0628\u0644\u0629 \u0644\u0644\u0646\u0642\u0644\u061B \u062D\u062F\u0651\u062B \u0627\u0644\u0642\u0627\u0626\u0645\u0629.", 412);
       }
       await releaseVisitorWindowLock(db, day, stage, actor, id);
+      await publishVisitorArrivalSignal(db, day, now, execution);
       await syncKioskReceptionVisitForResponse(db, id, result.value, actor, now, execution);
       return { ok: true, arrival: visitorArrivalView(id, result.value, actor, day) };
     }
