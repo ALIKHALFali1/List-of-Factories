@@ -1266,7 +1266,7 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
     lastMovementAt: asText(row.lastMovementAt, 40),
     stageHistory,
     ...shippingAssignment ? { shippingAssignment } : {},
-    canClaim: status === "waiting" && (!representativeFollowUp || !assignedRepId) && visitorStageCanView(actor, stage) && visitorStageCanClaim(actor, stage),
+    canClaim: status === "waiting" && !(actor.isRep && !actor.canManageVisitors && assignedRepId && assignedRepId !== actor.repId) && (!representativeFollowUp || !assignedRepId) && visitorStageCanView(actor, stage) && visitorStageCanClaim(actor, stage),
     canComplete: canProcessStage && visitorStageCanComplete(actor, stage),
     canTransfer: canProcessStage && visitorStageCanTransfer(actor, stage),
     claimedByMe
@@ -1814,6 +1814,9 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
       const stage = visitorStageOf(initial);
       if (!visitorStageCanClaim(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
+      if (stage === "representative" && actor.isRep && !actor.canManageVisitors && initial.assignedRepId && initial.assignedRepId !== actor.repId) {
+        throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0646\u062F\u0648\u0628 \u0622\u062E\u0631\u061B \u0644\u0627 \u064A\u0645\u0643\u0646 \u0627\u0633\u062A\u0644\u0627\u0645\u0647\u0627.", 403);
+      }
       if (stage === "representative" && isRepresentativeFollowUp(initial) && initial.assignedRepId) {
         throw new ApiError("failed-precondition", "\u0647\u0630\u0647 \u0645\u062A\u0627\u0628\u0639\u0629 \u0644\u0644\u0645\u0646\u062F\u0648\u0628 \u0627\u0644\u0623\u0635\u0644\u064A\u061B \u0627\u0633\u062A\u062E\u062F\u0645 \xAB\u0646\u0642\u0644 / \u0625\u062A\u0645\u0627\u0645\xBB \u062F\u0648\u0646 \u0627\u0633\u062A\u0644\u0627\u0645 \u062C\u062F\u064A\u062F.", 412);
       }
@@ -1827,7 +1830,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       }
       const updatedAt = new Date(now).toISOString();
       const result = await runTransaction(db, path, (current) => {
-        if (!current || visitorStageOf(current) !== stage || current.status !== "waiting" || stage === "representative" && isRepresentativeFollowUp(current) && current.assignedRepId) return void 0;
+        if (!current || visitorStageOf(current) !== stage || current.status !== "waiting" || stage === "representative" && actor.isRep && !actor.canManageVisitors && current.assignedRepId && current.assignedRepId !== actor.repId || stage === "representative" && isRepresentativeFollowUp(current) && current.assignedRepId) return void 0;
         const assigneeName = stage === "representative" && actor.isRep ? actor.repName : actor.name;
         const next = {
           ...current,
