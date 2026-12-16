@@ -1234,6 +1234,25 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
   };
 }
 __name(visitorArrivalView, "visitorArrivalView");
+async function restoreVisitorArrivalQueueTicket(db, day, id, row, now) {
+  if (!row || asText(row.queueTicketNo, 12)) return row;
+  const matches = entries(await db.get(`customerQueue/${day}`)).filter(([, ticket2]) => ticket2 && ticket2.visitorArrivalId === id && (!ticket2.visitorArrivalDay || ticket2.visitorArrivalDay === day) && asText(ticket2.ticketNo, 12));
+  if (matches.length !== 1) return row;
+  const [ticketId, ticket] = matches[0];
+  const ticketNo = asText(ticket.ticketNo, 12);
+  const result = await runTransaction(db, `visitorArrivals/${day}/${id}`, (current) => {
+    if (!current || asText(current.queueTicketNo, 12)) return void 0;
+    if (current.visitNo && ticket.visitNo && current.visitNo !== ticket.visitNo) return void 0;
+    return {
+      ...current,
+      queueTicketNo: ticketNo,
+      queueTicketId: ticketId,
+      updatedAt: new Date(now).toISOString()
+    };
+  });
+  return result.value || row;
+}
+__name(restoreVisitorArrivalQueueTicket, "restoreVisitorArrivalQueueTicket");
 function visitorWindowLockPath(day, stage, windowNo) {
   return `visitorWindowLocks/${day}/${stage}/w${windowNo}`;
 }
@@ -1330,10 +1349,35 @@ async function autoClaimVisitorArrival(db, actor, data, now) {
   if (myActive.length) {
     const [id, row] = myActive[0];
     await reserveVisitorWindow(db, day, stage, actor, id, now);
-    return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, row, actor, day) };
+    const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, row, now);
+    return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, withTicket, actor, day) };
   }
   const windowPath = visitorWindowLockPath(day, stage, windowNo);
   const currentLock = await db.get(windowPath);
+  if (currentLock && await visitorWindowLockIsActive(db, day, stage, currentLock)) {
+    const activeForLockedWindow = rows.find(([id, row]) => id === currentLock.arrivalId && row && row.status === "claimed" && visitorStageOf(row) === stage);
+    if (activeForLockedWindow) {
+      const [id, row] = activeForLockedWindow;
+      const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, row, now);
+      return {
+        ok: true,
+        alreadyClaimed: true,
+        callScreenOnly: true,
+        arrival: visitorArrivalView(id, withTicket, actor, day)
+      };
+    }
+  }
+  const activeForWindow = rows.filter(([, row]) => row && row.status === "claimed" && visitorStageOf(row) === stage && normalizeVisitorWindow(row.currentStageWindow) === actor.visitorWindow).sort((a, b) => visitorArrivalSequence(a[1]) - visitorArrivalSequence(b[1]));
+  if (activeForWindow.length) {
+    const [id, row] = activeForWindow[0];
+    const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, row, now);
+    return {
+      ok: true,
+      alreadyClaimed: true,
+      callScreenOnly: true,
+      arrival: visitorArrivalView(id, withTicket, actor, day)
+    };
+  }
   if (currentLock && !await visitorWindowLockIsActive(db, day, stage, currentLock)) {
     await clearStaleVisitorWindowLock(db, day, stage, windowNo, currentLock);
   }
@@ -1366,12 +1410,14 @@ async function autoClaimVisitorArrival(db, actor, data, now) {
       const current = result.value;
       if (current && current.status === "claimed" && visitorStageOf(current) === stage && current.currentStageAssigneeUid === actor.uid) {
         await reserveVisitorWindow(db, day, stage, actor, id, now);
-        return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, current, actor, day) };
+        const withTicket2 = await restoreVisitorArrivalQueueTicket(db, day, id, current, now);
+        return { ok: true, alreadyClaimed: true, arrival: visitorArrivalView(id, withTicket2, actor, day) };
       }
       continue;
     }
-    await syncKioskReceptionVisit(db, id, result.value, actor, now);
-    return { ok: true, called: true, arrival: visitorArrivalView(id, result.value, actor, day) };
+    const withTicket = await restoreVisitorArrivalQueueTicket(db, day, id, result.value, now);
+    await syncKioskReceptionVisit(db, id, withTicket, actor, now);
+    return { ok: true, called: true, arrival: visitorArrivalView(id, withTicket, actor, day) };
   }
   return { ok: true, called: false, arrival: null };
 }
