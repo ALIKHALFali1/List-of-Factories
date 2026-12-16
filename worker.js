@@ -1203,6 +1203,8 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
     at: asText(event && event.at, 40),
     toStage: VISITOR_ARRIVAL_STAGES.has(event && event.toStage) ? event.toStage : ""
   }));
+  const representativeFollowUp = stage === "representative" && row.representativeFollowUp === true;
+  const canProcessStage = status === "claimed" ? claimedByMe || actor.canManageVisitors === true : representativeFollowUp && status === "waiting" && (actor.canManageVisitors === true || !!(actor.isRep && actor.repId === assignedRepId));
   const canViewShippingAssignment = actor.canManageVisitors === true || !!(actor.visitorStages && actor.visitorStages.shipping === true);
   const shippingAssignment = canViewShippingAssignment ? visitorShippingAssignmentView(row.shippingAssignment) : null;
   return {
@@ -1215,6 +1217,7 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
     arrivedAt: asText(row.createdAt, 40),
     status,
     stage,
+    representativeFollowUp,
     outcome: ["order", "no_purchase", "purchased"].includes(row.outcome) ? row.outcome : "",
     orderNo: asText(row.orderNo, 30),
     deliveryRequired: row.deliveryRequired === true,
@@ -1227,9 +1230,9 @@ function visitorArrivalView(id, value, actor = {}, arrivalDay = "") {
     lastMovementAt: asText(row.lastMovementAt, 40),
     stageHistory,
     ...shippingAssignment ? { shippingAssignment } : {},
-    canClaim: status === "waiting" && visitorStageCanView(actor, stage) && visitorStageCanClaim(actor, stage),
-    canComplete: status === "claimed" && (claimedByMe || actor.canManageVisitors === true) && visitorStageCanComplete(actor, stage),
-    canTransfer: status === "claimed" && (claimedByMe || actor.canManageVisitors === true) && visitorStageCanTransfer(actor, stage),
+    canClaim: status === "waiting" && (!representativeFollowUp || !assignedRepId) && visitorStageCanView(actor, stage) && visitorStageCanClaim(actor, stage),
+    canComplete: canProcessStage && visitorStageCanComplete(actor, stage),
+    canTransfer: canProcessStage && visitorStageCanTransfer(actor, stage),
     claimedByMe
   };
 }
@@ -1381,7 +1384,7 @@ async function autoClaimVisitorArrival(db, actor, data, now) {
   if (currentLock && !await visitorWindowLockIsActive(db, day, stage, currentLock)) {
     await clearStaleVisitorWindowLock(db, day, stage, windowNo, currentLock);
   }
-  const waiting = rows.filter(([, row]) => row && row.status === "waiting" && visitorStageOf(row) === stage).sort((a, b) => visitorArrivalSequence(a[1]) - visitorArrivalSequence(b[1]) || String(a[1].createdAt || "").localeCompare(String(b[1].createdAt || "")) || a[0].localeCompare(b[0]));
+  const waiting = rows.filter(([, row]) => row && row.status === "waiting" && visitorStageOf(row) === stage && (stage !== "representative" || !row.assignedRepId && row.representativeFollowUp !== true)).sort((a, b) => visitorArrivalSequence(a[1]) - visitorArrivalSequence(b[1]) || String(a[1].createdAt || "").localeCompare(String(b[1].createdAt || "")) || a[0].localeCompare(b[0]));
   for (const [id] of waiting) {
     await reserveVisitorWindow(db, day, stage, actor, id, now);
     const updatedAt = new Date(now).toISOString();
@@ -1754,6 +1757,9 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
       const stage = visitorStageOf(initial);
       if (!visitorStageCanClaim(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
+      if (stage === "representative" && initial.representativeFollowUp === true && initial.assignedRepId) {
+        throw new ApiError("failed-precondition", "\u0647\u0630\u0647 \u0645\u062A\u0627\u0628\u0639\u0629 \u0644\u0644\u0645\u0646\u062F\u0648\u0628 \u0627\u0644\u0623\u0635\u0644\u064A\u061B \u0627\u0633\u062A\u062E\u062F\u0645 \xAB\u0646\u0642\u0644 / \u0625\u062A\u0645\u0627\u0645\xBB \u062F\u0648\u0646 \u0627\u0633\u062A\u0644\u0627\u0645 \u062C\u062F\u064A\u062F.", 412);
+      }
       if (initial.status !== "waiting") {
         if (initial.status === "claimed" && visitorStageOwnedByActor(actor, initial, stage)) {
           await syncKioskReceptionVisit(db, id, initial, actor, now);
@@ -1764,7 +1770,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       }
       const updatedAt = new Date(now).toISOString();
       const result = await runTransaction(db, path, (current) => {
-        if (!current || visitorStageOf(current) !== stage || current.status !== "waiting") return void 0;
+        if (!current || visitorStageOf(current) !== stage || current.status !== "waiting" || stage === "representative" && current.representativeFollowUp === true && current.assignedRepId) return void 0;
         const assigneeName = stage === "representative" && actor.isRep ? actor.repName : actor.name;
         const next = {
           ...current,
@@ -1811,16 +1817,24 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         return { ok: true, alreadyCompleted: true, arrival: visitorArrivalView(id, initial, actor, day) };
       }
       const stage = visitorStageOf(initial);
+      const representativeFollowUpPending = stage === "representative" && initial.representativeFollowUp === true && initial.status === "waiting";
       if (!visitorStageCanComplete(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0625\u062A\u0645\u0627\u0645 \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
-      if (initial.status !== "claimed") throw new ApiError("failed-precondition", "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0642\u0628\u0644 \u0625\u062A\u0645\u0627\u0645\u0647\u0627.", 412);
+      if (initial.status !== "claimed" && !representativeFollowUpPending) throw new ApiError("failed-precondition", "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0642\u0628\u0644 \u0625\u062A\u0645\u0627\u0645\u0647\u0627.", 412);
       if (!visitorStageOwnedByActor(actor, initial, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
       const outcomeInput = asText(data.outcome, 24);
       let outcome = "";
       let completionAction = "completed";
       if (stage === "representative") {
-        if (outcomeInput !== "no_purchase") throw new ApiError("invalid-argument", "\u0627\u062E\u062A\u0631 \u0646\u062A\u064A\u062C\u0629 \u062E\u062F\u0645\u0629 \u0627\u0644\u0639\u0645\u064A\u0644\u061B \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u062C\u062F\u064A\u062F \u064A\u062C\u0628 \u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631.", 400);
-        outcome = "no_purchase";
-        completionAction = "no_purchase";
+        if (initial.representativeFollowUp === true) {
+          if (initial.deliveryRequired === true) throw new ApiError("failed-precondition", "\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0627\u0644\u0646\u0642\u0644 \u0644\u0644\u062E\u0632\u064A\u0646\u0629 \u062B\u0645 \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644\u061B \u0644\u0627 \u064A\u0645\u0643\u0646 \u0625\u063A\u0644\u0627\u0642 \u0627\u0644\u0632\u064A\u0627\u0631\u0629 \u0642\u0628\u0644 \u0625\u062A\u0645\u0627\u0645\u0647\u0645\u0627.", 412);
+          if (outcomeInput !== "purchased") throw new ApiError("invalid-argument", "\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0645\u062A\u0627\u0628\u0639\u0629 \u0628\u0639\u062F \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D\u0629.", 400);
+          outcome = "purchased";
+          completionAction = "completed";
+        } else {
+          if (outcomeInput !== "no_purchase") throw new ApiError("invalid-argument", "\u0627\u062E\u062A\u0631 \u0646\u062A\u064A\u062C\u0629 \u062E\u062F\u0645\u0629 \u0627\u0644\u0639\u0645\u064A\u0644\u061B \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u062C\u062F\u064A\u062F \u064A\u062C\u0628 \u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631.", 400);
+          outcome = "no_purchase";
+          completionAction = "no_purchase";
+        }
       } else if (stage === "cashier") {
         if (initial.deliveryRequired === true) throw new ApiError("failed-precondition", "\u0647\u0630\u0627 \u0627\u0644\u0639\u0645\u064A\u0644 \u064A\u062D\u062A\u0627\u062C \u0625\u0644\u0649 \u0627\u0644\u0646\u0642\u0644\u061B \u0627\u0646\u0642\u0644\u0647 \u0625\u0644\u0649 \u0642\u0633\u0645 \u0627\u0644\u0646\u0642\u0644 \u0623\u0648\u0644\u0627\u064B.", 412);
         if (outcomeInput && outcomeInput !== "purchased") throw new ApiError("invalid-argument", "\u0646\u062A\u064A\u062C\u0629 \u0627\u0644\u0625\u062A\u0645\u0627\u0645 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D\u0629.", 400);
@@ -1834,14 +1848,17 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const completedAt = new Date(now).toISOString();
       const shippingLoadedAt = stage === "shipping" ? await markVisitorShippingCellLoaded(db, day, id, initial, actor, completedAt) : "";
       const result = await runTransaction(db, path, (current) => {
-        if (!current || visitorStageOf(current) !== stage || current.status !== "claimed") return void 0;
+        const currentRepresentativeFollowUp = stage === "representative" && current && current.representativeFollowUp === true;
+        const currentRepresentativeFollowUpPending = currentRepresentativeFollowUp && current.status === "waiting";
+        if (!current || visitorStageOf(current) !== stage || current.status !== "claimed" && !currentRepresentativeFollowUpPending) return void 0;
         if (!visitorStageOwnedByActor(actor, current, stage)) return void 0;
-        if (stage === "cashier" && current.deliveryRequired === true) return void 0;
+        if ((stage === "cashier" || currentRepresentativeFollowUp) && current.deliveryRequired === true) return void 0;
         const next = clearVisitorStageAssignee(current);
         return {
           ...next,
           status: "completed",
           stage: "closed",
+          representativeFollowUp: false,
           outcome,
           ...outcome === "purchased" ? { boughtAt: completedAt } : {},
           completedAt,
@@ -1878,17 +1895,21 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       const initial = await db.get(path);
       if (!initial || typeof initial !== "object") throw new ApiError("not-found", "\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u0626\u0645\u0629 \u0627\u0644\u064A\u0648\u0645.", 404);
       const stage = visitorStageOf(initial);
+      const representativeFollowUpPending = stage === "representative" && initial.representativeFollowUp === true && initial.status === "waiting";
       if (!visitorStageCanTransfer(actor, stage)) throw new ApiError("permission-denied", "\u0644\u0627 \u062A\u0648\u062C\u062F \u0635\u0644\u0627\u062D\u064A\u0629 \u0644\u0646\u0642\u0644 \u0627\u0644\u0639\u0645\u064A\u0644 \u0645\u0646 \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629.", 403);
-      if (initial.status !== "claimed") throw new ApiError("failed-precondition", "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0642\u0628\u0644 \u0646\u0642\u0644\u0647.", 412);
+      if (initial.status !== "claimed" && !representativeFollowUpPending) throw new ApiError("failed-precondition", "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0639\u0645\u064A\u0644 \u0641\u064A \u0647\u0630\u0647 \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0642\u0628\u0644 \u0646\u0642\u0644\u0647.", 412);
       if (!visitorStageOwnedByActor(actor, initial, stage)) throw new ApiError("permission-denied", "\u0647\u0630\u0647 \u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0633\u0646\u062F\u0629 \u0625\u0644\u0649 \u0645\u0648\u0638\u0641 \u0622\u062E\u0631.", 403);
       let nextStage = "";
       let orderNo = "";
       let deliveryRequired = initial.deliveryRequired === true;
       if (stage === "representative") {
-        nextStage = "computer";
-        deliveryRequired = data.deliveryRequired === true;
+        if (representativeFollowUpPending || initial.representativeFollowUp === true) nextStage = "cashier";
+        else {
+          nextStage = "computer";
+          deliveryRequired = data.deliveryRequired === true;
+        }
       } else if (stage === "computer") {
-        nextStage = "cashier";
+        nextStage = "representative";
         const parsedOrderNo = parseInvoiceNumber(data.orderNo);
         if (parsedOrderNo === null) throw new ApiError("invalid-argument", "\u0627\u0643\u062A\u0628 \u0631\u0642\u0645 \u0627\u0644\u0637\u0644\u0628\u064A\u0629 \u0627\u0644\u0630\u064A \u0623\u064F\u062F\u062E\u0644 \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631.", 400);
         orderNo = String(parsedOrderNo);
@@ -1901,7 +1922,8 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
       }
       const transferredAt = new Date(now).toISOString();
       const result = await runTransaction(db, path, (current) => {
-        if (!current || visitorStageOf(current) !== stage || current.status !== "claimed") return void 0;
+        const currentRepresentativeFollowUp = stage === "representative" && current && current.representativeFollowUp === true && current.status === "waiting";
+        if (!current || visitorStageOf(current) !== stage || current.status !== "claimed" && !currentRepresentativeFollowUp) return void 0;
         if (!visitorStageOwnedByActor(actor, current, stage)) return void 0;
         if (stage === "cashier" && current.deliveryRequired !== true) return void 0;
         const next = clearVisitorStageAssignee(current);
@@ -1913,11 +1935,18 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
           history: visitorHistoryWith(current, visitorHistoryEvent(stage, "transferred", actor, transferredAt, { toStage: nextStage }))
         };
         if (stage === "representative") {
-          updated.outcome = "purchased";
-          updated.boughtAt = current.boughtAt || transferredAt;
-          updated.deliveryRequired = deliveryRequired;
+          if (current.representativeFollowUp === true) {
+            updated.representativeFollowUp = false;
+          } else {
+            updated.outcome = "purchased";
+            updated.boughtAt = current.boughtAt || transferredAt;
+            updated.deliveryRequired = deliveryRequired;
+          }
         }
-        if (stage === "computer") updated.orderNo = orderNo;
+        if (stage === "computer") {
+          updated.orderNo = orderNo;
+          updated.representativeFollowUp = true;
+        }
         return updated;
       });
       if (!result.committed) {
