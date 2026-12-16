@@ -16925,6 +16925,22 @@
             return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
         }
 
+        function visitorArrivalIsRepresentativeFollowUp(item) {
+            if (!item || item.stage !== 'representative') return false;
+            if (item.representativeFollowUp === true) return true;
+            if (item.status !== 'waiting' || !item.assignedRepId) return false;
+            const history = Array.isArray(item.stageHistory)
+                ? item.stageHistory
+                : Object.values(item.stageHistory && typeof item.stageHistory === 'object' ? item.stageHistory : {});
+            const returnedFromComputer = history.some(event => event
+                && event.stage === 'computer'
+                && event.action === 'transferred'
+                && event.toStage === 'representative');
+            // Older Worker versions may omit the explicit flag; a saved order on
+            // the already-assigned representative visit is legacy follow-up evidence.
+            return returnedFromComputer || !!String(item.orderNo || '').trim() || item.outcome === 'purchased';
+        }
+
         function visitorArrivalNormalizeItems(raw) {
             const entries = Array.isArray(raw)
                 ? raw.filter(Boolean).map((value, index) => [String(value && value.id || index), value])
@@ -16958,6 +16974,12 @@
                         at: String(event && event.at || ''),
                         toStage: String(event && event.toStage || '')
                     }));
+                const orderNo = String(item.orderNo || '');
+                const outcome = ['order', 'no_purchase', 'purchased'].includes(item.outcome) ? item.outcome : '';
+                const representativeFollowUp = visitorArrivalIsRepresentativeFollowUp({
+                    stage, status, representativeFollowUp: item.representativeFollowUp === true,
+                    assignedRepId, stageHistory, orderNo, outcome
+                });
                 return {
                     id: String(id),
                     arrivalDay: String(item.arrivalDay || ''),
@@ -16969,9 +16991,9 @@
                     arrivedAt: String(item.createdAt || item.arrivedAt || ''),
                     status,
                     stage,
-                    representativeFollowUp: item.representativeFollowUp === true,
-                    outcome: ['order', 'no_purchase', 'purchased'].includes(item.outcome) ? item.outcome : '',
-                    orderNo: String(item.orderNo || ''),
+                    representativeFollowUp,
+                    outcome,
+                    orderNo,
                     deliveryRequired: item.deliveryRequired === true,
                     shippingAssignment: item.shippingAssignment && typeof item.shippingAssignment === 'object' ? {
                         day: String(item.shippingAssignment.day || ''),
