@@ -24439,7 +24439,7 @@
             const deptOnly = hrCanDeptMgr() && !hrCanPayroll() && !hrCanEmployees() && !isSystemAdmin();
             const moduleCards = [
                 { tab: 'employees', title: `ملفات الموظفين (${hrScopedEmployees().length})`, desc: 'ملف الموظف 360°، البيانات الشخصية والوظيفية، العقود، المستندات، والسجل الزمني المحمي.', ic: 'fa-users', badge: `${d.onDutyEmps.length} على رأس العمل`, color: 'from-brand-600 to-brand-800', show: !finOnly },
-                { tab: 'org', title: 'الهيكل التنظيمي والتنقلات 🏛️', desc: 'الإدارات، الأقسام، المسميات، خطوط التقارير، ونقل الموظف بين الأقسام أو تغيير مديره بسجل تاريخي.', ic: 'fa-sitemap', badge: `${hrGetOrgDivisions().length} إدارة`, color: 'from-sky-700 to-indigo-900', show: !finOnly },
+                { tab: 'org', title: 'الهيكل التنظيمي والتنقلات 🏛️', desc: 'شجرة إدارية متعددة المستويات، مسؤولو كل وحدة، الموظفون، والتنقلات الموثقة بين الأقسام.', ic: 'fa-sitemap', badge: `${hrOrgGetNodes().length} وحدة`, color: 'from-sky-700 to-indigo-900', show: !finOnly },
                 { tab: 'reports', title: 'مركز التقارير والتحليلات (15) 📊', desc: '15 تقريراً احترافياً (الحضور، الغياب، التأخير، الإضافي، الإجازات، الرواتب، السلف، العقود، التكلفة) مع طباعة وExcel.', ic: 'fa-file-chart-column', badge: '15 تقرير', color: 'from-slate-800 to-brand-900', show: true },
                 { tab: 'attendance', title: 'الحضور والانصراف والبصمة', desc: 'جدول يومي وشهري، قواعد التأخير لكل قسم، الغياب بأنواعه الـ 5، المأموريات، الاستئذان، والعطلات.', ic: 'fa-fingerprint', badge: `${attCount} سجل`, color: 'from-indigo-600 to-indigo-800', show: !finOnly && (hrCanAttendance() || hrCanDeptMgr() || can('hr.view')) },
                 { tab: 'leaves', title: 'إدارة الإجازات والأرصدة 🏖️', desc: 'سنوية، مرضية، عارضة، بدون راتب، رسمية + أنواع مخصصة، ودورة موافقة (موظف ← مدير ← HR ← الحضور).', ic: 'fa-umbrella-beach', badge: `${hrScopedEmployees().reduce((s, e) => s + Object.keys(e.leaves || {}).length, 0)} طلب`, color: 'from-violet-600 to-purple-800', show: !finOnly },
@@ -26853,68 +26853,364 @@
             });
         }
 
-        let hrOrgFilterQ = '';
-        function hrOrgChartPageHtml() {
-            const divs = hrGetOrgDivisions();
-            const q = String(hrOrgFilterQ || '').trim().toLowerCase();
-            const pool = hrScopedEmployees().filter(e => hrIsEmpActive(e) && (!q || `${e.name} ${e.jobTitle || ''} ${e.division || ''} ${e.directManager || ''}`.toLowerCase().includes(q)));
-            const grouped = {};
-            divs.forEach(dv => { grouped[dv] = []; });
-            grouped['غير مصنّف بإدارة'] = [];
-            pool.forEach(e => {
-                const key = (e.division && e.division.trim()) ? e.division.trim() : 'غير مصنّف بإدارة';
-                if (!grouped[key]) grouped[key] = [];
-                grouped[key].push(e);
+        // Multi-level editable organization tree. Legacy division/category fields stay
+        // untouched; the tree has its own orgUnitId so HR calculations and role scope
+        // are not changed by an organizational move.
+        function hrOrgDefaultNodes() {
+            return [
+                { id: 'org_general', parentId: '', name: 'الإدارة العامة', type: 'إدارة عامة', managerName: 'أ/ محمد فتحي', order: 10 },
+                { id: 'org_exhibition', parentId: 'org_general', name: 'المعرض', type: 'إدارة', managerName: '', order: 10 },
+                { id: 'org_sales', parentId: 'org_exhibition', name: 'المبيعات', type: 'قسم', managerName: '', order: 10 },
+                { id: 'org_support', parentId: 'org_exhibition', name: 'الخدمات المعاونة', type: 'قسم', managerName: '', order: 20 },
+                { id: 'org_data_entry', parentId: 'org_exhibition', name: 'داتا إنتري', type: 'قسم', managerName: '', order: 30 },
+                { id: 'org_warehouse', parentId: 'org_general', name: 'المخازن', type: 'إدارة', managerName: '', order: 20 },
+                { id: 'org_accounts', parentId: 'org_general', name: 'الحسابات', type: 'إدارة', managerName: 'أ/ حسين', order: 30 },
+                { id: 'org_accounts_department', parentId: 'org_accounts', name: 'قسم الحسابات', type: 'قسم', managerName: '', order: 10 },
+                { id: 'org_hesham_admin', parentId: 'org_general', name: 'إدارة موازية', type: 'إدارة', managerName: 'أ/ هشام فتحي', order: 40 }
+            ];
+        }
+
+        function hrOrgGetNodes() {
+            const source = hrConfig && hrConfig.orgTreeNodes;
+            const entries = Array.isArray(source)
+                ? source.map((value, index) => [String(index), value])
+                : Object.entries(source && typeof source === 'object' ? source : {});
+            const seen = new Set();
+            const nodes = entries.map(([key, value], index) => {
+                const node = value && typeof value === 'object' ? value : {};
+                const id = String(node.id || key || '').trim();
+                const name = String(node.name || '').trim();
+                if (!id || !name || seen.has(id)) return null;
+                seen.add(id);
+                return {
+                    id,
+                    parentId: String(node.parentId || '').trim(),
+                    name,
+                    type: String(node.type || 'قسم').trim(),
+                    managerName: String(node.managerName || '').trim(),
+                    order: Number.isFinite(Number(node.order)) ? Number(node.order) : index + 1,
+                    createdAt: String(node.createdAt || ''),
+                    updatedAt: String(node.updatedAt || '')
+                };
+            }).filter(Boolean);
+            if (!nodes.length) return hrOrgDefaultNodes();
+            return nodes.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ar'));
+        }
+
+        function hrOrgNodeMap(nodes = hrOrgGetNodes()) {
+            return Object.fromEntries(nodes.map(node => [node.id, node]));
+        }
+
+        function hrOrgNodePath(nodeId, nodes = hrOrgGetNodes()) {
+            if (!nodeId) return 'غير مصنف في الشجرة';
+            const map = hrOrgNodeMap(nodes);
+            const parts = [];
+            const seen = new Set();
+            let node = map[String(nodeId)];
+            while (node && !seen.has(node.id) && parts.length < 30) {
+                seen.add(node.id);
+                parts.push(node.name);
+                node = node.parentId ? map[node.parentId] : null;
+            }
+            return parts.length ? `شركة الرحمة / ${parts.reverse().join(' / ')}` : 'غير مصنف في الشجرة';
+        }
+
+        function hrOrgChildNodes(parentId, nodes = hrOrgGetNodes()) {
+            return nodes.filter(node => String(node.parentId || '') === String(parentId || ''))
+                .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ar'));
+        }
+
+        function hrOrgDescendantIds(nodeId, nodes = hrOrgGetNodes()) {
+            const ids = new Set();
+            const pending = [String(nodeId || '')];
+            while (pending.length) {
+                const parentId = pending.pop();
+                for (const child of nodes) {
+                    if (child.parentId === parentId && !ids.has(child.id)) {
+                        ids.add(child.id);
+                        pending.push(child.id);
+                    }
+                }
+            }
+            return ids;
+        }
+
+        function hrOrgEmployeePool() {
+            return hrScopedEmployees().filter(employee => hrIsEmpActive(employee));
+        }
+
+        function hrOrgSaveNodes(nodes, successMessage = 'تم حفظ الهيكل التنظيمي ✓') {
+            if (!hrCanEmployees() && !hrCanSettings()) return toast('ليس لديك صلاحية تعديل الهيكل التنظيمي', 'error');
+            if (!rtdb || !fbUser) return toast('لا يوجد اتصال بقاعدة البيانات؛ لم يُحفظ التغيير', 'error');
+            const now = new Date().toISOString();
+            const payload = {};
+            nodes.forEach((node, index) => {
+                if (!node || !node.id || !String(node.name || '').trim()) return;
+                payload[node.id] = {
+                    id: String(node.id),
+                    parentId: String(node.parentId || ''),
+                    name: String(node.name).trim(),
+                    type: String(node.type || 'قسم').trim(),
+                    managerName: String(node.managerName || '').trim(),
+                    order: Number.isFinite(Number(node.order)) ? Number(node.order) : index + 1,
+                    createdAt: String(node.createdAt || now),
+                    updatedAt: now,
+                    updatedBy: String(currentUser()?.name || '')
+                };
             });
-            return `<div class="space-y-4">
-                <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex flex-wrap items-center gap-2">
-                        ${hrCanEmployees() ? `<button type="button" onclick="openHrOrgDivisionsModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-sitemap me-1"></i>إدارة الإدارات والهيكل</button>` : ''}
-                        <span class="px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-900 text-xs font-black">الإدارات: ${divs.length} · الموظفون النشطون: ${pool.length}</span>
-                    </div>
-                    <input type="search" value="${esc(hrOrgFilterQ)}" oninput="hrOrgFilterQ=this.value;uiDebounce('hrOrgQ',hrRepaint,HR_SEARCH_DEBOUNCE_MS)" placeholder="بحث بالموظف، الإدارة، المدير، الوظيفة..." class="${INPUT_CLS} w-full sm:w-72 text-xs">
-                </div>
+            if (!Object.keys(payload).length) return toast('لا يمكن حفظ شجرة فارغة', 'error');
+            rtdb.ref('hrConfig/orgTreeNodes').set(payload).then(() => {
+                hrConfig = { ...hrConfig, orgTreeNodes: payload };
+                hrCacheSave();
+                hrRepaint();
+                toast(successMessage, 'success');
+            }).catch(error => toast('تعذر حفظ الهيكل: ' + (error?.message || ''), 'error'));
+        }
 
-                <!-- Company Top Node -->
-                <div class="text-center">
-                    <div class="inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-gradient-to-l from-slate-900 to-brand-900 text-white shadow-md">
-                        <i class="fa-solid fa-building-columns text-xl text-amber-300"></i>
-                        <div class="text-start">
-                            <div class="font-black text-sm">شركة الرحمة — الهيكل التنظيمي وخطوط التبعية</div>
-                            <div class="text-[10px] text-slate-300">اضغط «نقل / تغيير مدير» على أي موظف لتعديل موقعه مع حفظ السجل التاريخي</div>
-                        </div>
+        function openHrOrgNodeModal(nodeId = '', parentId = '') {
+            if (!hrCanEmployees() && !hrCanSettings()) return toast('ليس لديك صلاحية تعديل الهيكل التنظيمي', 'error');
+            const nodes = hrOrgGetNodes();
+            const current = nodeId ? nodes.find(node => node.id === nodeId) : null;
+            if (nodeId && !current) return toast('الوحدة التنظيمية غير موجودة', 'error');
+            const blockedParents = current ? new Set([current.id, ...hrOrgDescendantIds(current.id, nodes)]) : new Set();
+            const selectedParent = current ? current.parentId : String(parentId || '');
+            const parentOptions = nodes.filter(node => !blockedParents.has(node.id)).map(node => {
+                const selected = selectedParent === node.id ? 'selected' : '';
+                return `<option value="${esc(node.id)}" ${selected}>${esc(hrOrgNodePath(node.id, nodes))}</option>`;
+            }).join('');
+            const kinds = ['إدارة عامة', 'إدارة', 'قسم', 'وحدة', 'فرع', 'أخرى'];
+            const managerNames = [...new Set(hrScopedEmployees().filter(hrIsEmpActive).map(employee => employee.name).filter(Boolean))];
+            openModal({
+                title: current ? `تعديل الوحدة التنظيمية — ${esc(current.name)}` : 'إضافة إدارة / قسم / وحدة للشجرة',
+                size: 'md',
+                submitText: current ? 'حفظ تعديل الوحدة ✓' : 'إضافة إلى الشجرة ✓',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">تقدر تعمل مستويات متداخلة بدون حد ثابت: إدارة، قسم، وحدة أو فرع. اختر الجهة التابعة لها الوحدة، واكتب اسم المسؤول؛ يمكن اختيار اسم موظف موجود أو إدخال اسم جديد.</div>
+                    ${field('اسم الإدارة / القسم / الوحدة *', `<input name="orgName" required maxlength="100" value="${esc(current?.name || '')}" placeholder="مثال: قسم المبيعات" class="${INPUT_CLS} font-bold">`)}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        ${field('نوع الوحدة', `<select name="orgType" class="${INPUT_CLS}">${kinds.map(kind => `<option value="${esc(kind)}" ${(current?.type || 'قسم') === kind ? 'selected' : ''}>${esc(kind)}</option>`).join('')}</select>`)}
+                        ${field('تتبع لـ *', `<select name="parentId" class="${INPUT_CLS}"><option value="" ${!selectedParent ? 'selected' : ''}>شركة الرحمة (مستوى رئيسي)</option>${parentOptions}</select>`)}
+                    </div>
+                    ${field('المسؤول / المدير', `<input name="managerName" list="hrOrgManagerNames" maxlength="120" value="${esc(current?.managerName || '')}" placeholder="اكتب الاسم أو اختر من الموظفين" class="${INPUT_CLS}"><datalist id="hrOrgManagerNames">${managerNames.map(name => `<option value="${esc(name)}">`).join('')}</datalist>`)}
+                </div>`,
+                onSubmit: formData => {
+                    const name = String(formData.get('orgName') || '').trim();
+                    const type = String(formData.get('orgType') || 'قسم').trim();
+                    const nextParentId = String(formData.get('parentId') || '').trim();
+                    const managerName = String(formData.get('managerName') || '').trim();
+                    if (!name) { toast('اكتب اسم الوحدة التنظيمية', 'error'); return false; }
+                    if (nextParentId && !nodes.some(node => node.id === nextParentId)) { toast('المستوى الأعلى المختار غير موجود', 'error'); return false; }
+                    if (current && (nextParentId === current.id || blockedParents.has(nextParentId))) { toast('لا يمكن جعل الوحدة تابعة لنفسها أو لأحد فروعها', 'error'); return false; }
+                    const duplicate = nodes.some(node => node.id !== current?.id
+                        && node.parentId === nextParentId
+                        && node.name.trim().toLocaleLowerCase('ar') === name.toLocaleLowerCase('ar'));
+                    if (duplicate) { toast('يوجد قسم أو إدارة بالاسم نفسه تحت نفس المستوى', 'error'); return false; }
+                    const now = new Date().toISOString();
+                    const updated = current
+                        ? nodes.map(node => node.id === current.id ? { ...node, parentId: nextParentId, name, type, managerName, updatedAt: now } : node)
+                        : [...nodes, { id: uid('ORG-'), parentId: nextParentId, name, type, managerName, order: nodes.length + 10, createdAt: now, updatedAt: now }];
+                    hrOrgSaveNodes(updated, current ? 'تم تعديل الوحدة التنظيمية ✓' : `تمت إضافة «${name}» إلى الشجرة ✓`);
+                    return true;
+                }
+            });
+        }
+
+        function hrOrgCanDeleteNode(node, nodes = hrOrgGetNodes()) {
+            if (!node || node.id === 'org_general') return false;
+            if (nodes.some(child => child.parentId === node.id)) return false;
+            if (hrEmployees.some(employee => String(employee.orgUnitId || '') === node.id)) return false;
+            return true;
+        }
+
+        function hrOrgDeleteNode(nodeId) {
+            if (!hrCanEmployees() && !hrCanSettings()) return toast('ليس لديك صلاحية تعديل الهيكل التنظيمي', 'error');
+            const nodes = hrOrgGetNodes();
+            const node = nodes.find(item => item.id === nodeId);
+            if (!node) return;
+            if (!hrOrgCanDeleteNode(node, nodes)) return toast('لا يمكن حذف وحدة بها أقسام تابعة أو موظفون؛ انقل محتواها أولاً', 'error');
+            if (!confirm(`حذف «${node.name}» من الشجرة؟`)) return;
+            hrOrgSaveNodes(nodes.filter(item => item.id !== node.id), `تم حذف «${node.name}» من الشجرة`);
+        }
+
+        function openHrOrgMoveEmployeeModal(empId = '', targetNodeId = '') {
+            if (!hrCanEmployees()) return toast('ليس لديك صلاحية نقل الموظفين بين وحدات الهيكل', 'error');
+            const nodes = hrOrgGetNodes();
+            const targetNode = targetNodeId ? nodes.find(node => node.id === targetNodeId) : null;
+            if (targetNodeId && !targetNode) return toast('الوحدة المختارة غير موجودة', 'error');
+            const employees = hrOrgEmployeePool();
+            const currentEmployee = empId ? employees.find(employee => employee.id === empId) : null;
+            if (empId && !currentEmployee) return toast('الموظف غير موجود أو خارج نطاق صلاحيتك', 'error');
+            const choices = employees.filter(employee => employee.id !== empId || currentEmployee);
+            const selectable = targetNode ? choices.filter(employee => employee.orgUnitId !== targetNode.id) : choices;
+            if (!currentEmployee && !selectable.length) return toast('لا يوجد موظفون نشطون متاحون للتعيين أو النقل', 'info');
+            const employeeOptions = selectable.map(employee => {
+                const location = employee.orgUnitId && hrOrgNodeMap(nodes)[employee.orgUnitId]
+                    ? hrOrgNodePath(employee.orgUnitId, nodes)
+                    : 'غير مصنف في الشجرة';
+                return `<option value="${esc(employee.id)}">${esc(employee.name)} · ${esc(employee.empCode || '')} — ${esc(location)}</option>`;
+            }).join('');
+            const targetOptions = nodes.map(node => `<option value="${esc(node.id)}">${esc(hrOrgNodePath(node.id, nodes))}</option>`).join('');
+            const selectedTargetPath = targetNode ? hrOrgNodePath(targetNode.id, nodes) : '';
+            const sourcePath = currentEmployee?.orgUnitId && hrOrgNodeMap(nodes)[currentEmployee.orgUnitId]
+                ? hrOrgNodePath(currentEmployee.orgUnitId, nodes)
+                : 'غير مصنف في الشجرة';
+            openModal({
+                title: currentEmployee ? `نقل الموظف بين أقسام الشجرة — ${esc(currentEmployee.name)}` : targetNode ? `إضافة / نقل موظف إلى «${esc(targetNode.name)}»` : 'تعيين موظف إلى قسم في الشجرة',
+                size: 'md',
+                submitText: 'اعتماد الموقع التنظيمي وتوثيق الحركة ✓',
+                body: `<div class="space-y-3">
+                    ${currentEmployee
+                        ? `<div class="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs">الموظف: <b>${esc(currentEmployee.name)}</b> · الموقع الحالي: <b>${esc(sourcePath)}</b></div><input type="hidden" name="employeeId" value="${esc(currentEmployee.id)}">`
+                        : field('الموظف *', `<select name="employeeId" required class="${INPUT_CLS}"><option value="">اختر موظفًا</option>${employeeOptions}</select>`)}
+                    ${targetNode
+                        ? `<input type="hidden" name="targetNodeId" value="${esc(targetNode.id)}"><div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs">القسم المستهدف: <b>${esc(selectedTargetPath)}</b></div>`
+                        : field('القسم / الوحدة الجديدة *', `<select name="targetNodeId" required class="${INPUT_CLS}"><option value="">اختر الموقع التنظيمي</option><option value="__unassigned__">غير مصنف في الشجرة</option>${targetOptions}</select>`)}
+                    ${field('سبب التعيين / النقل *', `<textarea name="moveReason" rows="2" required maxlength="500" placeholder="مثال: إعادة توزيع / احتياج عمل" class="${INPUT_CLS}"></textarea>`)}
+                    <p class="text-[11px] text-slate-500">يحفظ النقل في سجل الموظف التاريخي ويغيّر موقعه في هذه الشجرة فقط؛ لا يغيّر تصنيفه الوظيفي أو الرواتب أو صلاحيات النظام.</p>
+                </div>`,
+                onSubmit: formData => {
+                    const selectedEmpId = String(formData.get('employeeId') || '').trim();
+                    const selectedEmp = employees.find(employee => employee.id === selectedEmpId);
+                    const rawTarget = targetNode ? targetNode.id : String(formData.get('targetNodeId') || '').trim();
+                    const nextNodeId = rawTarget === '__unassigned__' ? '' : rawTarget;
+                    const reason = String(formData.get('moveReason') || '').trim();
+                    if (!selectedEmp) { toast('اختر موظفًا صحيحًا', 'error'); return false; }
+                    if (!reason) { toast('اكتب سبب التعيين أو النقل', 'error'); return false; }
+                    if (nextNodeId && !nodes.some(node => node.id === nextNodeId)) { toast('القسم المختار غير موجود', 'error'); return false; }
+                    if (String(selectedEmp.orgUnitId || '') === nextNodeId) { toast('الموظف موجود بالفعل في هذا القسم', 'info'); return false; }
+                    if (!rtdb || !fbUser) { toast('لا يوجد اتصال بقاعدة البيانات؛ لم يُنفذ النقل', 'error'); return false; }
+                    const fromPath = selectedEmp.orgUnitId && hrOrgNodeMap(nodes)[selectedEmp.orgUnitId]
+                        ? hrOrgNodePath(selectedEmp.orgUnitId, nodes)
+                        : 'غير مصنف في الشجرة';
+                    const toPath = nextNodeId ? hrOrgNodePath(nextNodeId, nodes) : 'غير مصنف في الشجرة';
+                    rtdb.ref(`hrEmployees/${selectedEmp.id}`).update({ orgUnitId: nextNodeId || null, orgUnitUpdatedAt: new Date().toISOString() }).then(() => {
+                        if (nextNodeId) selectedEmp.orgUnitId = nextNodeId;
+                        else delete selectedEmp.orgUnitId;
+                        selectedEmp.orgUnitUpdatedAt = new Date().toISOString();
+                        hrLogEmpHistory(selectedEmp.id, 'transfer', 'نقل تنظيمي داخل شجرة الإدارات والأقسام', `من: ${fromPath}\nإلى: ${toPath}\nالسبب: ${reason}`, toPath);
+                        hrCacheSave();
+                        hrRepaint();
+                        toast(`تم تحديث موقع ${selectedEmp.name} داخل الشجرة ✓`, 'success');
+                    }).catch(error => toast('تعذر حفظ النقل: ' + (error?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrOrgEmployeeMatches(employee, query) {
+            if (!query) return true;
+            return `${employee.name || ''} ${employee.empCode || ''} ${employee.jobTitle || ''} ${employee.division || ''} ${employee.directManager || ''}`
+                .toLocaleLowerCase('ar').includes(query);
+        }
+
+        function hrOrgEmployeeCardHtml(employee, unassigned = false) {
+            const status = hrEmpStatusMeta(employee.status);
+            const category = HR_CAT_META(employee.category);
+            return `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2">
+                <div class="flex min-w-0 items-center gap-2">
+                    ${hrAvatarHtml(employee, 'w-9 h-9 text-[10px]')}
+                    <div class="min-w-0">
+                        <button type="button" onclick="hrOpenEmpProfile('${esc(employee.id)}')" class="block truncate text-start text-xs font-black text-brand-800 hover:underline">${esc(employee.name)}</button>
+                        <div class="mt-0.5 text-[10px] text-slate-500">${esc(employee.jobTitle || category.label)} · ${esc(category.short)} · ${esc(employee.empCode || 'بدون كود')}</div>
+                        ${unassigned && (employee.division || employee.department) ? `<div class="mt-0.5 text-[10px] text-slate-400">البيانات القديمة: ${esc(employee.division || employee.department)}</div>` : ''}
                     </div>
                 </div>
-
-                <!-- Divisions Grid -->
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">${Object.entries(grouped).filter(([, arr]) => arr.length > 0 || q === '').map(([divName, emps]) => {
-                    const managers = [...new Set(emps.map(e => e.directManager).filter(Boolean))];
-                    return `<section class="bg-white rounded-2xl border-2 border-slate-200 p-4 shadow-sm space-y-3">
-                        <div class="flex items-center justify-between gap-2 pb-2 border-b">
-                            <div>
-                                <h3 class="font-black text-sm text-brand-900"><i class="fa-solid fa-building text-brand-600 me-1.5"></i>${esc(divName)}</h3>
-                                <div class="text-[11px] text-slate-500">${managers.length ? 'المديرون المباشرون: ' + managers.map(esc).join(' · ') : 'بدون مدير مباشر محدد بعد'}</div>
-                            </div>
-                            <span class="px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-800 text-xs font-black">${emps.length} موظف</span>
-                        </div>
-                        ${!emps.length ? '<p class="text-xs text-slate-400 text-center py-3">لا يوجد موظفون في هذه الإدارة حالياً</p>' : `
-                        <div class="space-y-2 max-h-72 overflow-y-auto">${emps.map(e => {
-                            const cat = HR_CAT_META(e.category);
-                            return `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                                <div class="flex items-center gap-2">
-                                    ${hrAvatarHtml(e, 'w-8 h-8 text-[10px]')}
-                                    <div>
-                                        <button type="button" onclick="hrOpenEmpProfile('${esc(e.id)}')" class="font-black text-brand-800 hover:underline cursor-pointer">${esc(e.name)}</button>
-                                        <div class="text-[10px] text-slate-500">${esc(e.jobTitle || '—')} · <span class="font-bold">${esc(cat.short)}</span>${e.directManager ? ' · يتبع: <b class="text-slate-700">' + esc(e.directManager) + '</b>' : ''}</div>
-                                    </div>
-                                </div>
-                                ${hrCanEmployees() ? `<button type="button" onclick="openHrTransferEmpModal('${esc(e.id)}')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-sky-800 text-[11px] font-black cursor-pointer"><i class="fa-solid fa-right-left me-1"></i>نقل / مدير</button>` : ''}
-                            </div>`;
-                        }).join('')}</div>`}
-                    </section>`;
-                }).join('')}</div>
+                <div class="flex items-center gap-2">
+                    <span class="rounded-full border px-2 py-0.5 text-[9px] font-black ${status.cls}">${esc(status.label)}</span>
+                    ${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('${esc(employee.id)}')" class="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[10px] font-black text-sky-800 hover:bg-sky-100"><i class="fa-solid fa-right-left me-1"></i>${unassigned ? 'تعيين لقسم' : 'نقل'}</button>` : ''}
+                </div>
             </div>`;
         }
+
+        function hrOrgNodeMatches(node, query, nodes, ancestors = new Set()) {
+            if (!query) return true;
+            if (ancestors.has(node.id)) return false;
+            const nextAncestors = new Set(ancestors);
+            nextAncestors.add(node.id);
+            if (`${node.name} ${node.type} ${node.managerName}`.toLocaleLowerCase('ar').includes(query)) return true;
+            if (hrOrgEmployeePool().some(employee => employee.orgUnitId === node.id && hrOrgEmployeeMatches(employee, query))) return true;
+            return hrOrgChildNodes(node.id, nodes).some(child => hrOrgNodeMatches(child, query, nodes, nextAncestors));
+        }
+
+        function hrOrgRenderNode(node, nodes, query = '', ancestors = new Set()) {
+            if (ancestors.has(node.id)) return `<div class="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">تم إيقاف عرض فرع بسبب وجود دورة في التبعية: ${esc(node.name)}</div>`;
+            const nextAncestors = new Set(ancestors);
+            nextAncestors.add(node.id);
+            const nodeMatches = !query || `${node.name} ${node.type} ${node.managerName}`.toLocaleLowerCase('ar').includes(query);
+            const employees = hrOrgEmployeePool().filter(employee => employee.orgUnitId === node.id);
+            const visibleEmployees = employees.filter(employee => !query || nodeMatches || hrOrgEmployeeMatches(employee, query));
+            const children = hrOrgChildNodes(node.id, nodes).filter(child => hrOrgNodeMatches(child, query, nodes, nextAncestors));
+            if (query && !nodeMatches && !visibleEmployees.length && !children.length) return '';
+            const childHtml = children.map(child => hrOrgRenderNode(child, nodes, nodeMatches ? '' : query, nextAncestors)).filter(Boolean).join('');
+            const canEditStructure = hrCanEmployees() || hrCanSettings();
+            const canDelete = canEditStructure && hrOrgCanDeleteNode(node, nodes);
+            const actions = `${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('', '${esc(node.id)}')" class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-black text-emerald-800"><i class="fa-solid fa-user-plus me-1"></i>تعيين / نقل موظف</button>` : ''}${canEditStructure ? `<button type="button" onclick="openHrOrgNodeModal('', '${esc(node.id)}')" class="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[10px] font-black text-sky-800"><i class="fa-solid fa-plus me-1"></i>إضافة تابع</button><button type="button" onclick="openHrOrgNodeModal('${esc(node.id)}')" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-slate-700"><i class="fa-solid fa-pen me-1"></i>تعديل</button>` : ''}${canDelete ? `<button type="button" onclick="hrOrgDeleteNode('${esc(node.id)}')" class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[10px] font-black text-rose-700"><i class="fa-solid fa-trash-can me-1"></i>حذف</button>` : ''}`;
+            return `<section class="rounded-2xl border-2 border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="rounded-full bg-brand-50 px-2.5 py-1 text-[10px] font-black text-brand-800">${esc(node.type)}</span>
+                            <h3 class="text-sm font-black text-slate-900">${esc(node.name)}</h3>
+                            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-black text-slate-600">${employees.length} موظف</span>
+                        </div>
+                        <div class="mt-1 text-[11px] text-slate-500">المسؤول: <b class="text-slate-700">${esc(node.managerName || 'لم يحدد بعد')}</b></div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">${actions}</div>
+                </div>
+                <div class="mt-3 space-y-2">
+                    ${visibleEmployees.length ? visibleEmployees.map(employee => hrOrgEmployeeCardHtml(employee)).join('') : `<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-center text-[11px] text-slate-400">${query ? 'لا يوجد موظفون مطابقون في هذه الوحدة' : 'لا يوجد موظفون مسجلون في هذه الوحدة بعد'}</div>`}
+                </div>
+                ${childHtml ? `<div class="mt-3 space-y-3 border-r-2 border-sky-200 pr-3 sm:pr-5">${childHtml}</div>` : ''}
+            </section>`;
+        }
+
+        let hrOrgFilterQ = '';
+        function hrOrgChartPageHtml() {
+            const nodes = hrOrgGetNodes();
+            const nodeMap = hrOrgNodeMap(nodes);
+            const query = String(hrOrgFilterQ || '').trim().toLocaleLowerCase('ar');
+            const employees = hrOrgEmployeePool();
+            const assigned = employees.filter(employee => !!nodeMap[String(employee.orgUnitId || '')]);
+            const unassigned = employees.filter(employee => !nodeMap[String(employee.orgUnitId || '')]);
+            const unassignedShown = unassigned.filter(employee => !query
+                || 'غير مصنف غير موزع'.includes(query)
+                || hrOrgEmployeeMatches(employee, query));
+            const roots = nodes.filter(node => !node.parentId || !nodeMap[node.parentId]);
+            const rootHtml = roots.filter(node => hrOrgNodeMatches(node, query, nodes)).map(node => hrOrgRenderNode(node, nodes, query)).filter(Boolean).join('');
+            const canEditStructure = hrCanEmployees() || hrCanSettings();
+            const showUnassigned = !query || unassignedShown.length || 'غير مصنف غير موزع'.includes(query);
+            return `<div class="space-y-4">
+                <section class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex flex-wrap items-center gap-2">
+                            ${canEditStructure ? `<button type="button" onclick="openHrOrgNodeModal('', '')" class="rounded-xl bg-brand-700 px-3.5 py-2 text-xs font-black text-white shadow-sm hover:bg-brand-800"><i class="fa-solid fa-plus me-1"></i>إضافة إدارة رئيسية</button>` : ''}
+                            ${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal()" class="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-black text-emerald-800 hover:bg-emerald-100"><i class="fa-solid fa-user-plus me-1"></i>تعيين موظف لقسم</button>` : ''}
+                            ${hrCanEmployees() ? `<button type="button" onclick="openHrOrgDivisionsModal()" class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-black text-slate-700 hover:bg-slate-100" title="قائمة الإدارات التقليدية المستخدمة في التقارير والملفات القديمة"><i class="fa-solid fa-list me-1"></i>الإدارات التقليدية</button>` : ''}
+                        </div>
+                        <input type="search" value="${esc(hrOrgFilterQ)}" oninput="hrOrgFilterQ=this.value;uiDebounce('hrOrgQ',hrRepaint,HR_SEARCH_DEBOUNCE_MS)" placeholder="ابحث باسم الوحدة أو الموظف أو المسؤول..." class="${INPUT_CLS} w-full text-xs sm:w-80">
+                    </div>
+                    <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-center"><span class="block text-[10px] text-slate-500">الوحدات في الشجرة</span><b class="text-lg font-black text-slate-800">${nodes.length}</b></div>
+                        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 text-center"><span class="block text-[10px] text-emerald-700">موظفون موزعون على الشجرة</span><b class="text-lg font-black text-emerald-800">${assigned.length}</b></div>
+                        <div class="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-center"><span class="block text-[10px] text-amber-700">غير مصنفين بالشجرة</span><b class="text-lg font-black text-amber-800">${unassigned.length}</b></div>
+                        <div class="rounded-xl border border-sky-200 bg-sky-50 p-2.5 text-center"><span class="block text-[10px] text-sky-700">موظفون ظاهرون حسب الصلاحية</span><b class="text-lg font-black text-sky-800">${employees.length}</b></div>
+                    </div>
+                </section>
+                <div class="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950"><i class="fa-solid fa-circle-info me-1"></i>الشجرة متعددة المستويات وقابلة للتعديل. تم ترك ملفات الموظفين الحالية «غير مصنفة بالشجرة» كما اخترت؛ وزّعها يدويًا بزر «تعيين لقسم». نقل الموظف يسجل في ملفه التاريخي، ولا يغيّر تصنيفه الوظيفي أو راتبه أو صلاحياته.</div>
+                <div class="mx-auto max-w-4xl rounded-2xl border border-slate-300 bg-gradient-to-l from-slate-950 to-brand-950 p-4 text-center text-white shadow-md">
+                    <div class="text-[10px] font-black text-amber-300">ROOT · الشركة</div>
+                    <div class="mt-1 text-lg font-black">شركة الرحمة</div>
+                    <div class="mt-1 text-[10px] text-slate-300">اضغط إضافة تابع لأي إدارة أو قسم لإنشاء مستويات جديدة</div>
+                </div>
+                <div class="mx-auto max-w-5xl space-y-3 border-r-2 border-indigo-200 pr-3 sm:pr-5">${rootHtml || `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">لا توجد وحدات مطابقة للبحث. ${canEditStructure ? 'أضف إدارة أو قسمًا جديدًا من الزر بالأعلى.' : ''}</div>`}</div>
+                ${showUnassigned && unassignedShown.length ? `<details open class="rounded-2xl border-2 border-amber-200 bg-amber-50/70 p-3.5 shadow-sm">
+                    <summary class="cursor-pointer font-black text-amber-950"><i class="fa-solid fa-inbox me-1"></i>موظفون غير مصنفين بالشجرة (${unassigned.length}) <span class="font-normal text-[10px]">— لم يتم نقل ملفاتهم تلقائيًا</span></summary>
+                    <div class="mt-3 space-y-2">${unassignedShown.map(employee => hrOrgEmployeeCardHtml(employee, true)).join('')}</div>
+                </details>` : ''}
+                ${query && !rootHtml && !unassignedShown.length ? `<div class="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500">لا توجد نتائج مطابقة للبحث.</div>` : ''}
+            </div>`;
+        }
+
 
         // ---- 12) 15-Report HR Analytics Center (Search, Filter, Print A4, Export CSV/Excel) ----
         const HR_REPORTS_LIST = [
