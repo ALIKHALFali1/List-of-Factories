@@ -1088,9 +1088,9 @@
             ] },
             { title: 'الموارد البشرية والرواتب (HR)', items: [
                 ['hr.self', 'عرض مرتبي ومستحقاتي فقط (الراتب، الحضور، التأخيرات، الغيابات، الإجازات، الطلبات الخاصة بي وحدي 🔒)'],
-                ['hr.dept_manager', 'مدير إدارة (عرض موظفي إدارته فقط، متابعة حضورهم وإجازاتهم وتقييمهم دون رواتب الإدارات الأخرى)'],
+                ['hr.dept_manager', 'مدير إدارة (عرض موظفي إدارته فقط، متابعة حضورهم وإجازاتهم وإنشاء تقييمات لهم دون رواتب الإدارات الأخرى)'],
                 ['hr.finance', 'الإدارة المالية HR (الوصول للرواتب والمستحقات والخصومات والسلف والتسويات والربط بالحسابات فقط)'],
-                ['hr.view', 'عرض ملفات جميع الموظفين والسائقين وعمال المخازن وسجلاتهم (مشاهدة فقط)'],
+                ['hr.view', 'عرض ملفات جميع الموظفين وسجلاتهم، وإنشاء تقييمات الأداء فقط دون تعديل الملفات أو اعتماد الجزاءات'],
                 ['hr.employees', 'إضافة وتعديل ملفات الموظفين والهيكل التنظيمي والإجازات والطلبات والتقييمات'],
                 ['hr.attendance', 'تسجيل الحضور والانصراف والتأخيرات والغيابات (بإذن وبدون إذن) والسهرات اليومية'],
                 ['hr.movements', 'إضافة الحوافز وبدل السهرات وبدلات السائقين والخصومات والمكافآت والجزاءات والسلف'],
@@ -18776,6 +18776,7 @@
         const hrCanSettings    = () => isSystemAdmin() || can('hr.settings');
         const hrCanDelete      = () => isSystemAdmin() || can('hr.delete');
         const hrCanViewFinance = () => isSystemAdmin() || can('hr.payroll') || can('hr.finance') || can('hr.employees') || can('hr.movements');
+        const hrCanEvaluateEmployees = () => hrCanEmployees() || hrCanPayroll() || can('hr.view') || hrCanDeptMgr();
         const hrCanManageAny   = () => isSystemAdmin() || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.vouchers_edit') || can('hr.settings') || can('hr.delete') || can('hr.finance') || can('hr.dept_manager');
         const hrCanAccess      = () => hrCanSelf() || hrCanManageAny();
 
@@ -23469,13 +23470,12 @@
                     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                         <div class="text-xs font-black text-slate-800"><i class="fa-solid fa-gavel text-brand-600 me-1"></i>إجراءات سريعة مرتبطة بملف ${esc(emp.name)}:</div>
                         <div class="flex flex-wrap gap-1.5">
-                            <button type="button" onclick="openHrLeaveRequestModal('${eid}')" class="px-2.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-umbrella-beach me-1"></i>طلب إجازة</button>
-                            <button type="button" onclick="openHrRewardPenaltyModal('penalty','${eid}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-triangle-exclamation me-1"></i>إنذار / جزاء</button>
-                            <button type="button" onclick="openHrEvalModal('${eid}')" class="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-star me-1"></i>تقييم أداء</button>
+                            ${hrCanEmployees() || hrCanAttendance() ? `<button type="button" onclick="openHrLeaveRequestModal('${eid}')" class="px-2.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-umbrella-beach me-1"></i>طلب إجازة</button>` : ''}
+                            ${(hrCanMovements() || hrCanEmployees()) ? `<button type="button" onclick="openHrRewardPenaltyModal('penalty','${eid}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-triangle-exclamation me-1"></i>إنذار / جزاء</button>` : ''}
+                            ${hrCanEvaluateEmployees() ? `<button type="button" onclick="openHrEvalModal('${eid}')" class="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-star me-1"></i>تقييم أداء</button>` : ''}
                             <button type="button" onclick="openHrEmpPerfReportModal('${eid}')" class="px-2.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-chart-column me-1"></i>مقارنة الأداء</button>
                             ${hrCanEmployees() ? `<button type="button" onclick="openHrPromoteFromPerfModal('${eid}',0)" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-arrow-trend-up me-1"></i>ترقية / تعديل راتب</button>` : ''}
-                            <button type="button" onclick="openHrEmpRecordModal('${eid}','custody')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-key me-1"></i>تسليم عُهدة</button>
-                            <button type="button" onclick="openHrEmpRecordModal('${eid}','note')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-note-sticky me-1"></i>ملاحظة إدارية</button>
+                            ${hrCanEmployees() || hrCanMovements() ? `<button type="button" onclick="openHrEmpRecordModal('${eid}','custody')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-key me-1"></i>تسليم عُهدة</button><button type="button" onclick="openHrEmpRecordModal('${eid}','note')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-note-sticky me-1"></i>ملاحظة إدارية</button>` : ''}
                         </div>
                     </div>
                     ${!recs.length ? `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">لا توجد إجراءات إدارية (إنذارات / إجازات / عُهد / ترقيات) مسجلة في ملف هذا الموظف بعد.</div>` : `
@@ -23488,13 +23488,15 @@
                                     <span class="font-mono text-[11px] font-bold text-slate-500">${esc(fmtDateAr(r.date))}${r.endDate ? ' → ' + esc(fmtDateAr(r.endDate)) : ''}</span>
                                     ${r.metaVal ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">${esc(r.metaVal)}</span>` : ''}
                                     ${r.type === 'custody' ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black ${r.returned ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${r.returned ? 'تم الاسترجاع ✓' : 'في عُهدة الموظف'}</span>` : ''}
+                                    ${r.caseId && r.caseStatus ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${hrDisciplineStatusMeta(r.caseStatus).cls}">${esc(hrDisciplineStatusMeta(r.caseStatus).label)}</span>` : ''}
                                 </div>
                                 <h4 class="font-black text-sm text-slate-900">${esc(r.title)}</h4>
                                 ${r.details ? `<p class="text-xs text-slate-600 whitespace-pre-line">${esc(r.details)}</p>` : ''}
                                 <div class="text-[10px] text-slate-400">بواسطة: ${esc(r.by || '—')}</div>
                             </div>
                             <div class="flex items-center gap-1.5">
-                                ${r.type === 'custody' ? `<button type="button" onclick="hrToggleCustodyReturn('${eid}','${esc(r.id)}')" class="px-2.5 py-1.5 rounded-xl ${r.returned ? 'bg-slate-100 text-slate-700' : 'bg-emerald-600 text-white'} text-[11px] font-black cursor-pointer">${r.returned ? 'إلغاء الاسترجاع' : 'تأكيد الاسترجاع ✓'}</button>` : ''}
+                                ${r.caseId && emp.awardsPenalties?.[r.caseId] ? `<button type="button" onclick="hrOpenDisciplinaryCase('${eid}','${esc(r.caseId)}')" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-black cursor-pointer">ملف القضية</button>` : ''}
+                                ${r.type === 'custody' && (hrCanEmployees() || hrCanMovements()) ? `<button type="button" onclick="hrToggleCustodyReturn('${eid}','${esc(r.id)}')" class="px-2.5 py-1.5 rounded-xl ${r.returned ? 'bg-slate-100 text-slate-700' : 'bg-emerald-600 text-white'} text-[11px] font-black cursor-pointer">${r.returned ? 'إلغاء الاسترجاع' : 'تأكيد الاسترجاع ✓'}</button>` : ''}
                                 ${(hrCanDelete() || hrCanEmployees()) ? `<button type="button" onclick="hrDeleteEmpRecord('${eid}','${esc(r.id)}')" class="px-2 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-xs cursor-pointer"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                             </div>
                         </article>`;
@@ -24997,11 +24999,12 @@
         // =====================================================================
         let hrAttViewMode = 'daily'; // daily | monthly
         let hrLeavesFilter = { status: 'all', type: 'all', q: '' };
-        let hrRewardsFilter = { kind: 'all', q: '' };
+        let hrRewardsFilter = { kind: 'all', caseStatus: 'all', q: '' };
         let hrDriversFilter = { q: '', status: 'all' };
         let hrReqFilter = { status: 'all', type: 'all', q: '' };
         let hrPerfFilter = { periodType: 'monthly', q: '' };
         let _hrTempAttachDataUrl = '';
+        let _hrTempAttachName = '';
         let _hrFleetCacheLoaded = false;
 
         function hrAllLeaveTypes() {
@@ -25265,7 +25268,8 @@
         }
 
         function openHrLeaveRequestModal(presetEmpId = '') {
-            const active = hrEmployees.filter(e => hrIsEmpActive(e));
+            if (!hrCanEmployees() && !hrCanAttendance()) return toast('ليس لديك صلاحية إنشاء طلبات الإجازة', 'error');
+            const active = hrEmployees.filter(e => hrIsEmpActive(e) && hrCanViewEmployee(e));
             if (!active.length) return toast('لا يوجد موظفون نشطون', 'info');
             const types = hrAllLeaveTypes();
             const d0 = todayISO();
@@ -25469,9 +25473,7 @@
             return `<div class="space-y-4">
                 <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="openHrLeaveRequestModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-plus me-1"></i>طلب إجازة جديد</button>
-                        <button type="button" onclick="openHrLeaveTypesModal()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-sliders me-1"></i>أنواع الإجازات</button>
-                        <button type="button" onclick="openHrPublicHolidayModal()" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-calendar-star me-1"></i>الإجازات الرسمية</button>
+                        ${hrCanEmployees() || hrCanAttendance() ? `<button type="button" onclick="openHrLeaveRequestModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-plus me-1"></i>طلب إجازة جديد</button><button type="button" onclick="openHrLeaveTypesModal()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-sliders me-1"></i>أنواع الإجازات</button><button type="button" onclick="openHrPublicHolidayModal()" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-calendar-star me-1"></i>الإجازات الرسمية</button>` : ''}
                     </div>
                     <div class="flex flex-wrap gap-1.5 text-[11px] font-black">
                         <span class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900">بانتظار المدير: ${allLeaves.filter(x => x.lv.status === 'pending_mgr').length}</span>
@@ -25532,7 +25534,7 @@
                                 <td class="p-2 text-center font-mono font-black ${b.eligible ? (b.remaining <= 3 ? 'text-rose-700' : 'text-emerald-700') : 'text-slate-400'}">${b.eligible ? b.remaining + ' يوم' : '—'}</td>
                                 <td class="p-2 text-center font-mono text-slate-600">${b.sickUsed} / ${b.unpaidUsed}</td>
                                 <td class="p-2 text-center space-x-1 space-x-reverse">
-                                    <button type="button" onclick="openHrLeaveRequestModal('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer">+ طلب</button>
+                                    ${hrCanEmployees() || hrCanAttendance() ? `<button type="button" onclick="openHrLeaveRequestModal('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 text-[11px] font-bold cursor-pointer">+ طلب</button>` : ''}
                                     ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal('${esc(e.id)}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold cursor-pointer">تعديل الاستحقاق</button>` : ''}
                                 </td>
                             </tr>`;
@@ -26138,70 +26140,141 @@
                         if (file.size > 450 * 1024) return rej(new Error('الحد الأقصى للملف 450 كيلوبايت'));
                         const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file);
                     });
+                _hrTempAttachName = String(file.name || 'مرفق').slice(0, 180);
                 const st = el('hrAttachPickStatus');
-                if (st) st.textContent = `تم إرفاق: ${file.name} ✓`;
+                if (st) st.textContent = `تم إرفاق: ${_hrTempAttachName} ✓`;
             } catch (err) { toast(err?.message || 'تعذر قراءة المرفق', 'error'); }
+        }
+
+        function hrDisciplineCaseStatus(item) {
+            return String(item?.caseStatus || item?.status || 'approved');
+        }
+
+        function hrDisciplineStatusMeta(item) {
+            const status = typeof item === 'string' ? item : hrDisciplineCaseStatus(item);
+            const map = {
+                pending_mgr: { label: 'بانتظار المدير المباشر', cls: 'bg-amber-100 text-amber-900 border-amber-300' },
+                pending_hr: { label: 'بانتظار اعتماد HR', cls: 'bg-sky-100 text-sky-900 border-sky-300' },
+                approved: { label: 'معتمد', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+                rejected: { label: 'مرفوض', cls: 'bg-rose-100 text-rose-900 border-rose-300' },
+                appeal_accepted: { label: 'التظلم مقبول — يلزم مراجعة الإجراء', cls: 'bg-violet-100 text-violet-900 border-violet-300' }
+            };
+            return map[status] || map.approved;
+        }
+
+        function hrDisciplineAttachments(item) {
+            const out = [];
+            if (item?.attachment) out.push({ id: 'main', name: item.attachmentName || 'المرفق الأساسي', dataUrl: item.attachment });
+            (Array.isArray(item?.caseAttachments) ? item.caseAttachments : []).forEach((a, i) => {
+                if (a?.dataUrl) out.push({ id: a.id || `att-${i}`, name: a.name || `مرفق ${i + 1}`, dataUrl: a.dataUrl });
+            });
+            return out;
+        }
+
+        function hrCanReviewDiscipline(emp, stage = 'hr') {
+            if (!emp || !hrCanViewEmployee(emp)) return false;
+            if (stage === 'manager') return isSystemAdmin() || hrCanEmployees() || hrCanDeptMgr();
+            return isSystemAdmin() || hrCanEmployees() || hrCanMovements();
+        }
+
+        function hrCanUpdateDisciplineCase(emp) {
+            return !!emp && hrCanViewEmployee(emp) && (isSystemAdmin() || hrCanEmployees() || hrCanMovements() || hrCanDeptMgr());
         }
 
         function openHrRewardPenaltyModal(kind = 'reward', presetEmpId = '') {
             if (!hrCanMovements() && !hrCanEmployees()) return toast('ليس لديك صلاحية تسجيل المكافآت والجزاءات', 'error');
-            const active = hrEmployees.filter(e => hrIsEmpActive(e));
-            if (!active.length) return toast('لا يوجد موظفون نشطون', 'info');
+            const active = hrEmployees.filter(e => hrIsEmpActive(e) && hrCanViewEmployee(e));
+            if (!active.length) return toast('لا يوجد موظفون نشطون في نطاق صلاحيتك', 'info');
             _hrTempAttachDataUrl = '';
+            _hrTempAttachName = '';
             const isReward = kind === 'reward';
             const types = isReward ? HR_REWARD_TYPES : HR_PENALTY_TYPES;
+            const firstType = Object.keys(types)[0] || '';
+            const requiredIfReward = isReward ? 'required' : '';
             openModal({
-                title: isReward ? 'تسجيل مكافأة / حافز لموظف 🏆' : 'تسجيل جزاء / إنذار / مخالفة ⚠️',
-                size: 'md',
-                submitText: isReward ? 'حفظ المكافأة ✓' : 'حفظ الجزاء / المخالفة ✓',
-                body: `<div class="space-y-3">
-                    ${hrDeptEmpSelectHtml({ idPrefix: 'hrRwDE', selectedEmpId: presetEmpId, label: 'الموظف *', emps: active })}
+                title: isReward ? 'تسجيل مكافأة / حافز لموظف 🏆' : 'فتح ملف جزاء / إنذار / مخالفة ⚠️',
+                size: 'lg',
+                submitText: isReward ? 'حفظ المكافأة ✓' : 'حفظ ملف الجزاء وبدء المراجعة ✓',
+                body: `<div class="space-y-3.5">
+                    ${hrDeptEmpSelectHtml({ idPrefix: 'hrRwDE', selectedEmpId: presetEmpId, label: 'الموظف *', required: true, emps: active })}
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${field(isReward ? 'نوع المكافأة *' : 'نوع الجزاء / المخالفة *', `<select name="subType" required class="${INPUT_CLS} font-bold">${Object.entries(types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>`)}
-                        ${field('التاريخ *', `<input name="date" type="date" required value="${todayISO()}" class="${INPUT_CLS}">`)}
+                        ${field(isReward ? 'نوع المكافأة *' : 'نوع الجزاء / المخالفة', `<select name="subType" ${requiredIfReward} class="${INPUT_CLS} font-bold">${Object.entries(types).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>`)}
+                        ${field(isReward ? 'التاريخ *' : 'تاريخ الواقعة (افتراضي اليوم)', `<input name="date" type="date" ${requiredIfReward} value="${todayISO()}" class="${INPUT_CLS}">`)}
                         ${field(isReward ? 'قيمة المكافأة المالية (ج.م)' : 'قيمة الجزاء المالي إن وُجد (ج.م)', `<input name="amount" type="number" step="any" min="0" value="0" dir="ltr" class="${INPUT_CLS} font-mono font-bold">`)}
-                        ${field('المسؤول / صاحب القرار *', `<input name="responsible" required value="${esc(currentUser()?.name || '')}" class="${INPUT_CLS}">`)}
+                        ${field(isReward ? 'المسؤول / صاحب القرار *' : 'المسؤول / صاحب التسجيل (افتراضي حسابك)', `<input name="responsible" ${requiredIfReward} value="${esc(currentUser()?.name || '')}" class="${INPUT_CLS}">`)}
                     </div>
-                    ${field('السبب والتفاصيل *', `<textarea name="reason" rows="2" required placeholder="اذكر السبب والتفاصيل الكاملة..." class="${INPUT_CLS}"></textarea>`)}
+                    ${field(isReward ? 'السبب والتفاصيل *' : 'وصف الواقعة / السبب (اختياري)', `<textarea name="reason" rows="2" ${requiredIfReward} placeholder="يمكن تركه فارغاً واستكماله لاحقاً..." class="${INPUT_CLS}"></textarea>`)}
+                    ${!isReward ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        ${field('ملخص التحقيق (اختياري)', `<textarea name="investigationNotes" rows="3" placeholder="ملاحظات التحقيق أو ما تم التحقق منه..." class="${INPUT_CLS}"></textarea>`)}
+                        ${field('الشهود / إفاداتهم (اختياري)', `<textarea name="witnesses" rows="3" placeholder="الأسماء أو الإفادات، ويمكن استكمالها لاحقاً..." class="${INPUT_CLS}"></textarea>`)}
+                        ${field('رد الموظف (اختياري)', `<textarea name="employeeResponse" rows="3" placeholder="رد الموظف أو توضيحه، إن وجد..." class="${INPUT_CLS}"></textarea>`)}
+                        ${field('التظلم (اختياري)', `<textarea name="grievanceText" rows="3" placeholder="تظلم الموظف أو ملاحظته، إن وجد..." class="${INPUT_CLS}"></textarea>`)}
+                        ${field('تاريخ التظلم (اختياري)', `<input name="grievanceDate" type="date" class="${INPUT_CLS}">`)}
+                    </div>` : ''}
                     <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 space-y-1.5 text-xs">
-                        <label class="font-bold block">إرفاق مستند / صورة قرار (اختياري)</label>
+                        <label class="font-bold block">إرفاق مستند / صورة / محضر (اختياري)</label>
                         <input type="file" accept="image/*,.pdf" onchange="hrHandleTempAttachPick(this)" class="text-xs">
                         <div id="hrAttachPickStatus" class="text-[11px] font-bold text-emerald-700"></div>
-                        <label class="flex items-center gap-2 pt-1 font-bold cursor-pointer">
-                            <input type="checkbox" name="postToPayroll" checked class="w-4 h-4 accent-brand-600">
-                            <span>ترحيل المبلغ المالي تلقائياً إلى كشف مرتب الشهر (إن كانت القيمة أكبر من 0)</span>
-                        </label>
+                        ${isReward ? `<label class="flex items-center gap-2 pt-1 font-bold cursor-pointer"><input type="checkbox" name="postToPayroll" checked class="w-4 h-4 accent-brand-600"><span>ترحيل المكافأة تلقائياً إلى كشف مرتب الشهر (إن كانت القيمة أكبر من 0)</span></label>` : '<div class="rounded-lg bg-emerald-50 border border-emerald-200 p-2 text-[11px] leading-relaxed text-emerald-900"><b>ترحيل تلقائي إلزامي:</b> أي مبلغ خصم أكبر من صفر يُسجل في حركة المرتب فور حفظ ملف الجزاء، حتى لو كانت الاعتمادات معلقة، ومن دون اعتماد مالي منفصل. إذا رُفض الجزاء لاحقاً، سجّل حركة تصحيح مالية.</div>'}
+                        ${!isReward ? '<div class="rounded-lg bg-amber-50 border border-amber-200 p-2 text-[11px] leading-relaxed text-amber-900"><b>مسار الاعتماد:</b> مراجعة المدير المباشر ثم اعتماد HR النهائي، مع توثيق كل مرحلة في السجل الزمني.</div>' : ''}
                     </div>
+                    ${!isReward ? '<p class="text-[11px] text-slate-500">كل خانات التحقيق والشهود والرد والتظلم اختيارية ويمكن استكمالها لاحقاً. اختيار الموظف فقط لازم لربط الحالة بملفه.</p>' : ''}
                 </div>`,
                 onSubmit: fd => {
                     const empId = String(fd.get('empId') || '');
                     const emp = hrEmployees.find(x => x.id === empId);
-                    const subType = String(fd.get('subType') || '');
-                    const date = String(fd.get('date') || todayISO());
+                    const subType = String(fd.get('subType') || firstType);
+                    const date = String(fd.get('date') || todayISO()).trim() || todayISO();
                     const amount = r2(Math.max(0, numOr0(fd.get('amount'))));
                     const reason = String(fd.get('reason') || '').trim();
                     const responsible = String(fd.get('responsible') || currentUser()?.name || '').trim();
-                    const postToPayroll = fd.get('postToPayroll') === 'on';
-                    if (!emp || !reason) { toast('استكمل بيانات السجل', 'error'); return false; }
-                    const meta = types[subType] || { label: subType };
+                    const postToPayroll = isReward ? fd.get('postToPayroll') === 'on' : amount > 0;
+                    if (!emp || !hrCanViewEmployee(emp)) { toast('اختر موظفاً داخل نطاق صلاحيتك', 'error'); return false; }
+                    if (isReward && (!reason || !responsible)) { toast('استكمل سبب المكافأة والمسؤول', 'error'); return false; }
+                    const meta = types[subType] || types[firstType] || { label: isReward ? 'مكافأة' : 'جزاء' };
                     const recId = uid(isReward ? 'RW-' : 'PN-');
+                    const admId = uid('REC-');
+                    const now = new Date().toISOString();
+                    const actor = responsible || currentUser()?.name || 'مسؤول HR';
+                    const investigationNotes = String(fd.get('investigationNotes') || '').trim();
+                    const witnesses = String(fd.get('witnesses') || '').trim();
+                    const employeeResponse = String(fd.get('employeeResponse') || '').trim();
+                    const grievanceText = String(fd.get('grievanceText') || '').trim();
+                    const grievanceDate = String(fd.get('grievanceDate') || '').trim();
+                    const caseStatus = isReward ? 'approved' : 'pending_mgr';
+                    const caseHistory = isReward ? [] : [{ id: uid('DLOG-'), at: now, by: actor, byUid: fbUser?.uid || '', action: 'فتح ملف الجزاء — بانتظار مراجعة المدير المباشر' }];
+                    if (!isReward && postToPayroll && amount > 0) caseHistory.push({ id: uid('DLOG-'), at: now, by: actor, byUid: fbUser?.uid || '', action: `ترحيل مالي مباشر عند التسجيل: ${fmtMoney(amount)}` });
+                    if (!isReward && grievanceText) caseHistory.push({ id: uid('DLOG-'), at: now, by: actor, byUid: fbUser?.uid || '', action: 'تسجيل تظلم أولي من الموظف' });
                     const obj = {
                         id: recId, empId, empName: emp.name, kind, subType, label: meta.label,
-                        date, amount, reason, responsible,
-                        attachment: _hrTempAttachDataUrl || '',
+                        date, amount, reason, responsible: actor,
+                        attachment: _hrTempAttachDataUrl || '', attachmentName: _hrTempAttachName || '',
                         postedToPayroll: !!(postToPayroll && amount > 0),
-                        createdAt: new Date().toISOString()
+                        postToPayrollRequested: !!postToPayroll,
+                        ...(isReward ? {} : {
+                            caseStatus,
+                            caseHistory,
+                            createdBy: currentUser()?.name || actor,
+                            createdByUid: fbUser?.uid || '',
+                            adminRecordId: admId,
+                            investigationNotes, witnesses, employeeResponse,
+                            employeeResponseBy: employeeResponse ? (currentUser()?.name || actor) : '',
+                            employeeResponseAt: employeeResponse ? now : '',
+                            grievanceText, grievanceDate: grievanceDate || (grievanceText ? date : ''),
+                            grievanceStatus: grievanceText ? 'pending' : 'none',
+                            grievanceSubmittedBy: grievanceText ? (currentUser()?.name || actor) : ''
+                        }),
+                        createdAt: now
                     };
                     const updates = {};
+                    let postedMovement = null;
                     updates[`hrEmployees/${empId}/awardsPenalties/${recId}`] = obj;
-                    // Also log in employee administrative records
-                    const admId = uid('REC-');
                     updates[`hrEmployees/${empId}/records/${admId}`] = {
                         id: admId, type: isReward ? 'note' : 'warning', date,
                         title: `${meta.label}${amount > 0 ? ' (' + fmtMoney(amount) + ')' : ''}`,
-                        details: reason, metaVal: responsible, by: responsible, createdAt: obj.createdAt
+                        details: reason || '', metaVal: actor, by: actor, createdAt: obj.createdAt,
+                        ...(isReward ? {} : { caseId: recId, caseStatus })
                     };
-                    // Post to monthly payroll movements if financial & checked
                     if (postToPayroll && amount > 0) {
                         const ym = date.slice(0, 7);
                         const movId = uid('MOV-');
@@ -26209,29 +26282,286 @@
                             id: movId, empId, empName: emp.name, month: ym, date,
                             dir: isReward ? 'add' : 'ded',
                             type: isReward ? (meta.movType || 'incentive') : 'penalty',
-                            amount, note: `${meta.label}: ${reason}`, approved: true,
-                            createdAt: obj.createdAt, by: responsible
+                            amount, note: `${meta.label}${reason ? ': ' + reason : ''}`, approved: true,
+                            createdAt: obj.createdAt, by: actor,
+                            ...(isReward ? {} : { disciplineCaseId: recId, caseStatusAtPosting: caseStatus })
                         };
                         updates[`hrMovements/${ym}/${movId}`] = movObj;
-                        if (!hrMovByMonth[ym]) hrMovByMonth[ym] = {};
-                        hrMovByMonth[ym][movId] = movObj;
+                        postedMovement = { month: ym, id: movId, record: movObj };
                     }
+                    if (!rtdb) { toast('لا يوجد اتصال بقاعدة البيانات', 'error'); return false; }
                     rtdb.ref().update(updates).then(() => {
+                        if (postedMovement) {
+                            if (!hrMovByMonth[postedMovement.month]) hrMovByMonth[postedMovement.month] = {};
+                            hrMovByMonth[postedMovement.month][postedMovement.id] = postedMovement.record;
+                        }
                         if (!emp.awardsPenalties) emp.awardsPenalties = {};
                         emp.awardsPenalties[recId] = obj;
-                        hrLogEmpHistory(empId, isReward ? 'reward' : 'penalty', `${meta.label}${amount > 0 ? ' — ' + fmtMoney(amount) : ''}`, reason, amount > 0 ? fmtMoney(amount) : '');
+                        if (!emp.records) emp.records = {};
+                        emp.records[admId] = updates[`hrEmployees/${empId}/records/${admId}`];
+                        hrLogEmpHistory(empId, isReward ? 'reward' : 'penalty', `${meta.label}${amount > 0 ? ' — ' + fmtMoney(amount) : ''}`, reason || 'تم فتح ملف إجراء دون تفاصيل إضافية', amount > 0 ? fmtMoney(amount) : '');
                         hrSyncEmployeeSelf(empId, date.slice(0, 7));
+                        _hrTempAttachDataUrl = ''; _hrTempAttachName = '';
                         hrRepaint();
-                        toast(`تم تسجيل ${meta.label} لـ ${emp.name} وحفظه في ملفه ✓`, 'success');
+                        toast(isReward ? `تم تسجيل ${meta.label} لـ ${emp.name} وحفظه في ملفه ✓` : `تم فتح ملف الجزاء لـ ${emp.name} وبدء مسار الاعتماد ✓`, 'success');
                     }).catch(err => toast('تعذر الحفظ: ' + (err?.message || ''), 'error'));
                     return true;
                 }
             });
         }
 
+        function hrOpenDisciplineAttachment(empId, caseId, attachmentIndex = 0) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            const item = emp?.awardsPenalties?.[caseId];
+            if (!emp || !item || !hrCanViewEmployee(emp)) return toast('ليس لديك صلاحية عرض هذا المرفق', 'error');
+            const attachment = hrDisciplineAttachments(item)[Math.max(0, numOr0(attachmentIndex))];
+            if (!attachment?.dataUrl) return toast('لم يتم العثور على المرفق', 'error');
+            const name = esc(attachment.name || 'مرفق ملف الجزاء');
+            const body = String(attachment.dataUrl).startsWith('data:image/')
+                ? `<img src="${esc(attachment.dataUrl)}" alt="${name}" class="max-h-[72vh] max-w-full mx-auto rounded-xl border border-slate-200 object-contain">`
+                : String(attachment.dataUrl).startsWith('data:application/pdf')
+                    ? `<div class="space-y-2"><a href="${esc(attachment.dataUrl)}" download="${name}" class="inline-flex px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black">تحميل ${name}</a><iframe src="${esc(attachment.dataUrl)}" title="${name}" class="w-full h-[65vh] rounded-xl border border-slate-200 bg-white"></iframe></div>`
+                    : `<a href="${esc(attachment.dataUrl)}" download="${name}" class="inline-flex px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-black">تحميل ${name}</a>`;
+            openModal({ title: `مرفق ملف الجزاء — ${name}`, size: 'lg', body: `<div class="p-1">${body}</div>` });
+        }
+
+        function hrOpenDisciplinaryCase(empId, caseId) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            const item = emp?.awardsPenalties?.[caseId];
+            if (!emp || !item || item.kind !== 'penalty') return toast('ملف الجزاء غير موجود', 'error');
+            if (!hrCanViewEmployee(emp)) return toast('ليس لديك صلاحية عرض ملف هذا الموظف', 'error');
+            const canFin = hrCanViewFinance(emp);
+            const status = hrDisciplineCaseStatus(item);
+            const statusMeta = hrDisciplineStatusMeta(status);
+            const grievanceStatus = item.grievanceStatus || (item.grievanceText ? 'pending' : 'none');
+            const grievanceLabels = { none: 'لا يوجد تظلم مسجل', pending: 'تظلم بانتظار المراجعة', accepted: 'التظلم مقبول', rejected: 'التظلم مرفوض' };
+            const attachments = hrDisciplineAttachments(item);
+            const history = (Array.isArray(item.caseHistory) ? item.caseHistory : [])
+                .filter(h => canFin || !/ترحيل مالي|خصم مالي/.test(String(h?.action || '')))
+                .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+            const showBlock = (label, value) => `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3 min-w-0"><div class="text-[10px] font-black text-slate-500 mb-1">${esc(label)}</div><div class="text-xs text-slate-800 whitespace-pre-wrap break-words">${esc(value || 'غير مسجل')}</div></div>`;
+            const canMgrApprove = status === 'pending_mgr' && hrCanReviewDiscipline(emp, 'manager');
+            const canHrApprove = status === 'pending_hr' && hrCanReviewDiscipline(emp, 'hr');
+            const canReject = ['pending_mgr', 'pending_hr'].includes(status) && (hrCanReviewDiscipline(emp, status === 'pending_mgr' ? 'manager' : 'hr'));
+            const canUpdate = hrCanUpdateDisciplineCase(emp);
+            const canGrievanceReview = grievanceStatus === 'pending' && hrCanReviewDiscipline(emp, 'hr');
+            const approvalSummary = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                ${showBlock('اعتماد المدير المباشر', item.managerApprovedBy ? `${item.managerApprovedBy}${item.managerApprovedAt ? ` · ${item.managerApprovedAt}` : ''}` : 'لم يتم بعد')}
+                ${showBlock('اعتماد HR النهائي', item.hrApprovedBy ? `${item.hrApprovedBy}${item.hrApprovedAt ? ` · ${item.hrApprovedAt}` : ''}` : 'لم يتم بعد')}
+            </div>`;
+            const attachmentHtml = attachments.length ? `<div class="flex flex-wrap gap-2">${attachments.map((a, i) => `<button type="button" onclick="hrOpenDisciplineAttachment('${esc(emp.id)}','${esc(item.id)}',${i})" class="px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black cursor-pointer"><i class="fa-solid fa-paperclip me-1"></i>${esc(a.name || `مرفق ${i + 1}`)}</button>`).join('')}</div>` : '<p class="text-xs text-slate-400">لا توجد مرفقات مضافة.</p>';
+            const historyHtml = history.length ? `<ol class="space-y-2">${history.map(entry => `<li class="relative border-r-2 border-slate-200 pr-3 pb-2">
+                <div class="text-xs font-black text-slate-800">${esc(entry.action || 'تحديث ملف القضية')}</div>
+                <div class="text-[10px] text-slate-500 mt-0.5">${esc(entry.by || '—')} · ${esc(String(entry.at || '').replace('T', ' ').slice(0, 16) || '—')}</div>
+                ${entry.note ? `<div class="text-xs text-slate-600 whitespace-pre-wrap mt-1">${esc(entry.note)}</div>` : ''}
+            </li>`).join('')}</ol>` : '<p class="text-xs text-slate-400">لا يوجد سجل زمني سابق لهذا السجل.</p>';
+            openModal({
+                title: `ملف الجزاء والتحقيق — ${esc(emp.name)}`,
+                size: 'xl',
+                body: `<div class="space-y-3.5">
+                    <div class="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                        <div class="min-w-0"><div class="font-black text-sm text-slate-900">${esc(item.label || 'جزاء / مخالفة')}</div><div class="text-[11px] text-slate-600 mt-1">${esc(item.date || 'التاريخ غير محدد')} · ${esc(HR_CAT_META(emp.category).short)} · المسؤول: ${esc(item.responsible || '—')}</div></div>
+                        <span class="px-2.5 py-1 rounded-full border text-[11px] font-black ${statusMeta.cls}">${esc(statusMeta.label)}</span>
+                    </div>
+                    ${canFin && item.postedToPayroll && ['pending_mgr', 'pending_hr', 'rejected', 'appeal_accepted'].includes(status) ? '<div class="rounded-xl bg-amber-50 border border-amber-300 p-2.5 text-xs font-bold text-amber-950"><i class="fa-solid fa-triangle-exclamation me-1"></i>تم ترحيل الخصم المالي مباشرة قبل اكتمال المسار. لا يحدث عكس تلقائي؛ عند رفض الجزاء أو قبول التظلم، راجع حركة الراتب وسجّل حركة تصحيح مالية.</div>' : ''}
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        ${showBlock('الموظف', `${emp.name} (${emp.empCode || 'بدون كود'})`)}
+                        ${showBlock('التصنيف', item.label || 'جزاء / مخالفة')}
+                        ${canFin ? showBlock('القيمة المالية', item.amount > 0 ? fmtMoney(item.amount) : 'لا توجد قيمة مالية') : ''}
+                        ${canFin ? showBlock('حالة الترحيل للمرتب', item.postedToPayroll ? 'تم الترحيل' : item.postToPayrollRequested ? 'مطلوب الترحيل عند التسجيل' : 'غير مرحّل') : ''}
+                        ${showBlock('سبب / وصف الواقعة', item.reason)}
+                        ${showBlock('ملخص التحقيق', item.investigationNotes)}
+                        ${showBlock('الشهود / الإفادات', item.witnesses)}
+                        ${showBlock('رد الموظف', item.employeeResponse)}
+                        ${showBlock('التظلم', item.grievanceText)}
+                        ${showBlock('حالة التظلم', grievanceLabels[grievanceStatus] || grievanceStatus)}
+                        ${item.grievanceDecision ? showBlock('قرار التظلم', item.grievanceDecision) : ''}
+                    </div>
+                    <section class="rounded-2xl border border-slate-200 p-3 space-y-2"><h4 class="font-black text-xs text-slate-900">المرفقات والأدلة</h4>${attachmentHtml}</section>
+                    <section class="rounded-2xl border border-slate-200 p-3 space-y-2"><h4 class="font-black text-xs text-slate-900">مسار الاعتماد</h4>${approvalSummary}</section>
+                    <section class="rounded-2xl border border-slate-200 p-3 space-y-2"><h4 class="font-black text-xs text-slate-900">السجل الزمني للقضية</h4>${historyHtml}</section>
+                    <div class="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                        ${canUpdate ? `<button type="button" onclick="closeModal();openHrDisciplineFollowupModal('${esc(emp.id)}','${esc(item.id)}')" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-pen-to-square me-1"></i>استكمال التحقيق / الرد / التظلم</button>` : ''}
+                        ${canMgrApprove ? `<button type="button" onclick="hrRequestDisciplineAction('${esc(emp.id)}','${esc(item.id)}','mgr_approve')" class="px-3 py-2 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer">اعتماد المدير المباشر</button>` : ''}
+                        ${canHrApprove ? `<button type="button" onclick="hrRequestDisciplineAction('${esc(emp.id)}','${esc(item.id)}','hr_approve')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer">اعتماد HR النهائي ✓</button>` : ''}
+                        ${canReject ? `<button type="button" onclick="hrRequestDisciplineAction('${esc(emp.id)}','${esc(item.id)}','reject')" class="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-black cursor-pointer">رفض الحالة</button>` : ''}
+                        ${canGrievanceReview ? `<button type="button" onclick="hrRequestDisciplineAction('${esc(emp.id)}','${esc(item.id)}','grievance_accept')" class="px-3 py-2 rounded-xl bg-violet-600 text-white text-xs font-black cursor-pointer">قبول التظلم</button><button type="button" onclick="hrRequestDisciplineAction('${esc(emp.id)}','${esc(item.id)}','grievance_reject')" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-black cursor-pointer">رفض التظلم</button>` : ''}
+                    </div>
+                </div>`
+            });
+        }
+
+        function hrOpenDisciplineFollowupModal(empId, caseId) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            const item = emp?.awardsPenalties?.[caseId];
+            if (!emp || !item || item.kind !== 'penalty') return toast('ملف الجزاء غير موجود', 'error');
+            const isSelf = !!(fbUser?.uid && emp.linkedUid === fbUser.uid);
+            const canManage = hrCanUpdateDisciplineCase(emp);
+            if (!hrCanViewEmployee(emp) || (!canManage && !isSelf)) return toast('ليس لديك صلاحية استكمال هذه القضية', 'error');
+            _hrTempAttachDataUrl = '';
+            _hrTempAttachName = '';
+            openModal({
+                title: `استكمال التحقيق / الرد / التظلم — ${esc(emp.name)}`,
+                size: 'lg',
+                submitText: 'حفظ الاستكمال في سجل القضية ✓',
+                body: `<div class="space-y-3">
+                    <div class="rounded-xl bg-indigo-50 border border-indigo-200 p-2.5 text-xs text-indigo-950">كل الخانات التالية اختيارية. يتم حفظ كل تعديل باسم من سجّله وتاريخه في السجل الزمني.</div>
+                    ${canManage ? field('استكمال التحقيق / الملاحظات', `<textarea name="investigationNotes" rows="3" class="${INPUT_CLS}">${esc(item.investigationNotes || '')}</textarea>`) : ''}
+                    ${canManage ? field('الشهود / الإفادات', `<textarea name="witnesses" rows="3" class="${INPUT_CLS}">${esc(item.witnesses || '')}</textarea>`) : ''}
+                    ${field('رد الموظف', `<textarea name="employeeResponse" rows="3" placeholder="يمكن للموظف أو مسؤول HR تسجيل الرد..." class="${INPUT_CLS}">${esc(item.employeeResponse || '')}</textarea>`)}
+                    ${field('التظلم / طلب المراجعة', `<textarea name="grievanceText" rows="3" placeholder="تُسجّل المطالبة بالتظلم هنا، إن وجدت..." class="${INPUT_CLS}">${esc(item.grievanceText || '')}</textarea>`)}
+                    ${field('تاريخ التظلم (اختياري)', `<input name="grievanceDate" type="date" value="${esc(item.grievanceDate || '')}" class="${INPUT_CLS}">`)}
+                    <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5 space-y-1.5">
+                        <label class="text-xs font-bold">إضافة مستند / صورة / محضر (اختياري)</label>
+                        <input type="file" accept="image/*,.pdf" onchange="hrHandleTempAttachPick(this)" class="text-xs">
+                        <div id="hrAttachPickStatus" class="text-[11px] font-bold text-emerald-700"></div>
+                    </div>
+                </div>`,
+                onSubmit: fd => {
+                    const now = new Date().toISOString();
+                    const actor = currentUser()?.name || (isSelf ? emp.name : 'مسؤول HR');
+                    const investigationNotes = String(fd.get('investigationNotes') || '').trim();
+                    const witnesses = String(fd.get('witnesses') || '').trim();
+                    const employeeResponse = String(fd.get('employeeResponse') || '').trim();
+                    const grievanceText = String(fd.get('grievanceText') || '').trim();
+                    const grievanceDate = String(fd.get('grievanceDate') || '').trim();
+                    const patch = {};
+                    const events = [];
+                    if (canManage && investigationNotes !== String(item.investigationNotes || '')) { patch.investigationNotes = investigationNotes; events.push('تحديث ملاحظات التحقيق'); }
+                    if (canManage && witnesses !== String(item.witnesses || '')) { patch.witnesses = witnesses; events.push('تحديث الشهود / الإفادات'); }
+                    if (employeeResponse !== String(item.employeeResponse || '')) {
+                        patch.employeeResponse = employeeResponse;
+                        patch.employeeResponseBy = actor;
+                        patch.employeeResponseAt = now;
+                        events.push('تسجيل / تحديث رد الموظف');
+                    }
+                    if (grievanceText !== String(item.grievanceText || '') || grievanceDate !== String(item.grievanceDate || '')) {
+                        patch.grievanceText = grievanceText;
+                        patch.grievanceDate = grievanceDate || (grievanceText ? todayISO() : '');
+                        if (grievanceText) {
+                            patch.grievanceStatus = 'pending';
+                            patch.grievanceSubmittedBy = actor;
+                            patch.grievanceSubmittedAt = now;
+                            patch.grievanceDecision = '';
+                            patch.grievanceResolvedBy = '';
+                            patch.grievanceResolvedAt = '';
+                        } else {
+                            patch.grievanceStatus = 'none';
+                            patch.grievanceSubmittedBy = '';
+                            patch.grievanceSubmittedAt = '';
+                            patch.grievanceDecision = '';
+                            patch.grievanceResolvedBy = '';
+                            patch.grievanceResolvedAt = '';
+                        }
+                        events.push(grievanceText ? 'تقديم / تحديث تظلم — بانتظار المراجعة' : 'تحديث بيانات التظلم');
+                    }
+                    if (_hrTempAttachDataUrl) {
+                        const attachments = Array.isArray(item.caseAttachments) ? [...item.caseAttachments] : [];
+                        attachments.push({ id: uid('ATT-'), name: _hrTempAttachName || 'مرفق جديد', dataUrl: _hrTempAttachDataUrl, uploadedAt: now, by: actor });
+                        patch.caseAttachments = attachments;
+                        events.push(`إضافة مرفق: ${_hrTempAttachName || 'مرفق جديد'}`);
+                    }
+                    if (!events.length) { toast('لم يتم إدخال أي تغييرات جديدة', 'info'); return false; }
+                    const caseHistory = Array.isArray(item.caseHistory) ? [...item.caseHistory] : [];
+                    events.forEach(action => caseHistory.push({ id: uid('DLOG-'), at: now, by: actor, byUid: fbUser?.uid || '', action }));
+                    patch.caseHistory = caseHistory;
+                    const updates = {};
+                    Object.entries(patch).forEach(([key, value]) => { updates[`hrEmployees/${empId}/awardsPenalties/${caseId}/${key}`] = value; });
+                    if (!rtdb) { toast('لا يوجد اتصال بقاعدة البيانات', 'error'); return false; }
+                    rtdb.ref().update(updates).then(() => {
+                        Object.assign(item, patch);
+                        _hrTempAttachDataUrl = ''; _hrTempAttachName = '';
+                        hrLogEmpHistory(empId, 'penalty', 'استكمال ملف جزاء', events.join(' · '), actor);
+                        hrRepaint();
+                        toast('تم حفظ الاستكمال في السجل الزمني للقضية ✓', 'success');
+                    }).catch(err => toast('تعذر حفظ الاستكمال: ' + (err?.message || ''), 'error'));
+                    return true;
+                }
+            });
+        }
+
+        function hrActionDisciplineCase(empId, caseId, action, note = '') {
+            const emp = hrEmployees.find(x => x.id === empId);
+            const item = emp?.awardsPenalties?.[caseId];
+            if (!emp || !item || item.kind !== 'penalty') return toast('ملف الجزاء غير موجود', 'error');
+            if (!hrCanViewEmployee(emp)) return toast('ليس لديك صلاحية الوصول لهذا الموظف', 'error');
+            const status = hrDisciplineCaseStatus(item);
+            const actor = currentUser()?.name || 'مسؤول HR';
+            const now = new Date().toISOString();
+            const actorUid = fbUser?.uid || '';
+            const patch = {};
+            let actionText = '';
+            let nextStatus = status;
+
+            if (action === 'mgr_approve') {
+                if (status !== 'pending_mgr' || !hrCanReviewDiscipline(emp, 'manager')) return toast('لا تملك صلاحية اعتماد المدير لهذه القضية', 'error');
+                nextStatus = 'pending_hr';
+                patch.managerApprovedBy = actor; patch.managerApprovedAt = now; patch.managerApprovedUid = actorUid;
+                patch.caseStatus = nextStatus;
+                actionText = 'اعتماد المدير المباشر وتحويل القضية إلى HR';
+            } else if (action === 'hr_approve') {
+                if (status !== 'pending_hr' || !hrCanReviewDiscipline(emp, 'hr')) return toast('لا تملك صلاحية اعتماد HR النهائي لهذه القضية', 'error');
+                nextStatus = 'approved';
+                patch.hrApprovedBy = actor; patch.hrApprovedAt = now; patch.hrApprovedUid = actorUid;
+                patch.caseStatus = nextStatus;
+                actionText = 'اعتماد HR النهائي للجزاء';
+            } else if (action === 'reject') {
+                const stage = status === 'pending_mgr' ? 'manager' : 'hr';
+                if (!['pending_mgr', 'pending_hr'].includes(status) || !hrCanReviewDiscipline(emp, stage)) return toast('لا تملك صلاحية رفض هذه القضية في مرحلتها الحالية', 'error');
+                nextStatus = 'rejected';
+                patch.caseStatus = nextStatus; patch.rejectedBy = actor; patch.rejectedAt = now; patch.rejectedUid = actorUid; patch.rejectionReason = String(note || '').trim();
+                actionText = 'رفض ملف الجزاء' + (patch.rejectionReason ? `: ${patch.rejectionReason}` : '');
+                if (item.postedToPayroll) actionText += ' — تنبيه: الخصم مرحّل ويحتاج مراجعة / حركة تصحيح';
+            } else if (action === 'grievance_accept' || action === 'grievance_reject') {
+                if (String(item.grievanceStatus || '') !== 'pending' || !hrCanReviewDiscipline(emp, 'hr')) return toast('لا يوجد تظلم معلق أو لا تملك صلاحية مراجعته', 'error');
+                const accepted = action === 'grievance_accept';
+                patch.grievanceStatus = accepted ? 'accepted' : 'rejected';
+                patch.grievanceDecision = String(note || '').trim();
+                patch.grievanceResolvedBy = actor; patch.grievanceResolvedAt = now; patch.grievanceResolvedUid = actorUid;
+                if (accepted) { nextStatus = 'appeal_accepted'; patch.caseStatus = nextStatus; }
+                actionText = accepted ? 'قبول تظلم الموظف — مراجعة قرار الجزاء' : 'رفض تظلم الموظف';
+                if (accepted && item.postedToPayroll) actionText += ' — تنبيه: الخصم مرحّل ويحتاج مراجعة / حركة تصحيح';
+            } else return toast('إجراء غير معروف', 'error');
+
+            patch.caseHistory = [...(Array.isArray(item.caseHistory) ? item.caseHistory : []), {
+                id: uid('DLOG-'), at: now, by: actor, byUid: actorUid, action: actionText, ...(note ? { note: String(note).trim() } : {})
+            }];
+            const updates = {};
+            Object.entries(patch).forEach(([key, value]) => { updates[`hrEmployees/${empId}/awardsPenalties/${caseId}/${key}`] = value; });
+            if (item.adminRecordId) updates[`hrEmployees/${empId}/records/${item.adminRecordId}/caseStatus`] = nextStatus;
+            if (!rtdb) return toast('لا يوجد اتصال بقاعدة البيانات', 'error');
+            rtdb.ref().update(updates).then(() => {
+                Object.assign(item, patch);
+                if (item.adminRecordId && emp.records?.[item.adminRecordId]) emp.records[item.adminRecordId].caseStatus = nextStatus;
+                hrLogEmpHistory(empId, action === 'reject' ? 'penalty' : (action.includes('grievance') ? 'data_edit' : 'penalty'), actionText, String(note || ''), actor);
+                hrRepaint();
+                toast(item.postedToPayroll && ['rejected', 'appeal_accepted'].includes(nextStatus)
+                    ? 'تم تحديث الحالة. تنبيه: الخصم مرحّل بالفعل؛ راجع حركة المرتب وسجل حركة تصحيح إذا لزم.'
+                    : (nextStatus === 'pending_hr' ? 'تم اعتماد المدير وتحويل القضية إلى HR ✓' : nextStatus === 'approved' ? 'تم اعتماد الجزاء نهائياً ✓' : nextStatus === 'rejected' ? 'تم رفض ملف الجزاء وتوثيق القرار' : 'تم تحديث التظلم وتوثيقه'), 'success');
+            }).catch(err => toast('تعذر تحديث الحالة: ' + (err?.message || ''), 'error'));
+        }
+
+        function hrRequestDisciplineAction(empId, caseId, action) {
+            const meta = {
+                mgr_approve: { title: 'اعتماد المدير المباشر', submit: 'اعتماد وتحويل إلى HR' },
+                hr_approve: { title: 'اعتماد HR النهائي', submit: 'اعتماد الجزاء نهائياً' },
+                reject: { title: 'رفض ملف الجزاء', submit: 'تسجيل الرفض' },
+                grievance_accept: { title: 'قبول تظلم الموظف', submit: 'قبول التظلم وتسجيل القرار' },
+                grievance_reject: { title: 'رفض تظلم الموظف', submit: 'رفض التظلم وتسجيل القرار' }
+            }[action];
+            if (!meta) return toast('إجراء غير معروف', 'error');
+            openModal({
+                title: meta.title,
+                size: 'sm',
+                submitText: meta.submit,
+                body: `<div class="space-y-2"><p class="text-xs text-slate-600">الملاحظة أو سبب القرار اختياري.</p>${field('ملاحظة / سبب القرار (اختياري)', `<textarea name="decisionNote" rows="3" class="${INPUT_CLS}"></textarea>`)}</div>`,
+                onSubmit: fd => { hrActionDisciplineCase(empId, caseId, action, String(fd.get('decisionNote') || '').trim()); return true; }
+            });
+        }
+
         function hrRewardsPageHtml(m) {
             const items = [];
-            hrEmployees.forEach(emp => {
+            hrEmployees.filter(emp => hrCanViewEmployee(emp)).forEach(emp => {
                 Object.values(emp.awardsPenalties || {}).forEach(x => { if (x) items.push({ emp, item: x }); });
             });
             items.sort((a, b) => String(b.item.date || '').localeCompare(String(a.item.date || '')));
@@ -26239,28 +26569,42 @@
             const list = items.filter(({ emp, item }) => {
                 if (!hrInDateRange(item.date)) return false;
                 if (hrRewardsFilter.kind !== 'all' && item.kind !== hrRewardsFilter.kind) return false;
-                if (q && !`${emp.name} ${item.label} ${item.reason} ${item.responsible}`.toLowerCase().includes(q)) return false;
+                if (hrRewardsFilter.caseStatus !== 'all' && (item.kind !== 'penalty' || hrDisciplineCaseStatus(item) !== hrRewardsFilter.caseStatus)) return false;
+                if (q && !`${emp.name} ${item.label} ${item.reason} ${item.responsible} ${item.investigationNotes || ''} ${item.witnesses || ''} ${item.employeeResponse || ''} ${item.grievanceText || ''}`.toLowerCase().includes(q)) return false;
                 return true;
             });
-            const totRw = r2(list.filter(x => x.item.kind === 'reward').reduce((s, x) => s + numOr0(x.item.amount), 0));
-            const totPn = r2(list.filter(x => x.item.kind === 'penalty').reduce((s, x) => s + numOr0(x.item.amount), 0));
+            const canFin = hrCanViewFinance();
+            const totRw = canFin ? r2(list.filter(x => x.item.kind === 'reward').reduce((s, x) => s + numOr0(x.item.amount), 0)) : 0;
+            const totPn = canFin ? r2(list.filter(x => x.item.kind === 'penalty').reduce((s, x) => s + numOr0(x.item.amount), 0)) : 0;
+            const pendingMgrCount = list.filter(x => x.item.kind === 'penalty' && hrDisciplineCaseStatus(x.item) === 'pending_mgr').length;
+            const pendingHrCount = list.filter(x => x.item.kind === 'penalty' && hrDisciplineCaseStatus(x.item) === 'pending_hr').length;
+            const pendingGrievanceCount = list.filter(x => x.item.kind === 'penalty' && x.item.grievanceStatus === 'pending').length;
             return `<div class="space-y-3.5">
                 <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="openHrRewardPenaltyModal('reward')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-trophy me-1"></i>+ تسجيل مكافأة</button>
-                        <button type="button" onclick="openHrRewardPenaltyModal('penalty')" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-gavel me-1"></i>+ تسجيل جزاء / إنذار</button>
+                        ${(hrCanMovements() || hrCanEmployees()) ? `<button type="button" onclick="openHrRewardPenaltyModal('reward')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-trophy me-1"></i>+ تسجيل مكافأة</button><button type="button" onclick="openHrRewardPenaltyModal('penalty')" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-gavel me-1"></i>+ تسجيل جزاء / إنذار</button>` : ''}
                     </div>
                     <div class="flex flex-wrap gap-2 text-xs font-black">
-                        <span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800">المكافآت: ${fmtMoney(totRw)}</span>
-                        <span class="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800">الجزاءات المالية: ${fmtMoney(totPn)}</span>
+                        ${pendingMgrCount ? `<span class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900">بانتظار المدير: ${pendingMgrCount}</span>` : ''}
+                        ${pendingHrCount ? `<span class="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-900">بانتظار HR: ${pendingHrCount}</span>` : ''}
+                        ${pendingGrievanceCount ? `<span class="px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-900">تظلمات معلقة: ${pendingGrievanceCount}</span>` : ''}
+                        ${canFin ? `<span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800">المكافآت: ${fmtMoney(totRw)}</span><span class="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800">الجزاءات المالية: ${fmtMoney(totPn)}</span>` : ''}
                     </div>
                 </div>
                 <div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <input type="search" data-hr-focus="rewardsSearch" value="${esc(hrRewardsFilter.q)}" oninput="hrRewardsFilter.q=this.value;uiDebounce('hrRwQ',hrRepaint,HR_SEARCH_DEBOUNCE_MS)" placeholder="بحث بالموظف أو السبب أو المسؤول..." class="${INPUT_CLS} sm:col-span-8 text-xs">
-                    <select onchange="hrRewardsFilter.kind=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-4 text-xs font-bold">
+                    <input type="search" data-hr-focus="rewardsSearch" value="${esc(hrRewardsFilter.q)}" oninput="hrRewardsFilter.q=this.value;uiDebounce('hrRwQ',hrRepaint,HR_SEARCH_DEBOUNCE_MS)" placeholder="بحث بالموظف أو السبب أو التحقيق أو التظلم..." class="${INPUT_CLS} sm:col-span-6 text-xs">
+                    <select onchange="hrRewardsFilter.kind=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold">
                         <option value="all" ${hrRewardsFilter.kind === 'all' ? 'selected' : ''}>الكل (مكافآت وجزاءات)</option>
                         <option value="reward" ${hrRewardsFilter.kind === 'reward' ? 'selected' : ''}>المكافآت فقط 🏆</option>
                         <option value="penalty" ${hrRewardsFilter.kind === 'penalty' ? 'selected' : ''}>الجزاءات والإنذارات فقط ⚠️</option>
+                    </select>
+                    <select onchange="hrRewardsFilter.caseStatus=this.value;hrRepaint()" class="${INPUT_CLS} sm:col-span-3 text-xs font-bold">
+                        <option value="all" ${hrRewardsFilter.caseStatus === 'all' ? 'selected' : ''}>كل حالات الجزاءات</option>
+                        <option value="pending_mgr" ${hrRewardsFilter.caseStatus === 'pending_mgr' ? 'selected' : ''}>بانتظار المدير</option>
+                        <option value="pending_hr" ${hrRewardsFilter.caseStatus === 'pending_hr' ? 'selected' : ''}>بانتظار HR</option>
+                        <option value="approved" ${hrRewardsFilter.caseStatus === 'approved' ? 'selected' : ''}>معتمد</option>
+                        <option value="rejected" ${hrRewardsFilter.caseStatus === 'rejected' ? 'selected' : ''}>مرفوض</option>
+                        <option value="appeal_accepted" ${hrRewardsFilter.caseStatus === 'appeal_accepted' ? 'selected' : ''}>تظلم مقبول</option>
                     </select>
                 </div>
                 ${!list.length ? '<div class="bg-white rounded-2xl border p-8 text-center text-xs text-slate-400">لا توجد مكافآت أو جزاءات مطابقة للفترة أو الفلتر</div>' : `
@@ -26273,10 +26617,16 @@
                             <th class="p-2.5 text-start">السبب والتفاصيل</th>
                             <th class="p-2.5 text-start whitespace-nowrap">المسؤول</th>
                             <th class="p-2.5 text-end whitespace-nowrap">القيمة</th>
-                            <th class="p-2.5 text-center">مرفق</th>
+                            <th class="p-2.5 text-center whitespace-nowrap">حالة الملف</th>
+                            <th class="p-2.5 text-center">مرفقات</th>
+                            <th class="p-2.5 text-center">التفاصيل</th>
                         </tr></thead>
                         <tbody class="divide-y divide-slate-200">${list.map(({ emp, item }) => {
                             const isRw = item.kind === 'reward';
+                            const caseMeta = !isRw ? hrDisciplineStatusMeta(item) : null;
+                            const empId = esc(emp.id), itemId = esc(item.id);
+                            const canFinEmp = hrCanViewFinance(emp);
+                            const attachmentCount = hrDisciplineAttachments(item).length;
                             return `<tr class="hover:bg-slate-50 even:bg-slate-50/40">
                                 <td class="p-2.5 font-mono text-[11px] whitespace-nowrap text-slate-600">${esc(item.date)}</td>
                                 <td class="p-2.5 whitespace-nowrap">
@@ -26284,10 +26634,12 @@
                                     <div class="text-[10px] text-slate-400">${esc(HR_CAT_META(emp.category).short)}</div>
                                 </td>
                                 <td class="p-2.5 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-black border ${isRw ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300'}">${esc(item.label)}</span></td>
-                                <td class="p-2.5 text-slate-700 max-w-xs">${esc(item.reason)}${item.postedToPayroll ? ' <span class="text-[10px] text-emerald-700 font-bold">(مرحل للراتب ✓)</span>' : ''}</td>
+                                <td class="p-2.5 text-slate-700 max-w-xs">${esc(item.reason || 'بدون وصف مسجل')}${canFinEmp && item.postedToPayroll ? ' <span class="text-[10px] text-emerald-700 font-bold">(مرحل للراتب ✓)</span>' : ''}${!isRw && item.grievanceText ? ' <span class="text-[10px] text-violet-700 font-bold">(تظلم مسجل)</span>' : ''}</td>
                                 <td class="p-2.5 text-[11px] text-slate-600 whitespace-nowrap">${esc(item.responsible || '—')}</td>
-                                <td class="p-2.5 text-end font-mono tabular-nums font-black whitespace-nowrap ${isRw ? 'text-emerald-700' : 'text-rose-700'}">${item.amount > 0 ? (isRw ? '+' : '-') + fmtMoney(item.amount) : '—'}</td>
-                                <td class="p-2.5 text-center">${item.attachment ? `<button type="button" onclick="openModal({title:'مرفق الإجراء',size:'md',submitText:'إغلاق',body:'<img src=\\'${item.attachment}\\' class=\\'max-h-[65vh] mx-auto rounded-xl border\\'>'})" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-800 text-[11px] font-bold cursor-pointer"><i class="fa-solid fa-paperclip"></i></button>` : '<span class="text-slate-300">—</span>'}</td>
+                                <td class="p-2.5 text-end font-mono tabular-nums font-black whitespace-nowrap ${isRw ? 'text-emerald-700' : 'text-rose-700'}">${!canFinEmp ? 'مخفي 🔒' : (item.amount > 0 ? (isRw ? '+' : '-') + fmtMoney(item.amount) : '—')}</td>
+                                <td class="p-2.5 text-center">${isRw ? '—' : `<span class="px-2 py-0.5 rounded-full border text-[10px] font-black ${caseMeta.cls}">${esc(caseMeta.label)}</span>`}</td>
+                                <td class="p-2.5 text-center">${attachmentCount ? `<button type="button" onclick="hrOpenDisciplineAttachment('${empId}','${itemId}',0)" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-800 text-[11px] font-bold cursor-pointer"><i class="fa-solid fa-paperclip me-1"></i>${attachmentCount}</button>` : '<span class="text-slate-300">—</span>'}</td>
+                                <td class="p-2.5 text-center">${isRw ? '—' : `<button type="button" onclick="hrOpenDisciplinaryCase('${empId}','${itemId}')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-black cursor-pointer"><i class="fa-solid fa-folder-open me-1"></i>ملف القضية</button>`}</td>
                             </tr>`;
                         }).join('')}</tbody>
                     </table>
@@ -26671,8 +27023,8 @@
         }
 
         function openHrEvalModal(presetEmpId = '') {
-            if (!hrCanEmployees() && !hrCanPayroll()) return toast('ليس لديك صلاحية تقييم الموظفين', 'error');
-            const active = hrEmployees.filter(e => hrIsEmpActive(e));
+            if (!hrCanEvaluateEmployees()) return toast('ليس لديك صلاحية تقييم الموظفين', 'error');
+            const active = hrEmployees.filter(e => hrIsEmpActive(e) && hrCanViewEmployee(e));
             if (!active.length) return toast('لا يوجد موظفون نشطون', 'info');
             const m = hrCurMonth();
             openModal({
@@ -26700,7 +27052,7 @@
                 onSubmit: fd => {
                     const empId = String(fd.get('empId') || '');
                     const emp = hrEmployees.find(x => x.id === empId);
-                    if (!emp) { toast('اختر الموظف أولاً', 'error'); return false; }
+                    if (!emp || !hrCanViewEmployee(emp)) { toast('اختر موظفاً داخل نطاق صلاحيتك', 'error'); return false; }
                     const scores = {};
                     let sum = 0;
                     HR_PERF_CRITERIA.forEach(c => {
@@ -26763,7 +27115,7 @@
             return `<div class="space-y-3.5">
                 <div class="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-2">
                     <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" onclick="openHrEvalModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-star me-1"></i>+ تقييم موظف جديد</button>
+                        ${hrCanEvaluateEmployees() ? `<button type="button" onclick="openHrEvalModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-black cursor-pointer shadow-sm"><i class="fa-solid fa-star me-1"></i>+ تقييم موظف جديد</button>` : ''}
                         <span class="px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-900 text-xs font-black">إجمالي التقييمات: ${evals.length} · المتوسط العام: ${avgPct}%</span>
                     </div>
                     <div class="flex flex-wrap gap-2">
