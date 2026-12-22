@@ -22970,28 +22970,264 @@
             });
         }
 
+        function hrEmpFullDetailText(value, fallback = 'غير مسجل') {
+            if (value === null || value === undefined) return fallback;
+            const text = String(value).trim();
+            return text || fallback;
+        }
+
+        function hrEmpFullRateSetting(value, effective, unit = 'money') {
+            const raw = Math.max(0, numOr0(value));
+            const actual = Math.max(0, numOr0(effective));
+            const format = n => unit === 'percent' ? `${fmtNumber(n, 2)}%` : fmtMoney(n);
+            return raw > 0
+                ? `${format(raw)} — قيمة مخصصة لهذا الموظف`
+                : `${format(raw)} — تلقائي، القيمة الفعلية: ${format(actual)}`;
+        }
+
+        function hrEmpFullDetailsSections(emp, canFin = hrCanViewFinance(emp)) {
+            const cat = HR_CAT_META(emp.category);
+            const status = hrEmpStatusMeta(emp.status);
+            const leave = hrEmpLeaveBalance(emp);
+            const annualLeaveDays = Math.max(0, numOr0(emp.annualLeaveBalance ?? 21));
+            const workDays = hrEmpWorkDays(emp);
+            const workHours = hrEmpWorkHours(emp);
+            const start = hrEmpShiftStart(emp);
+            const end = hrEmpShiftEnd(emp);
+            const shift = HR_SHIFTS[emp.shiftKey] || HR_SHIFTS.showroom || {};
+            const linkedUser = emp.linkedUid && typeof directoryUserById === 'function' ? directoryUserById(emp.linkedUid) : null;
+            const reps = Array.isArray(appData?.custReps) ? appData.custReps : [];
+            const linkedRep = emp.linkedRepId ? reps.find(rep => rep && rep.id === emp.linkedRepId) : null;
+            const hasVehicleData = !!(cat.hasVehicle || emp.vehicleInfo || emp.licenseNumber || emp.licenseType || emp.licenseExpiry || emp.assignedCarId || emp.driverRoute || numOr0(emp.tripRate) > 0);
+            const hasSalesData = !!(cat.hasSalesCalc || emp.linkedRepId || numOr0(emp.ceramicRate) > 0 || numOr0(emp.sanitaryPercent) > 0 || numOr0(emp.doorRate) > 0);
+            const hasNightData = !!(cat.hasNightShift || numOr0(emp.nightShiftRate) > 0);
+            const row = (label, value, opts = {}) => ({ label, value: String(value ?? 'غير مسجل'), ...opts });
+            const text = (value, fallback = 'غير مسجل') => hrEmpFullDetailText(value, fallback);
+            const sections = [
+                {
+                    title: 'البيانات الشخصية والتواصل والطوارئ',
+                    rows: [
+                        row('الاسم الرباعي', text(emp.name), { wide: true }),
+                        row('الرقم الوظيفي (ID)', text(emp.empCode), { mono: true, direction: 'ltr' }),
+                        row('كود جهاز البصمة', text(emp.biometricId), { mono: true, direction: 'ltr' }),
+                        row('الرقم القومي', text(emp.nationalId), { mono: true, direction: 'ltr' }),
+                        row('تاريخ الميلاد', text(emp.birthDate), { mono: true, direction: 'ltr' }),
+                        row('النوع', text(emp.gender)),
+                        row('الحالة الاجتماعية', text(emp.maritalStatus)),
+                        row('رقم الهاتف', text(emp.phone), { mono: true, direction: 'ltr' }),
+                        row('رقم واتساب', text(emp.whatsapp), { mono: true, direction: 'ltr' }),
+                        row('العنوان بالتفصيل', text(emp.address), { wide: true }),
+                        row('الصورة الشخصية', emp.photoData && String(emp.photoData).startsWith('data:image/') ? 'تم رفع صورة شخصية' : 'لا توجد صورة مرفوعة'),
+                        row('اسم شخص الطوارئ', text(emp.emergencyName)),
+                        row('صلة القرابة للطوارئ', text(emp.emergencyRelation)),
+                        row('هاتف الطوارئ', text(emp.emergencyPhone), { mono: true, direction: 'ltr' })
+                    ]
+                },
+                {
+                    title: 'البيانات الوظيفية والتعاقدية والاستحقاق السنوي',
+                    rows: [
+                        row('القسم', text(cat.label)),
+                        row('حالة الموظف', text(status.label)),
+                        row('المسمى الوظيفي', text(emp.jobTitle)),
+                        row('الإدارة', text(emp.division)),
+                        row('موقع العمل / الفرع', text(emp.department)),
+                        row('المدير المباشر', text(emp.directManager)),
+                        row('تاريخ التعيين', text(emp.hireDate), { mono: true, direction: 'ltr' }),
+                        row('نوع التعاقد', text(emp.contractType, 'دائم')),
+                        row('مدة العقد', emp.contractDurationMonths === null || emp.contractDurationMonths === undefined || emp.contractDurationMonths === '' ? 'غير مسجل' : `${Math.max(0, numOr0(emp.contractDurationMonths))} شهر`),
+                        row('تاريخ انتهاء العقد', text(emp.contractEndDate), { mono: true, direction: 'ltr' }),
+                        row('مستحق لإجازة سنوية', leave.eligible ? 'نعم' : 'لا'),
+                        row('عدد الأيام السنوية المسجل', `${annualLeaveDays} يوم${leave.eligible ? '' : ' (غير مفعّل لعدم الاستحقاق)'}`),
+                        row(`الإجازة السنوية المستخدمة لعام ${leave.year}`, `${numOr0(leave.used)} يوم`),
+                        row('الرصيد السنوي المتبقي حالياً', `${numOr0(leave.remaining)} يوم`),
+                        row('ملاحظات إدارية', text(emp.notes), { wide: true })
+                    ]
+                },
+                {
+                    title: 'نظام الدوام والراحة',
+                    rows: [
+                        row('نظام الوردية / الشيفت', `${text(shift.label, 'غير محدد')}${emp.shiftKey ? ` (${text(emp.shiftKey)})` : ''}`),
+                        row('وقت الحضور الرسمي', emp.shiftStart ? text(emp.shiftStart) : `افتراضي — ${text(start)}`, { mono: true, direction: 'ltr' }),
+                        row('وقت الانصراف الرسمي', emp.shiftEnd ? text(emp.shiftEnd) : `افتراضي — ${text(end)}`, { mono: true, direction: 'ltr' }),
+                        row('أيام العمل بالشهر', numOr0(emp.workDaysPerMonth) > 0 ? `${numOr0(emp.workDaysPerMonth)} يوم` : `تلقائي — ${workDays} يوم حسب إعدادات الدوام`),
+                        row('ساعات العمل باليوم', numOr0(emp.workHoursPerDay) > 0 ? `${numOr0(emp.workHoursPerDay)} ساعة` : `تلقائي — ${workHours} ساعة حسب إعدادات الدوام`),
+                        row('يوم الراحة الأسبوعية', text(emp.weeklyOffDay, 'بدون يوم ثابت'))
+                    ]
+                },
+                {
+                    title: 'الربط بحسابات النظام',
+                    rows: [
+                        row('حساب النظام المرتبط', emp.linkedUid
+                            ? `${text(linkedUser?.name, 'حساب مرتبط')}${linkedUser?.roleName ? ` · ${text(linkedUser.roleName)}` : ''} — المعرّف: ${text(emp.linkedUid)}`
+                            : 'غير مربوط بحساب نظام'),
+                        row('ملف مندوب المبيعات المرتبط', emp.linkedRepId
+                            ? `${text(linkedRep?.name, 'ملف مندوب مرتبط')}${linkedRep?.id ? ` — المعرّف: ${text(linkedRep.id)}` : ` — المعرّف: ${text(emp.linkedRepId)}`}`
+                            : 'غير مربوط بمندوب'),
+                        ...(canFin ? [row('رابط كشف الراتب للموبايل', emp.mobileSlipToken && emp.mobileSlipKey ? 'مفعّل — لم يتم عرض الرابط أو الرمز السري' : 'غير مفعّل')] : [])
+                    ]
+                }
+            ];
+
+            if (canFin) {
+                const manualDailyRate = Math.max(0, numOr0(emp.dailyRateOverride));
+                sections.push({
+                    title: 'الراتب والبدلات والأجر المحسوب',
+                    rows: [
+                        row('طريقة صرف الراتب', text(emp.payMethod, HR_PAY_METHODS[0] || 'غير مسجل')),
+                        row('الراتب الأساسي الثابت', fmtMoney(emp.baseSalary)),
+                        row('بدل الانتقال الشهري', fmtMoney(emp.allowTransport)),
+                        row('بدل السكن / الوجبات', fmtMoney(emp.allowHousing)),
+                        row('بدل طبيعة العمل / أخرى', fmtMoney(emp.allowNature)),
+                        row('إجمالي البدلات الثابتة', fmtMoney(hrFixedAllowances(emp))),
+                        row('أجر اليوم اليدوي (0 = تلقائي)', manualDailyRate > 0 ? `${fmtMoney(manualDailyRate)} — محدد يدوياً` : '0 — يُحسب تلقائياً من الراتب الأساسي وأيام العمل'),
+                        row('أجر اليوم المحسوب', `${fmtMoney(hrDailyRate(emp))} / يوم`),
+                        row('أجر الساعة المحسوب', `${fmtMoney(hrHourRate(emp))} / ساعة`)
+                    ]
+                });
+                if (hasSalesData) {
+                    sections.push({
+                        title: 'إعدادات حوافز المبيعات حسب القسم',
+                        rows: [
+                            row('حافز متر السيراميك', hrEmpFullRateSetting(emp.ceramicRate, hrEmpCeramicRate(emp))),
+                            row('نسبة الأدوات الصحية', hrEmpFullRateSetting(emp.sanitaryPercent, hrEmpSanitaryPct(emp), 'percent')),
+                            row('حافز الباب الواحد', hrEmpFullRateSetting(emp.doorRate, hrEmpDoorRate(emp)))
+                        ]
+                    });
+                }
+                if (hasNightData) {
+                    sections.push({
+                        title: 'إعدادات السهرات والعمل في يوم الراحة',
+                        rows: [row('سعر السهرة / عمل يوم الإجازة', hrEmpFullRateSetting(emp.nightShiftRate, hrEmpNightRate(emp)))]
+                    });
+                }
+                if (hasVehicleData && (cat.hasVehicle || numOr0(emp.tripRate) > 0)) {
+                    sections.push({
+                        title: 'بدل النقلات للسائق',
+                        rows: [row('بدل النقلة / الرحلة', hrEmpFullRateSetting(emp.tripRate, hrEmpTripRate(emp)))]
+                    });
+                }
+            }
+
+            if (hasVehicleData) {
+                const carLabel = emp.assignedCarId && typeof hrFleetCarLabel === 'function' ? hrFleetCarLabel(emp.assignedCarId) : 'غير مربوط بسيارة من الأسطول';
+                sections.push({
+                    title: 'بيانات السيارة والرخصة ومسار العمل',
+                    rows: [
+                        row('بيانات السيارة / الرخصة الإضافية', text(emp.vehicleInfo)),
+                        row('رقم رخصة القيادة', text(emp.licenseNumber), { mono: true, direction: 'ltr' }),
+                        row('نوع رخصة القيادة', text(emp.licenseType)),
+                        row('تاريخ انتهاء الرخصة', text(emp.licenseExpiry), { mono: true, direction: 'ltr' }),
+                        row('السيارة المخصصة من أسطول النظام', emp.assignedCarId ? `${text(carLabel)} — المعرّف: ${text(emp.assignedCarId)}` : carLabel, { wide: true }),
+                        row('خط السير / طبيعة العمل', text(emp.driverRoute), { wide: true })
+                    ]
+                });
+            }
+
+            return sections;
+        }
+
+        function hrEmpFullDetailsHtml(sections) {
+            return sections.map(section => `<section class="hr-full-section bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5">
+                <h4 class="font-black text-sm text-slate-800 border-b border-slate-100 pb-2">${esc(section.title)}</h4>
+                <div class="hr-full-grid grid grid-cols-1 sm:grid-cols-2 gap-2">${section.rows.map(item => `<div class="hr-full-item ${item.wide ? 'hr-full-wide sm:col-span-2' : ''} rounded-xl border border-slate-200 bg-slate-50 p-2 min-w-0">
+                    <span class="hr-full-label block text-[10px] text-slate-500 font-bold mb-0.5">${esc(item.label)}</span>
+                    <div dir="${item.direction || 'auto'}" class="hr-full-value text-xs font-bold text-slate-900 break-words whitespace-pre-wrap ${item.mono ? 'font-mono' : ''}">${esc(item.value)}</div>
+                </div>`).join('')}</div>
+            </section>`).join('');
+        }
+
+        function hrEmpFullPhotoHtml(emp, printMode = false) {
+            const photo = String(emp?.photoData || '');
+            if (photo.startsWith('data:image/')) {
+                return `<img src="${esc(photo)}" alt="${esc(emp.name || 'صورة الموظف')}" class="${printMode ? 'hr-full-photo hr-full-photo-print' : 'w-20 h-20 rounded-2xl object-cover border-2 border-white shadow shrink-0'}">`;
+            }
+            if (printMode) return '<div class="hr-full-photo hr-full-photo-empty">بدون صورة</div>';
+            const initial = esc((String(emp?.name || 'م').trim())[0] || 'م');
+            return `<div class="w-20 h-20 rounded-2xl bg-gradient-to-br from-brand-600 to-slate-800 text-white flex items-center justify-center text-2xl font-black shadow shrink-0">${initial}</div>`;
+        }
+
+        function hrOpenFullEmpDetails(empId) {
+            const emp = hrEmployees.find(x => x.id === empId);
+            if (!emp) return toast('لم يتم العثور على الموظف المطلوب', 'error');
+            if (!hrCanViewEmployee(emp)) return toast('⛔ ليس لديك صلاحية عرض ملف هذا الموظف', 'error');
+            const canFin = hrCanViewFinance(emp);
+            const sections = hrEmpFullDetailsSections(emp, canFin);
+            const cat = HR_CAT_META(emp.category);
+            const st = hrEmpStatusMeta(emp.status);
+            const eid = esc(emp.id);
+            openModal({
+                title: `كل بيانات الموظف — ${esc(emp.name)}`,
+                size: 'xl',
+                body: `<div class="space-y-3.5">
+                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-3 min-w-0">${hrEmpFullPhotoHtml(emp)}<div class="min-w-0">
+                            <h4 class="font-black text-base text-slate-900">${esc(emp.name)}</h4>
+                            <div class="text-xs text-slate-600 mt-1">${esc(cat.label)} · ${esc(st.label)} · كود الموظف: <span class="font-mono">${esc(emp.empCode || '—')}</span></div>
+                        </div></div>
+                        <button type="button" onclick="hrPrintEmpProfile('${eid}')" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة البيانات الكاملة</button>
+                    </div>
+                    ${!canFin ? '<div class="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-bold text-amber-900"><i class="fa-solid fa-lock me-1"></i>تم إخفاء بيانات الراتب والحوافز المالية حسب صلاحيات حسابك.</div>' : ''}
+                    ${hrEmpFullDetailsHtml(sections)}
+                </div>`
+            });
+        }
+
         function hrPrintEmpProfile(empId) {
             const emp = hrEmployees.find(x => x.id === empId);
             if (!emp) return;
+            if (!hrCanViewEmployee(emp)) return toast('⛔ ليس لديك صلاحية طباعة ملف هذا الموظف', 'error');
+            const canFin = hrCanViewFinance(emp);
             const cat = HR_CAT_META(emp.category);
-            const recs = Object.values(emp.records || {}).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-            const html = `<style>@page{size:A4 portrait;margin:12mm}table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}th{background:#f1f5f9}</style>
-                <div style="border:2px solid #0f172a;border-radius:10px;padding:14px">
-                    <h2 style="margin:0 0 4px">الملف الوظيفي والإداري للموظف — ${esc(emp.name)}</h2>
-                    <div style="font-size:12px;color:#475569;margin-bottom:12px">${esc(appData?.settings?.systemName || '')} · الكود: ${esc(emp.empCode)} · كود البصمة: ${esc(emp.biometricId || '—')} · القسم: ${esc(cat.label)}</div>
-                    <table style="margin-bottom:14px">
-                        <tr><th>المسمى الوظيفي</th><td>${esc(emp.jobTitle || '—')}</td><th>تاريخ التعيين</th><td>${esc(emp.hireDate || '—')}</td></tr>
-                        <tr><th>التليفون</th><td>${esc(emp.phone || '—')}</td><th>الرقم القومي</th><td>${esc(emp.nationalId || '—')}</td></tr>
-                        <tr><th>الراتب الأساسي</th><td><b>${fmtMoney(emp.baseSalary)}</b></td><th>البدلات الثابتة</th><td>${fmtMoney(hrFixedAllowances(emp))}</td></tr>
-                        <tr><th>نظام العمل</th><td>${hrEmpWorkDays(emp)} يوم/شهر × ${hrEmpWorkHours(emp)} ساعات/يوم</td><th>مواعيد الشيفت</th><td>${esc(hrEmpShiftStart(emp))} — ${esc(hrEmpShiftEnd(emp))} (إجازة: ${esc(emp.weeklyOffDay || '—')})</td></tr>
-                        <tr><th>أجر اليوم / الساعة</th><td>${fmtMoney(hrDailyRate(emp))} / يوم · ${fmtMoney(hrHourRate(emp))} / ساعة</td><th>الفرع / العنوان</th><td>${esc(emp.department || '—')} ${emp.address ? '· ' + esc(emp.address) : ''}</td></tr>
-                        ${cat.hasVehicle ? `<tr><th>بيانات السيارة والرخصة</th><td colspan="3">${esc(emp.vehicleInfo || '—')}</td></tr>` : ''}
-                    </table>
-                    <h3 style="margin:0 0 6px;font-size:13px">سجل الإجراءات الإدارية والإنذارات والإجازات والعُهد (${recs.length})</h3>
-                    ${recs.length ? `<table><thead><tr><th>التاريخ</th><th>النوع</th><th>العنوان</th><th>التفاصيل والقرار</th><th>المسجل</th></tr></thead><tbody>${recs.map(r => `<tr>
-                        <td>${esc(r.date)}</td><td>${esc(HR_EMP_REC_TYPES[r.type]?.short || r.type)}</td><td><b>${esc(r.title)}</b>${r.metaVal ? ' (' + esc(r.metaVal) + ')' : ''}</td><td>${esc(r.details || '—')}${r.type === 'custody' ? (r.returned ? ' [تم الاسترجاع ✓]' : ' [في عهدة الموظف]') : ''}</td><td>${esc(r.by || '—')}</td>
-                    </tr>`).join('')}</tbody></table>` : '<p style="font-size:11px;color:#64748b">لا توجد إجراءات إدارية مسجلة في الملف حتى الآن.</p>'}
-                </div>`;
+            const st = hrEmpStatusMeta(emp.status);
+            const sections = hrEmpFullDetailsSections(emp, canFin);
+            const allRecs = Object.values(emp.records || {}).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+            const recs = canFin ? allRecs : allRecs.filter(r => r && r.type !== 'promotion');
+            const recRows = recs.map(r => `<tr>
+                <td>${esc(r.date || '—')}</td><td>${esc(HR_EMP_REC_TYPES[r.type]?.short || r.type || '—')}</td>
+                <td><b>${esc(r.title || '—')}</b>${r.metaVal ? ` (${esc(r.metaVal)})` : ''}</td>
+                <td>${esc(r.details || '—')}${r.type === 'custody' ? (r.returned ? ' [تم الاسترجاع]' : ' [في عهدة الموظف]') : ''}</td>
+                <td>${esc(r.by || '—')}</td>
+            </tr>`).join('');
+            const systemName = String(appData?.settings?.systemName || '').trim();
+            const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بيانات الموظف — ${esc(emp.name)}</title>
+                <style>
+                    @page{size:A4 portrait;margin:10mm}
+                    *{box-sizing:border-box}
+                    html,body{margin:0;padding:0;background:#fff;color:#0f172a;font-family:Tahoma,Arial,sans-serif;font-size:10pt;line-height:1.5}
+                    .hr-full-print{max-width:190mm;margin:0 auto}
+                    .hr-full-header{display:flex;align-items:center;gap:5mm;border:1.5px solid #334155;border-radius:3mm;padding:4mm;margin-bottom:4mm}
+                    .hr-full-photo{width:24mm;height:24mm;flex:0 0 24mm;border:1px solid #cbd5e1;border-radius:3mm;object-fit:cover}
+                    .hr-full-photo-empty{display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#64748b;font-size:8pt;font-weight:bold}
+                    .hr-full-header h1{font-size:16pt;line-height:1.3;margin:0 0 1mm}
+                    .hr-full-header-meta{font-size:9pt;color:#475569}
+                    .hr-full-section{border:1px solid #cbd5e1;border-radius:2.5mm;padding:3mm;margin:0 0 3mm;break-inside:avoid;page-break-inside:avoid}
+                    .hr-full-section h2{font-size:11pt;margin:0 0 2mm;padding-bottom:1.5mm;border-bottom:1px solid #e2e8f0}
+                    .hr-full-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2mm}
+                    .hr-full-item{min-width:0;border:1px solid #e2e8f0;border-radius:2mm;background:#f8fafc;padding:2mm 2.5mm;overflow-wrap:anywhere;break-inside:avoid;page-break-inside:avoid}
+                    .hr-full-wide{grid-column:1/-1}
+                    .hr-full-label{display:block;font-size:8pt;color:#64748b;font-weight:bold;margin-bottom:0.5mm}
+                    .hr-full-value{font-size:9pt;color:#0f172a;font-weight:bold;white-space:pre-wrap;overflow-wrap:anywhere}
+                    .hr-full-note{border:1px solid #fcd34d;background:#fffbeb;color:#78350f;border-radius:2mm;padding:2mm 3mm;margin:0 0 3mm;font-size:8.5pt}
+                    .hr-full-actions table{width:100%;border-collapse:collapse;font-size:8.5pt}
+                    .hr-full-actions th,.hr-full-actions td{border:1px solid #cbd5e1;padding:1.8mm 2mm;text-align:right;vertical-align:top}
+                    .hr-full-actions th{background:#f1f5f9;font-weight:bold}
+                    .hr-full-actions thead{display:table-header-group}
+                    .hr-full-actions tr{break-inside:avoid;page-break-inside:avoid}
+                    .hr-full-footer{margin-top:3mm;padding-top:2mm;border-top:1px solid #e2e8f0;color:#64748b;font-size:8pt;text-align:center}
+                </style></head><body><main class="hr-full-print">
+                    <header class="hr-full-header">${hrEmpFullPhotoHtml(emp, true)}<div>
+                        <h1>الملف الكامل للموظف — ${esc(emp.name)}</h1>
+                        <div class="hr-full-header-meta">${esc(systemName || 'ملف موظف')} · ${esc(cat.label)} · ${esc(st.label)} · الكود: ${esc(emp.empCode || '—')}</div>
+                    </div></header>
+                    ${!canFin ? '<div class="hr-full-note">البيانات المالية محجوبة في هذا التقرير وفق صلاحيات حسابك.</div>' : ''}
+                    ${!canFin && allRecs.some(r => r && r.type === 'promotion') ? '<div class="hr-full-note">تم حجب قرارات الترقية أو تعديل الراتب من سجل الإجراءات لعدم توفر صلاحية البيانات المالية.</div>' : ''}
+                    ${hrEmpFullDetailsHtml(sections).replaceAll('<h4 ', '<h2 ').replaceAll('</h4>', '</h2>')}
+                    <section class="hr-full-section hr-full-actions">
+                        <h2>سجل الإجراءات الإدارية والعُهد والإجازات (${recs.length})</h2>
+                        ${recs.length ? `<table><thead><tr><th>التاريخ</th><th>النوع</th><th>العنوان</th><th>التفاصيل والقرار</th><th>المسجل</th></tr></thead><tbody>${recRows}</tbody></table>` : '<p>لا توجد إجراءات إدارية مسجلة في الملف حتى الآن.</p>'}
+                    </section>
+                    <footer class="hr-full-footer">تم إنشاء التقرير بتاريخ ${esc(todayISO())}${systemName ? ` · ${esc(systemName)}` : ''}</footer>
+                </main></body></html>`;
             printHtml(html);
         }
 
@@ -23438,7 +23674,8 @@
                         ${hrCanEmployees() ? `<button type="button" onclick="openHrEmployeeModal('${eid}')" class="px-3 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-pen me-1"></i>تعديل الملف</button>` : ''}
                         ${hrCanEmployees() ? `<button type="button" onclick="openHrTransferEmpModal('${eid}')" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-right-left me-1"></i>نقل/مدير</button>` : ''}
                         ${emp.category === 'driver' ? `<button type="button" onclick="openHrDriverProfileModal('${eid}')" class="px-3 py-1.5 rounded-xl bg-amber-800 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-truck-fast me-1"></i>رخصة/سيارة</button>` : ''}
-                        <button type="button" onclick="hrPrintEmpProfile('${eid}')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة الملف</button>
+                        <button type="button" onclick="hrOpenFullEmpDetails('${eid}')" class="px-3 py-1.5 rounded-xl bg-sky-700 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-list-check me-1"></i>عرض كل البيانات</button>
+                        <button type="button" onclick="hrPrintEmpProfile('${eid}')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-print me-1"></i>طباعة الملف الكامل</button>
                         ${canFin ? `<button type="button" onclick="hrPrintPayslip('${eid}','${esc(m)}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-black cursor-pointer"><i class="fa-solid fa-file-invoice-dollar me-1"></i>مفردات المرتب</button>` : ''}
                         <button type="button" onclick="hrTab='employees';hrRepaint()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black cursor-pointer">← الموظفين</button>
                     </div>
