@@ -27203,27 +27203,64 @@
             return `<nav aria-label="مسار الهيكل التنظيمي" class="flex flex-wrap items-center gap-2 text-xs">${crumbs.join('')}</nav>`;
         }
 
-        function hrOrgToggleNode(nodeId) {
+        function hrOrgToggleNode(nodeId, event) {
+            if (event) {
+                event.preventDefault?.();
+                event.stopPropagation?.();
+            }
             if (!(hrOrgExpandedNodeIds instanceof Set)) hrOrgExpandedNodeIds = new Set();
-            if (hrOrgExpandedNodeIds.has(nodeId)) hrOrgExpandedNodeIds.delete(nodeId);
-            else hrOrgExpandedNodeIds.add(nodeId);
-            hrRepaint();
+            const opening = !hrOrgExpandedNodeIds.has(nodeId);
+            const button = event?.currentTarget || null;
+            const card = button?.closest?.('[data-org-node-id]') || null;
+            const branch = card?.querySelector?.('[data-org-branch]') || null;
+            if (opening) {
+                hrOrgExpandedNodeIds.add(nodeId);
+                if (branch && branch.dataset.loaded !== '1') {
+                    const nodes = hrOrgGetNodes();
+                    const node = nodes.find(item => item.id === nodeId);
+                    if (node) {
+                        const ancestors = new Set(hrOrgAncestors(nodeId, nodes).map(item => item.id));
+                        const query = String(hrOrgFilterQ || '').trim().toLocaleLowerCase('ar');
+                        branch.innerHTML = hrOrgTreeBranchHtml(node, nodes, query, ancestors);
+                    }
+                    branch.dataset.loaded = '1';
+                }
+                branch?.classList.remove('hidden');
+                button?.setAttribute('aria-expanded', 'true');
+            } else {
+                hrOrgExpandedNodeIds.delete(nodeId);
+                branch?.classList.add('hidden');
+                button?.setAttribute('aria-expanded', 'false');
+            }
+            const icon = button?.querySelector?.('[data-org-toggle-icon]');
+            if (icon) icon.className = `fa-solid ${opening ? 'fa-chevron-up' : 'fa-chevron-down'} ms-1 shrink-0 text-sm text-brand-700`;
+            if (!button) hrRepaint();
+        }
+
+        function hrOrgTreeBranchHtml(node, nodes, query = '', ancestors = new Set()) {
+            const branch = new Set(ancestors);
+            branch.add(node.id);
+            const ownMatch = !!query && `${node.name} ${node.type} ${node.managerName}`.toLocaleLowerCase('ar').includes(query);
+            const children = hrOrgChildNodes(node.id, nodes).filter(child => !query || ownMatch || hrOrgNodeMatches(child, query, nodes));
+            const directEmployees = hrOrgEmployeePool().filter(employee => employee.orgUnitId === node.id);
+            const visibleEmployees = !query || ownMatch ? directEmployees : directEmployees.filter(employee => hrOrgEmployeeMatches(employee, query));
+            const childHtml = children.map(child => hrOrgTreeNodeHtml(child, nodes, query, branch)).join('');
+            const staffHtml = visibleEmployees.length ? `<section class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5"><div class="mb-2 flex flex-wrap items-center justify-between gap-2"><div class="text-[11px] font-black text-emerald-950"><i class="fa-solid fa-users me-1"></i>موظفو ${esc(node.name)} (${visibleEmployees.length})</div><button type="button" onclick="hrOrgNavigate('${esc(node.id)}')" class="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[10px] font-black text-emerald-800">عرض القائمة المنظمة كاملة</button></div><div class="max-h-48 space-y-1 overflow-y-auto">${visibleEmployees.map(employee => `<div class="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-white bg-white/90 px-2.5 py-1.5"><div class="min-w-0"><button type="button" onclick="hrOpenEmpProfile('${esc(employee.id)}')" class="max-w-full truncate text-start text-[11px] font-black text-brand-800 hover:underline">${esc(employee.name || '—')}</button><span class="ms-1 text-[9px] text-slate-500">${esc(employee.jobTitle || HR_CAT_META(employee.category).label)} · ${esc(employee.empCode || 'بدون كود')}</span></div>${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('${esc(employee.id)}')" class="rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[9px] font-black text-sky-800">نقل</button>` : ''}</div>`).join('')}</div></section>` : '';
+            const emptyHtml = !children.length && !visibleEmployees.length ? '<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-center text-[10px] text-slate-500">لا توجد وحدات تابعة أو أسماء موظفين مطابقة هنا.</div>' : '';
+            return `<div class="me-4 space-y-2 border-r-2 border-sky-200 py-2 pe-3 ps-2 sm:me-6 sm:pe-4">${childHtml}${staffHtml}${emptyHtml}</div>`;
         }
 
         function hrOrgTreeNodeHtml(node, nodes, query = '', ancestors = new Set()) {
             if (!node || ancestors.has(node.id)) return '';
-            const branch = new Set(ancestors);
-            branch.add(node.id);
-            const ownMatch = !query || `${node.name} ${node.type} ${node.managerName}`.toLocaleLowerCase('ar').includes(query);
-            const children = hrOrgChildNodes(node.id, nodes).filter(child => !query || ownMatch || hrOrgNodeMatches(child, query, nodes));
+            const branchPath = new Set(ancestors);
+            branchPath.add(node.id);
             const directEmployees = hrOrgEmployeePool().filter(employee => employee.orgUnitId === node.id);
-            const visibleEmployees = !query || ownMatch ? directEmployees : directEmployees.filter(employee => hrOrgEmployeeMatches(employee, query));
-            const expanded = query ? (ownMatch || children.length > 0 || visibleEmployees.length > 0) : hrOrgExpandedNodeIds.has(node.id);
+            const childCount = hrOrgChildNodes(node.id, nodes).length;
+            const expanded = hrOrgExpandedNodeIds instanceof Set && hrOrgExpandedNodeIds.has(node.id);
             const canEdit = hrCanEmployees() || hrCanSettings();
             const icon = node.type === 'إدارة عامة' ? 'fa-building-columns' : node.type === 'إدارة' ? 'fa-building' : node.type === 'قسم' ? 'fa-layer-group' : 'fa-sitemap';
-            const staffHtml = visibleEmployees.length ? `<section class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5"><div class="mb-2 flex flex-wrap items-center justify-between gap-2"><div class="text-[11px] font-black text-emerald-950"><i class="fa-solid fa-users me-1"></i>موظفو ${esc(node.name)} (${query ? visibleEmployees.length : directEmployees.length})</div><button type="button" onclick="hrOrgNavigate('${esc(node.id)}')" class="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[10px] font-black text-emerald-800">عرض القائمة المنظمة كاملة</button></div><div class="max-h-48 space-y-1 overflow-y-auto">${visibleEmployees.map(employee => `<div class="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-white bg-white/90 px-2.5 py-1.5"><div class="min-w-0"><button type="button" onclick="hrOpenEmpProfile('${esc(employee.id)}')" class="max-w-full truncate text-start text-[11px] font-black text-brand-800 hover:underline">${esc(employee.name || '—')}</button><span class="ms-1 text-[9px] text-slate-500">${esc(employee.jobTitle || HR_CAT_META(employee.category).label)} · ${esc(employee.empCode || 'بدون كود')}</span></div>${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('${esc(employee.id)}')" class="rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[9px] font-black text-sky-800">نقل</button>` : ''}</div>`).join('')}</div></section>` : (expanded && !children.length ? `<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-center text-[10px] text-slate-500">لا توجد أسماء موظفين مسندة إلى هذه الوحدة حتى الآن.</div>` : '');
-            const childHtml = expanded ? children.map(child => hrOrgTreeNodeHtml(child, nodes, query, branch)).join('') : '';
-            return `<article class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div class="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3"><button type="button" aria-expanded="${expanded}" onclick="hrOrgToggleNode('${esc(node.id)}')" class="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-start hover:bg-sky-50"><span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-700 to-indigo-900 text-white"><i class="fa-solid ${icon}"></i></span><span class="min-w-0 flex-1"><span class="flex flex-wrap items-center gap-2"><span class="rounded-full bg-brand-50 px-2 py-0.5 text-[9px] font-black text-brand-800">${esc(node.type)}</span><b class="text-sm font-black text-slate-900">${esc(node.name)}</b></span><span class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500"><span>المسؤول: <b class="text-slate-700">${esc(node.managerName || 'لم يحدد')}</b></span><span>${hrOrgChildNodes(node.id, nodes).length} أقسام تابعة</span><span>${directEmployees.length} موظف مباشر</span></span></span><i class="fa-solid ${expanded ? 'fa-chevron-up' : 'fa-chevron-down'} ms-1 shrink-0 text-sm text-brand-700"></i></button><div class="flex flex-wrap gap-1.5">${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('', '${esc(node.id)}')" class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-black text-emerald-800"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف</button>` : ''}<button type="button" onclick="hrOrgNavigate('${esc(node.id)}')" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-slate-700"><i class="fa-solid fa-arrow-up-right-from-square me-1"></i>تفاصيل</button>${canEdit ? `<button type="button" onclick="openHrOrgNodeModal('', '${esc(node.id)}')" class="rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-sky-800"><i class="fa-solid fa-plus me-1"></i>تابع</button>` : ''}<button type="button" onclick="hrOrgPrintNode('${esc(node.id)}')" class="rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-violet-800"><i class="fa-solid fa-print"></i></button></div></div>${expanded ? `<div class="me-4 space-y-2 border-r-2 border-sky-200 py-2 pe-3 ps-2 sm:me-6 sm:pe-4">${childHtml}${staffHtml}</div>` : ''}</article>`;
+            const branchHtml = expanded ? hrOrgTreeBranchHtml(node, nodes, query, branchPath) : '';
+            return `<article data-org-node-id="${esc(node.id)}" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div class="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3"><button type="button" data-org-toggle onclick="hrOrgToggleNode('${esc(node.id)}', event)" aria-expanded="${expanded}" class="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 text-start hover:bg-sky-50"><span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-700 to-indigo-900 text-white"><i class="fa-solid ${icon}"></i></span><span class="min-w-0 flex-1"><span class="flex flex-wrap items-center gap-2"><span class="rounded-full bg-brand-50 px-2 py-0.5 text-[9px] font-black text-brand-800">${esc(node.type)}</span><b class="text-sm font-black text-slate-900">${esc(node.name)}</b></span><span class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500"><span>المسؤول: <b class="text-slate-700">${esc(node.managerName || 'لم يحدد')}</b></span><span>${childCount} أقسام تابعة</span><span>${directEmployees.length} موظف مباشر</span></span></span><i data-org-toggle-icon class="fa-solid ${expanded ? 'fa-chevron-up' : 'fa-chevron-down'} ms-1 shrink-0 text-sm text-brand-700"></i></button><div class="flex flex-wrap gap-1.5">${hrCanEmployees() ? `<button type="button" onclick="openHrOrgMoveEmployeeModal('', '${esc(node.id)}')" class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-black text-emerald-800"><i class="fa-solid fa-user-plus me-1"></i>إضافة موظف</button>` : ''}<button type="button" onclick="hrOrgNavigate('${esc(node.id)}')" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-slate-700"><i class="fa-solid fa-arrow-up-right-from-square me-1"></i>تفاصيل</button>${canEdit ? `<button type="button" onclick="openHrOrgNodeModal('', '${esc(node.id)}')" class="rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-sky-800"><i class="fa-solid fa-plus me-1"></i>تابع</button>` : ''}<button type="button" onclick="hrOrgPrintNode('${esc(node.id)}')" class="rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 text-[10px] font-black text-violet-800"><i class="fa-solid fa-print"></i></button></div></div><div data-org-branch="${esc(node.id)}" data-loaded="${expanded ? '1' : '0'}" class="${expanded ? '' : 'hidden'}">${branchHtml}</div></article>`;
         }
 
         function hrOrgUnitCardHtml(node, nodes) {
