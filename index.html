@@ -14680,6 +14680,131 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return meta.code === 'A' ? { ...meta, label: 'عميل جديد' } : meta;
         }
 
+        const QUEUE_KIOSK_MEASURE_ROOMS = Object.freeze([
+            { key: 'salon', label: 'صالة' }, { key: 'kitchen', label: 'مطبخ' }, { key: 'bathroom', label: 'حمام' },
+            { key: 'roof', label: 'سطح' }, { key: 'pool', label: 'حمام سباحة' }, { key: 'entrance', label: 'مدخل' },
+            { key: 'stairs', label: 'سلم' }, { key: 'room', label: 'غرفة' }, { key: 'other', label: 'أخرى' }
+        ]);
+        const QUEUE_KIOSK_MEASURE_TYPES = Object.freeze([
+            { key: 'ceramic', label: 'سيراميك' }, { key: 'porcelain', label: 'بورسلين' },
+            { key: 'sanitary', label: 'صحي' }, { key: 'doors', label: 'أبواب' }
+        ]);
+
+        function queueKioskMeasurementNewDraft() {
+            return {
+                roomType: 'salon', roomName: '', materialType: 'ceramic', model: '',
+                length: '', width: '', directArea: '', tileWidth: '60', tileLength: '60', wastePercent: '10', quantity: '',
+                colors: [{ name: 'فاتح', percent: '50', price: '' }, { name: 'غامق', percent: '50', price: '' }], note: ''
+            };
+        }
+
+        function queueKioskMeasurementNewState() {
+            return { current: queueKioskMeasurementNewDraft(), items: [], preview: false, quoteNo: '', printed: false };
+        }
+
+        function queueKioskMeasurementNumber(value) {
+            let raw = String(value == null ? '' : value).trim();
+            if (!raw) return 0;
+            raw = raw.replace(/[٠-٩]/g, ch => String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)))
+                .replace(/[۰-۹]/g, ch => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)))
+                .replace(/[٬,]/g, '').replace(/٫/g, '.');
+            const number = Number(raw);
+            return Number.isFinite(number) ? number : NaN;
+        }
+
+        function queueKioskMeasurementCalculate(draft, allowMissingPrices = false) {
+            if (!draft || !QUEUE_KIOSK_MEASURE_TYPES.some(type => type.key === draft.materialType)) throw new Error('اختر نوع الخامة أولاً.');
+            const material = QUEUE_KIOSK_MEASURE_TYPES.find(type => type.key === draft.materialType);
+            const room = QUEUE_KIOSK_MEASURE_ROOMS.find(type => type.key === draft.roomType);
+            const isTile = ['ceramic', 'porcelain'].includes(draft.materialType);
+            const rawColors = Array.isArray(draft.colors) ? draft.colors : [];
+            if (!rawColors.length || rawColors.length > 4) throw new Error('اختر لونًا واحدًا على الأقل، وبحد أقصى 4 ألوان.');
+            const colors = rawColors.map((color, index) => {
+                const name = String(color && color.name || '').trim();
+                const percent = queueKioskMeasurementNumber(color && color.percent);
+                const rawPrice = color && color.price != null ? String(color.price).trim() : '';
+                const price = rawPrice ? queueKioskMeasurementNumber(rawPrice) : 0;
+                if (!name) throw new Error(`اكتب اسم اللون رقم ${index + 1}.`);
+                if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw new Error(`راجع نسبة اللون «${name}».`);
+                if ((!rawPrice && percent > 0 && !allowMissingPrices) || !Number.isFinite(price) || price < 0) throw new Error(`اكتب سعرًا صحيحًا للون «${name}».`);
+                return { name, percent, unitPrice: price };
+            });
+            const percentTotal = colors.reduce((sum, color) => sum + color.percent, 0);
+            if (Math.abs(percentTotal - 100) > 0.01) throw new Error(`مجموع نسب الألوان لازم يساوي 100% (الحالي ${fmtNumber(percentTotal, 2)}%).`);
+
+            const roomName = String(draft.roomName || '').trim();
+            const roomLabel = roomName || (room && room.label) || 'مساحة';
+            const model = String(draft.model || '').trim();
+            const note = String(draft.note || '').trim();
+            let baseArea = 0, wastePercent = 0, requiredArea = 0, tileArea = 0, tileWidthCm = 0, tileLengthCm = 0;
+            let totalQuantity = 0, purchasedArea = 0;
+            let computedColors = [];
+
+            if (isTile) {
+                const length = queueKioskMeasurementNumber(draft.length);
+                const width = queueKioskMeasurementNumber(draft.width);
+                const directArea = queueKioskMeasurementNumber(draft.directArea);
+                if (!Number.isFinite(length) || !Number.isFinite(width) || !Number.isFinite(directArea) || length < 0 || width < 0 || directArea < 0) throw new Error('راجع أبعاد المساحة.');
+                if (length > 0 && width > 0) baseArea = length * width;
+                else if (length === 0 && width === 0 && directArea > 0) baseArea = directArea;
+                else throw new Error('أدخل الطول والعرض بالمتر معًا، أو اكتب المساحة مباشرة.');
+                tileWidthCm = queueKioskMeasurementNumber(draft.tileWidth);
+                tileLengthCm = queueKioskMeasurementNumber(draft.tileLength);
+                if (!Number.isFinite(tileWidthCm) || !Number.isFinite(tileLengthCm) || tileWidthCm <= 0 || tileLengthCm <= 0) throw new Error('أدخل مقاس البلاطة بالسنتيمتر بشكل صحيح.');
+                wastePercent = String(draft.wastePercent == null ? '' : draft.wastePercent).trim() === '' ? 10 : queueKioskMeasurementNumber(draft.wastePercent);
+                if (!Number.isFinite(wastePercent) || wastePercent < 0 || wastePercent > 30) throw new Error('نسبة الهالك تكون من 0% إلى 30%.');
+                tileArea = tileWidthCm * tileLengthCm / 10000;
+                requiredArea = baseArea * (1 + wastePercent / 100);
+                computedColors = colors.map(color => {
+                    const targetArea = requiredArea * color.percent / 100;
+                    const tileCount = targetArea > 0 ? Math.ceil(targetArea / tileArea - 1e-10) : 0;
+                    const colorPurchasedArea = tileCount * tileArea;
+                    return { ...color, targetArea, tileCount, quantity: tileCount, purchasedArea: colorPurchasedArea, amount: colorPurchasedArea * color.unitPrice };
+                });
+                totalQuantity = computedColors.reduce((sum, color) => sum + color.tileCount, 0);
+                purchasedArea = computedColors.reduce((sum, color) => sum + color.purchasedArea, 0);
+            } else {
+                const quantity = queueKioskMeasurementNumber(draft.quantity);
+                if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(quantity)) throw new Error('أدخل عدد القطع كرقم صحيح أكبر من صفر.');
+                const allocations = colors.map((color, index) => {
+                    const exact = quantity * color.percent / 100;
+                    const count = Math.floor(exact);
+                    return { index, exact, count, remainder: exact - count };
+                });
+                let remaining = quantity - allocations.reduce((sum, item) => sum + item.count, 0);
+                allocations.slice().sort((a, b) => b.remainder - a.remainder || a.index - b.index).forEach(item => {
+                    if (remaining > 0) { allocations[item.index].count++; remaining--; }
+                });
+                computedColors = colors.map((color, index) => {
+                    const count = allocations[index].count;
+                    return { ...color, quantity: count, tileCount: 0, purchasedArea: 0, amount: count * color.unitPrice };
+                });
+                totalQuantity = quantity;
+            }
+
+            const total = computedColors.reduce((sum, color) => sum + color.amount, 0);
+            return {
+                id: `measure-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                roomType: String(draft.roomType || 'other'), roomLabel, materialType: draft.materialType, materialLabel: material.label,
+                model, note, isTile, length: queueKioskMeasurementNumber(draft.length), width: queueKioskMeasurementNumber(draft.width),
+                directArea: queueKioskMeasurementNumber(draft.directArea), baseArea, wastePercent, requiredArea, tileWidthCm, tileLengthCm,
+                tileArea, itemQuantity: isTile ? 0 : totalQuantity, totalQuantity, purchasedArea, colors: computedColors, total
+            };
+        }
+
+        function queueKioskMeasurementTotals(items) {
+            const rows = Array.isArray(items) ? items : [];
+            return rows.reduce((totals, item) => {
+                totals.baseArea += Number(item.baseArea) || 0;
+                totals.requiredArea += Number(item.requiredArea) || 0;
+                totals.purchasedArea += Number(item.purchasedArea) || 0;
+                totals.tilePieces += item.isTile ? Number(item.totalQuantity) || 0 : 0;
+                totals.unitPieces += item.isTile ? 0 : Number(item.totalQuantity) || 0;
+                totals.total += Number(item.total) || 0;
+                return totals;
+            }, { baseArea: 0, requiredArea: 0, purchasedArea: 0, tilePieces: 0, unitPieces: 0, total: 0 });
+        }
+
         function customerQueueTicketNo(ticket) {
             const raw = String(ticket && (ticket.ticketNo || ticket.number) || '').trim();
             return /^\d+$/.test(raw) ? raw.padStart(3, '0') : raw;
@@ -14723,7 +14848,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return compact ? `≈ ${minutes} د · ${ahead} قبلك` : `وقت انتظار تقريبي: نحو ${minutes} دقيقة (أمامك ${ahead} دور)`;
         }
 
-        let queueKioskState = { step: 'identity', flow: '', phone: '', name: '', queueService: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
+        let queueKioskState = { step: 'identity', flow: '', phone: '', name: '', queueService: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, measurement: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
         let queueKioskPrivacyTimer = null;
         let queueKioskIdleTimer = null;
         let queueKioskIdleRotateTimer = null;
@@ -16413,6 +16538,93 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 .cq-other-service-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; width:min(900px,100%); margin:0 auto; }
                 .cq-secondary-card { min-height:148px; flex-direction:row; align-items:center; padding:20px 24px; }
                 .cq-secondary-card .cq-service-main { flex:1; min-width:0; }
+                .cq-measurement-panel { width:min(1380px,100%) !important; max-width:1380px !important; }
+                .cq-measure-layout { display:grid; gap:15px; text-align:right; }
+                .cq-measure-section { padding:clamp(14px,2vw,22px); border:1px solid rgba(212,175,55,.34); border-radius:20px; background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(252,251,247,.94) 58%,rgba(249,243,231,.86)); box-shadow:0 10px 26px rgba(140,109,13,.07),inset 0 1px 0 #fff; }
+                .cq-measure-section-head { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+                .cq-measure-step { width:42px; height:42px; flex:0 0 42px; display:grid; place-items:center; border-radius:14px; color:#fff; background:linear-gradient(135deg,#D4AF37,#8C6D0D); font-size:13px; font-weight:950; box-shadow:0 5px 12px rgba(140,109,13,.18); }
+                .cq-measure-section-head h3 { margin:0; color:#292315; font-size:clamp(16px,1.7vw,21px); font-weight:950; }
+                .cq-measure-section-head p { margin:3px 0 0; color:#786d56; font-size:11px; font-weight:700; }
+                .cq-measure-customer { max-width:520px; margin-bottom:14px; }
+                .cq-measure-field-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; align-items:end; }
+                .cq-measure-field { min-width:0; gap:6px; }
+                .cq-measure-field > span { color:#6d5a20; font-size:11px; font-weight:900; }
+                .cq-measure-field .cq-input { min-height:46px; border-radius:12px; font-size:13px; }
+                .cq-measure-field textarea.cq-input { min-height:66px; }
+                .cq-measure-tile-size-grid { grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:12px; }
+                .cq-measure-unit-grid { grid-template-columns:minmax(170px,260px) minmax(0,1fr); }
+                .cq-measure-tip { min-height:46px; display:flex; align-items:center; gap:9px; padding:10px 13px; border:1px solid rgba(212,175,55,.25); border-radius:12px; color:#76601A; background:rgba(212,175,55,.09); font-size:10px; font-weight:750; line-height:1.65; }
+                .cq-measure-tip i { flex:0 0 auto; color:#8C6D0D; font-size:15px; }
+                .cq-measure-preset { max-width:420px; margin-bottom:13px; }
+                .cq-measure-colors { display:grid; gap:9px; }
+                .cq-measure-color-row { display:grid; grid-template-columns:minmax(130px,1.1fr) minmax(90px,.65fr) minmax(150px,1fr) 36px; gap:10px; align-items:end; padding:12px; border:1px solid rgba(212,175,55,.22); border-radius:16px; background:rgba(255,255,255,.78); }
+                .cq-measure-remove-color { width:36px; height:42px; border:1px solid #efc9c3; border-radius:11px; color:#a43a2f; background:#fff5f3; cursor:pointer; }
+                .cq-measure-add-color { margin-top:10px; min-height:40px; padding:8px 13px; font-size:11px; }
+                .cq-measure-add-color:disabled { opacity:.55; cursor:not-allowed; }
+                .cq-measure-live-summary { margin-top:12px; }
+                .cq-measure-live-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+                .cq-measure-live-cell { padding:11px; border:1px solid rgba(212,175,55,.30); border-radius:13px; background:#fffdf8; }
+                .cq-measure-live-cell small { display:block; color:#796b4a; font-size:9px; font-weight:800; }
+                .cq-measure-live-cell strong { display:block; margin-top:4px; color:#6c5410; font-size:15px; font-weight:950; }
+                .cq-measure-live-total { background:linear-gradient(135deg,#fbf4df,#fff); }
+                .cq-measure-live-total strong { color:#8C6D0D; font-size:17px; }
+                .cq-measure-live-empty,.cq-measure-empty { display:flex; align-items:center; gap:9px; padding:12px 14px; border:1px dashed rgba(184,146,18,.38); border-radius:13px; color:#796b4a; background:#fffdf7; font-size:11px; font-weight:750; }
+                .cq-measure-live-empty i { color:#8C6D0D; }
+                .cq-measure-live-empty.is-warning { border-style:solid; color:#8a4a15; background:#fff7eb; }
+                .cq-measure-note { margin-top:12px; }
+                .cq-measure-item-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+                .cq-measure-item-card { min-width:0; padding:13px; border:1px solid rgba(212,175,55,.28); border-radius:15px; background:rgba(255,255,255,.82); }
+                .cq-measure-item-top { display:flex; align-items:center; gap:9px; }
+                .cq-measure-item-index { width:30px; height:30px; flex:0 0 30px; display:grid; place-items:center; border-radius:10px; color:#8C6D0D; background:rgba(212,175,55,.15); font-size:11px; font-weight:950; }
+                .cq-measure-item-title { flex:1; min-width:0; }
+                .cq-measure-item-title strong,.cq-measure-item-title small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+                .cq-measure-item-title strong { color:#282316; font-size:13px; font-weight:950; }
+                .cq-measure-item-title small { margin-top:3px; color:#7a705b; font-size:9px; font-weight:700; }
+                .cq-measure-item-total { color:#8C6D0D; font-size:13px; font-weight:950; white-space:nowrap; }
+                .cq-measure-item-meta { margin-top:9px; color:#61563f; font-size:10px; font-weight:750; line-height:1.6; }
+                .cq-measure-color-summary { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
+                .cq-measure-color-summary span { padding:4px 7px; border-radius:999px; color:#765e19; background:#fbf4df; font-size:9px; font-weight:800; }
+                .cq-measure-item-note { margin:7px 0 0; color:#776b53; font-size:10px; }
+                .cq-measure-item-actions { display:flex; justify-content:flex-end; gap:7px; margin-top:9px; }
+                .cq-measure-item-actions .cq-btn { min-height:34px; padding:6px 10px; font-size:10px; }
+                .cq-measure-delete-btn { color:#9b3b2d; border:1px solid #efc9c3; background:#fff5f3; }
+                .cq-measure-action-row { flex-wrap:wrap; margin-top:12px; }
+                .cq-measure-action-row .cq-btn,.cq-measure-quote-actions .cq-btn { min-height:44px; }
+                .cq-measure-quote { display:grid; gap:13px; text-align:right; }
+                .cq-measure-quote-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:12px; border-bottom:2px solid rgba(212,175,55,.40); }
+                .cq-measure-quote-header h2 { margin:5px 0 0; color:#292315; font-size:clamp(21px,2.2vw,30px); font-weight:1000; }
+                .cq-measure-quote-header p { margin:4px 0 0; color:#776b53; font-size:10px; }
+                .cq-measure-quote-brand { display:flex; align-items:center; gap:9px; color:#71580e; font-size:12px; font-weight:950; }
+                .cq-measure-quote-brand img { width:52px; height:52px; object-fit:contain; }
+                .cq-measure-quote-customer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:11px 13px; border:1px solid rgba(212,175,55,.25); border-radius:12px; color:#675a3a; background:#fffdf7; font-size:10px; }
+                .cq-measure-quote-customer b { color:#282316; }
+                .cq-measure-quote-rooms { display:grid; gap:10px; }
+                .cq-measure-quote-room { overflow:hidden; border:1px solid rgba(212,175,55,.30); border-radius:15px; background:#fff; }
+                .cq-measure-quote-room-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 13px; background:linear-gradient(90deg,#fbf5e5,#fffdf8); }
+                .cq-measure-quote-room-head span { color:#8C6D0D; font-size:9px; font-weight:850; }
+                .cq-measure-quote-room-head h3 { margin:2px 0; color:#2a251a; font-size:14px; font-weight:950; }
+                .cq-measure-quote-room-head p { margin:0; color:#766b55; font-size:9px; }
+                .cq-measure-quote-room-head > b { color:#8C6D0D; font-size:14px; white-space:nowrap; }
+                .cq-measure-quote-spec { padding:8px 13px; color:#71664f; font-size:9px; font-weight:750; }
+                .cq-measure-quote-colors { display:grid; border-top:1px solid #eee6d2; }
+                .cq-measure-quote-color { display:grid; grid-template-columns:minmax(90px,1.2fr) minmax(100px,1fr) minmax(95px,1fr) minmax(80px,.8fr); gap:8px; align-items:center; padding:8px 13px; border-bottom:1px solid #f1eadb; font-size:9px; }
+                .cq-measure-quote-color:last-child { border-bottom:0; }
+                .cq-measure-quote-color > span:first-child b,.cq-measure-quote-color > span:first-child small { display:block; }
+                .cq-measure-quote-color small { margin-top:2px; color:#84795f; font-size:8px; }
+                .cq-measure-quote-color strong { color:#76590d; text-align:left; white-space:nowrap; }
+                .cq-measure-quote-total-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+                .cq-measure-quote-total-grid > div { padding:11px; border:1px solid rgba(212,175,55,.28); border-radius:13px; background:#fffdf7; }
+                .cq-measure-quote-total-grid small { display:block; color:#796b4a; font-size:9px; font-weight:800; }
+                .cq-measure-quote-total-grid strong { display:block; margin-top:4px; color:#594b27; font-size:13px; font-weight:950; }
+                .cq-measure-quote-total-grid .is-grand-total { border:0; background:linear-gradient(135deg,#D4AF37,#8C6D0D); }
+                .cq-measure-quote-total-grid .is-grand-total small,.cq-measure-quote-total-grid .is-grand-total strong { color:#fff; }
+                .cq-measure-quote-disclaimer { margin:0; padding:10px 12px; border-right:4px solid #D4AF37; border-radius:8px; color:#6c5b27; background:#fbf5e5; font-size:9px; line-height:1.7; }
+                .cq-measure-quote-actions { flex-wrap:wrap; }
+                .cq-measure-finish-btn { border:1px solid rgba(212,175,55,.38); color:#765e19; background:#fffdf7; }
+                .cq-measure-print-first { display:inline-flex; align-items:center; gap:7px; padding:9px 12px; border-radius:12px; color:#705915; background:#fbf4df; font-size:10px; font-weight:800; }
+                @media (max-width:960px) { .cq-measure-field-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cq-measure-live-grid,.cq-measure-quote-total-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+                @media (max-width:760px) { .cq-measure-item-list { grid-template-columns:1fr; } .cq-measure-quote-color { grid-template-columns:repeat(2,minmax(0,1fr)); } .cq-measure-quote-color strong { text-align:right; } }
+                @media (max-width:540px) { .cq-measure-field-grid,.cq-measure-tile-size-grid,.cq-measure-unit-grid,.cq-measure-color-row,.cq-measure-live-grid,.cq-measure-quote-total-grid { grid-template-columns:1fr; } .cq-measure-quote-header { align-items:flex-start; flex-direction:column; } .cq-measure-quote-customer { flex-direction:column; } .cq-measure-step { width:36px; height:36px; flex-basis:36px; } }
                 .cq-ticket-service, .cq-ticket-wait { margin-top:12px; padding:12px 14px; border-radius:13px; text-align:center; }
                 .cq-ticket-service { color:#164e63; background:#ecfeff; border:1px solid #a5f3fc; }
                 .cq-ticket-service small, .cq-ticket-wait small { display:block; font-size:10px; font-weight:850; opacity:.78; }
@@ -16777,6 +16989,331 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return `<div id="queueKioskNotice" class="cq-result-note ${cls}" role="status"><i class="fa-solid fa-circle-info me-1"></i> ${esc(queueKioskState.notice)}</div>`;
         }
 
+        function queueKioskMeasurementColorFieldsHtml(draft) {
+            const isTile = ['ceramic', 'porcelain'].includes(draft.materialType);
+            const priceLabel = isTile ? 'سعر المتر المربع' : 'سعر القطعة';
+            return draft.colors.map((color, index) => `<div class="cq-measure-color-row">
+                <label class="cq-field cq-measure-field"><span>اسم اللون ${index + 1}</span><input class="cq-input" type="text" maxlength="32" value="${esc(color.name)}" oninput="queueKioskMeasurementColorDraft(${index},'name',this.value)" placeholder="مثال: فاتح"></label>
+                <label class="cq-field cq-measure-field"><span>النسبة %</span><input class="cq-input" type="number" min="0" max="100" step="0.1" inputmode="decimal" value="${esc(color.percent)}" oninput="queueKioskMeasurementColorDraft(${index},'percent',this.value)"></label>
+                <label class="cq-field cq-measure-field"><span>${priceLabel} · ${isTile ? 'جنيه/م²' : 'جنيه/قطعة'}</span><input class="cq-input" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(color.price)}" oninput="queueKioskMeasurementColorDraft(${index},'price',this.value)" placeholder="0.00"></label>
+                ${draft.colors.length > 1 ? `<button type="button" class="cq-measure-remove-color" onclick="queueKioskMeasurementRemoveColor(${index})" aria-label="حذف اللون ${index + 1}"><i class="fa-solid fa-xmark"></i></button>` : ''}
+            </div>`).join('');
+        }
+
+        function queueKioskMeasurementLiveSummaryHtml(draft) {
+            const isTile = ['ceramic', 'porcelain'].includes(draft.materialType);
+            if (isTile && !((queueKioskMeasurementNumber(draft.length) > 0 && queueKioskMeasurementNumber(draft.width) > 0) || queueKioskMeasurementNumber(draft.directArea) > 0)) {
+                return '<div class="cq-measure-live-empty"><i class="fa-solid fa-ruler-combined"></i><span>أدخل أبعاد المكان لتظهر المساحة والكمية والسعر هنا.</span></div>';
+            }
+            if (!isTile && !(queueKioskMeasurementNumber(draft.quantity) > 0)) {
+                return '<div class="cq-measure-live-empty"><i class="fa-solid fa-boxes-stacked"></i><span>أدخل عدد القطع لتظهر الكمية والسعر هنا.</span></div>';
+            }
+            try {
+                const result = queueKioskMeasurementCalculate(draft, true);
+                const pricesReady = draft.colors.every(color => Number(color.percent) <= 0 || String(color.price || '').trim() !== '');
+                return `<div class="cq-measure-live-grid">
+                    ${result.isTile ? `<div class="cq-measure-live-cell"><small>صافي المساحة</small><strong>${fmtNumber(result.baseArea, 2)} م²</strong></div><div class="cq-measure-live-cell"><small>المطلوب مع الهالك ${fmtNumber(result.wastePercent, 1)}%</small><strong>${fmtNumber(result.requiredArea, 2)} م²</strong></div><div class="cq-measure-live-cell"><small>عدد البلاط التقريبي</small><strong>${fmtNumber(result.totalQuantity)} بلاطة</strong></div>` : `<div class="cq-measure-live-cell"><small>إجمالي القطع</small><strong>${fmtNumber(result.totalQuantity)} قطعة</strong></div>`}
+                    <div class="cq-measure-live-cell cq-measure-live-total"><small>الإجمالي التقديري</small><strong>${pricesReady ? fmtMoney(result.total) : 'أدخل أسعار الألوان'}</strong></div>
+                </div>`;
+            } catch (error) {
+                return `<div class="cq-measure-live-empty is-warning"><i class="fa-solid fa-circle-exclamation"></i><span>${esc(error && error.message || 'راجع القيم المدخلة.')}</span></div>`;
+            }
+        }
+
+        function queueKioskMeasurementItemsHtml(items) {
+            if (!items.length) return '<div class="cq-measure-empty">لم تُضف أماكن بعد. ابدأ بأول مساحة لحسابها.</div>';
+            return `<div class="cq-measure-item-list">${items.map((item, index) => `<article class="cq-measure-item-card">
+                <div class="cq-measure-item-top"><span class="cq-measure-item-index">${index + 1}</span><div class="cq-measure-item-title"><strong>${esc(item.roomLabel)}</strong><small>${esc(item.materialLabel)}${item.model ? ` · ${esc(item.model)}` : ''}</small></div><b class="cq-measure-item-total">${fmtMoney(item.total)}</b></div>
+                <div class="cq-measure-item-meta">${item.isTile ? `المساحة ${fmtNumber(item.baseArea, 2)} م² · مع الهالك ${fmtNumber(item.requiredArea, 2)} م² · ${fmtNumber(item.totalQuantity)} بلاطة (${fmtNumber(item.tileWidthCm)}×${fmtNumber(item.tileLengthCm)} سم)` : `${fmtNumber(item.totalQuantity)} قطعة`}</div>
+                <div class="cq-measure-color-summary">${item.colors.map(color => `<span>${esc(color.name)} ${fmtNumber(color.percent, 1)}% · ${item.isTile ? `${fmtNumber(color.tileCount)} بلاطة` : `${fmtNumber(color.quantity)} قطعة`}</span>`).join('')}</div>
+                ${item.note ? `<p class="cq-measure-item-note">${esc(item.note)}</p>` : ''}
+                <div class="cq-measure-item-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskMeasurementEditItem(${index})"><i class="fa-solid fa-pen"></i> تعديل</button><button type="button" class="cq-btn cq-measure-delete-btn" onclick="queueKioskMeasurementRemoveItem(${index})"><i class="fa-solid fa-trash"></i> حذف</button></div>
+            </article>`).join('')}</div>`;
+        }
+
+        function queueKioskMeasurementQuoteHtml(measurement) {
+            const totals = queueKioskMeasurementTotals(measurement.items);
+            const colorRows = measurement.items.map((item, index) => `<section class="cq-measure-quote-room">
+                <div class="cq-measure-quote-room-head"><div><span>المكان ${index + 1}</span><h3>${esc(item.roomLabel)}</h3><p>${esc(item.materialLabel)}${item.model ? ` · ${esc(item.model)}` : ''}</p></div><b>${fmtMoney(item.total)}</b></div>
+                <div class="cq-measure-quote-spec">${item.isTile ? `المساحة الصافية ${fmtNumber(item.baseArea, 2)} م² · الهالك ${fmtNumber(item.wastePercent, 1)}% · مساحة الشراء ${fmtNumber(item.purchasedArea, 2)} م² · مقاس البلاطة ${fmtNumber(item.tileWidthCm)} × ${fmtNumber(item.tileLengthCm)} سم` : `الكمية ${fmtNumber(item.totalQuantity)} قطعة`}</div>
+                <div class="cq-measure-quote-colors">${item.colors.map(color => `<div class="cq-measure-quote-color"><span><b>${esc(color.name)}</b><small>${fmtNumber(color.percent, 1)}% من المكان</small></span><span>${item.isTile ? `${fmtNumber(color.tileCount)} بلاطة · ${fmtNumber(color.purchasedArea, 2)} م²` : `${fmtNumber(color.quantity)} قطعة`}</span><span>${fmtMoney(color.unitPrice)} / ${item.isTile ? 'م²' : 'قطعة'}</span><strong>${fmtMoney(color.amount)}</strong></div>`).join('')}</div>
+                ${item.note ? `<p class="cq-measure-item-note">ملاحظة: ${esc(item.note)}</p>` : ''}
+            </section>`).join('');
+            return `<div class="cq-measure-quote">${queueKioskNoticeHtml()}
+                <header class="cq-measure-quote-header"><div><span class="cq-kicker"><i class="fa-solid fa-file-invoice-dollar"></i> حصر كميات وأسعار</span><h2>مقايسة تقديرية</h2><p>رقم المقايسة: <bdi dir="ltr">${esc(measurement.quoteNo || '—')}</bdi></p></div><div class="cq-measure-quote-brand"><img src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><strong>الرحمة للسيراميك والبورسلين</strong></div></header>
+                <div class="cq-measure-quote-customer"><span>العميل: <b>${esc(queueKioskState.name || 'زائر كريم')}</b></span><span>رقم التواصل: <bdi dir="ltr">${esc(queueKioskMaskedPhone(queueKioskState.phone))}</bdi></span><span>التاريخ: <b>${esc(new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()))}</b></span></div>
+                <div class="cq-measure-quote-rooms">${colorRows}</div>
+                <div class="cq-measure-quote-total-grid"><div><small>المساحة الصافية</small><strong>${fmtNumber(totals.baseArea, 2)} م²</strong></div><div><small>المساحة بعد الهالك</small><strong>${fmtNumber(totals.requiredArea, 2)} م²</strong></div><div><small>البلاط / القطع</small><strong>${fmtNumber(totals.tilePieces)} بلاطة · ${fmtNumber(totals.unitPieces)} قطعة</strong></div><div class="is-grand-total"><small>الإجمالي التقديري</small><strong>${fmtMoney(totals.total)}</strong></div></div>
+                <p class="cq-measure-quote-disclaimer">هذه مقايسة تقديرية حسب المقاسات والأسعار المدخلة، وليست فاتورة بيع نهائية. يُراجع المقاس والتوافر والسعر مع موظف المعرض قبل الشراء.</p>
+                <div class="cq-actions cq-measure-quote-actions"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskMeasurementPrint()"><i class="fa-solid fa-print"></i> ${measurement.printed ? 'إعادة طباعة المقايسة' : 'طباعة المقايسة'}</button><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskMeasurementEditQuote()"><i class="fa-solid fa-pen"></i> تعديل الحساب</button>${measurement.printed ? `<button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskMeasurementBookQueue()"><i class="fa-solid fa-ticket"></i> حجز دور للقسم C</button><button type="button" class="cq-btn cq-measure-finish-btn" onclick="queueKioskMeasurementFinish()"><i class="fa-solid fa-check"></i> إنهاء</button>` : '<span class="cq-measure-print-first"><i class="fa-solid fa-circle-info"></i> اطبع المقايسة أولًا، ثم اختر حجز الدور أو إنهاء.</span>'}</div>
+            </div>`;
+        }
+
+        function queueKioskMeasurementFormHtml(state) {
+            const measurement = state.measurement || queueKioskMeasurementNewState();
+            if (measurement.preview) return queueKioskMeasurementQuoteHtml(measurement);
+            const draft = measurement.current;
+            const isTile = ['ceramic', 'porcelain'].includes(draft.materialType);
+            const roomOptions = QUEUE_KIOSK_MEASURE_ROOMS.map(room => `<option value="${room.key}" ${draft.roomType === room.key ? 'selected' : ''}>${room.label}</option>`).join('');
+            const typeOptions = QUEUE_KIOSK_MEASURE_TYPES.map(type => `<option value="${type.key}" ${draft.materialType === type.key ? 'selected' : ''}>${type.label}</option>`).join('');
+            let presets = '';
+            if (draft.colors.length === 1) presets = '<option value="100">لون واحد · 100%</option>';
+            else if (draft.colors.length === 2) presets = '<option value="50,50">50% / 50%</option><option value="30,70">30% / 70%</option><option value="70,30">70% / 30%</option>';
+            else if (draft.colors.length === 3) presets = '<option value="34,33,33">34% / 33% / 33%</option>';
+            else presets = '<option value="25,25,25,25">25% لكل لون</option>';
+            const savedItems = queueKioskMeasurementItemsHtml(measurement.items);
+            return `<div class="cq-measure-layout">
+                <section class="cq-measure-section">
+                    <div class="cq-measure-section-head"><span class="cq-measure-step">01</span><div><h3>بيانات المكان والخامة</h3><p>اختر المساحة ونوع المنتج، ثم أدخل المقاس والسعر.</p></div></div>
+                    <label class="cq-field cq-measure-customer"><span>اسم العميل <small class="cq-optional-tag">اختياري</small></span><input class="cq-input" type="text" maxlength="80" value="${esc(state.name)}" oninput="queueKioskDraft('name',this.value)" placeholder="اكتب الاسم إن رغبت"></label>
+                    <div class="cq-measure-field-grid">
+                        <label class="cq-field cq-measure-field"><span>المكان</span><select class="cq-input" onchange="queueKioskMeasurementDraft('roomType',this.value)">${roomOptions}</select></label>
+                        <label class="cq-field cq-measure-field"><span>اسم/تفصيل المكان <small class="cq-optional-tag">اختياري</small></span><input class="cq-input" type="text" maxlength="50" value="${esc(draft.roomName)}" oninput="queueKioskMeasurementDraft('roomName',this.value)" placeholder="مثال: حمام الضيوف"></label>
+                        <label class="cq-field cq-measure-field"><span>نوع المنتج</span><select class="cq-input" onchange="queueKioskMeasurementMaterialChange(this.value)">${typeOptions}</select></label>
+                        <label class="cq-field cq-measure-field"><span>الموديل / الاسم التجاري <small class="cq-optional-tag">اختياري</small></span><input class="cq-input" type="text" maxlength="70" value="${esc(draft.model)}" oninput="queueKioskMeasurementDraft('model',this.value)" placeholder="اسم الموديل أو اللون"></label>
+                    </div>
+                    ${isTile ? `<div class="cq-measure-field-grid cq-measure-tile-grid">
+                        <label class="cq-field cq-measure-field"><span>طول المكان (متر)</span><input class="cq-input" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(draft.length)}" oninput="queueKioskMeasurementDraft('length',this.value)" placeholder="مثال 4"></label>
+                        <label class="cq-field cq-measure-field"><span>عرض المكان (متر)</span><input class="cq-input" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(draft.width)}" oninput="queueKioskMeasurementDraft('width',this.value)" placeholder="مثال 3"></label>
+                        <label class="cq-field cq-measure-field"><span>أو المساحة مباشرة (م²)</span><input class="cq-input" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(draft.directArea)}" oninput="queueKioskMeasurementDraft('directArea',this.value)" placeholder="تُستخدم إذا لم تُدخل الطول والعرض"></label>
+                        <label class="cq-field cq-measure-field"><span>الهالك / القص %</span><input class="cq-input" type="number" min="0" max="30" step="0.5" inputmode="decimal" value="${esc(draft.wastePercent)}" oninput="queueKioskMeasurementDraft('wastePercent',this.value)"></label>
+                    </div><div class="cq-measure-field-grid cq-measure-tile-size-grid">
+                        <label class="cq-field cq-measure-field"><span>عرض البلاطة (سم)</span><input class="cq-input" type="number" min="1" step="1" inputmode="numeric" value="${esc(draft.tileWidth)}" oninput="queueKioskMeasurementDraft('tileWidth',this.value)"></label>
+                        <label class="cq-field cq-measure-field"><span>طول البلاطة (سم)</span><input class="cq-input" type="number" min="1" step="1" inputmode="numeric" value="${esc(draft.tileLength)}" oninput="queueKioskMeasurementDraft('tileLength',this.value)"></label>
+                        <div class="cq-measure-tip"><i class="fa-solid fa-calculator"></i><span>المساحة × (1 + الهالك) ÷ مساحة البلاطة، والكمية تُقرب لأعلى إلى بلاطة كاملة.</span></div>
+                    </div>` : `<div class="cq-measure-field-grid cq-measure-unit-grid"><label class="cq-field cq-measure-field"><span>عدد القطع</span><input class="cq-input" type="number" min="1" step="1" inputmode="numeric" value="${esc(draft.quantity)}" oninput="queueKioskMeasurementDraft('quantity',this.value)" placeholder="مثال 2"></label><div class="cq-measure-tip"><i class="fa-solid fa-boxes-stacked"></i><span>للصحي والأبواب نحسب العدد × سعر القطعة، وتوزع الكمية على الألوان بالنسب المحددة.</span></div></div>`}
+                </section>
+                <section class="cq-measure-section">
+                    <div class="cq-measure-section-head"><span class="cq-measure-step">02</span><div><h3>توزيع الألوان والأسعار</h3><p>حتى 4 ألوان، ومجموع النسب لازم يساوي 100%.</p></div></div>
+                    <label class="cq-field cq-measure-preset"><span>توزيع سريع للنسب</span><select class="cq-input" onchange="queueKioskMeasurementApplyPreset(this.value)"><option value="">اختر نسبة جاهزة أو اكتبها يدويًا</option>${presets}<option value="custom">توزيع مخصص</option></select></label>
+                    <div class="cq-measure-colors">${queueKioskMeasurementColorFieldsHtml(draft)}</div>
+                    <button type="button" class="cq-btn cq-btn-secondary cq-measure-add-color" onclick="queueKioskMeasurementAddColor()" ${draft.colors.length >= 4 ? 'disabled' : ''}><i class="fa-solid fa-plus"></i> إضافة لون ${draft.colors.length >= 4 ? '(اكتملت 4 ألوان)' : ''}</button>
+                    <div id="queueKioskMeasurementLiveSummary" class="cq-measure-live-summary">${queueKioskMeasurementLiveSummaryHtml(draft)}</div>
+                    <label class="cq-field cq-measure-note"><span>ملاحظات للمقايسة <small class="cq-optional-tag">اختياري</small></span><textarea class="cq-input" rows="2" maxlength="250" oninput="queueKioskMeasurementDraft('note',this.value)" placeholder="تفاصيل أو ملاحظات على المكان">${esc(draft.note)}</textarea></label>
+                </section>
+                <section class="cq-measure-section">
+                    <div class="cq-measure-section-head"><span class="cq-measure-step">03</span><div><h3>الأماكن المضافة</h3><p>أضف أكثر من مكان في نفس المقايسة، ثم راجع الإجمالي.</p></div></div>
+                    ${savedItems}
+                    ${queueKioskNoticeHtml()}
+                    <div class="cq-actions cq-measure-action-row"><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskMeasurementAddItem()"><i class="fa-solid fa-circle-plus"></i> إضافة المكان للمقايسة</button><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskMeasurementPreview()" ${measurement.items.length ? '' : 'disabled'}><i class="fa-solid fa-file-invoice"></i> معاينة المقايسة</button><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()"><i class="fa-solid fa-arrow-right"></i> رجوع للخدمات</button></div>
+                </section>
+            </div>`;
+        }
+
+        function queueKioskMeasurementDraft(field, value) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current) return;
+            measurement.current[field] = String(value == null ? '' : value);
+            queueKioskMeasurementLiveUpdate();
+        }
+
+        function queueKioskMeasurementColorDraft(index, field, value) {
+            const colors = queueKioskState.measurement && queueKioskState.measurement.current && queueKioskState.measurement.current.colors;
+            if (!Array.isArray(colors) || !colors[index]) return;
+            colors[index][field] = String(value == null ? '' : value);
+            queueKioskMeasurementLiveUpdate();
+        }
+
+        function queueKioskMeasurementLiveUpdate() {
+            queueKioskArmPrivacyTimer();
+            const node = el('queueKioskMeasurementLiveSummary');
+            const current = queueKioskState.measurement && queueKioskState.measurement.current;
+            if (node && current) node.innerHTML = queueKioskMeasurementLiveSummaryHtml(current);
+        }
+
+        function queueKioskMeasurementMaterialChange(value) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current) return;
+            queueKioskArmPrivacyTimer();
+            measurement.current.materialType = String(value || 'ceramic');
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementApplyPreset(value) {
+            const colors = queueKioskState.measurement && queueKioskState.measurement.current && queueKioskState.measurement.current.colors;
+            if (!Array.isArray(colors) || !value || value === 'custom') return;
+            const shares = value.split(',').map(queueKioskMeasurementNumber);
+            if (shares.length !== colors.length || shares.some(share => !Number.isFinite(share))) return;
+            colors.forEach((color, index) => { color.percent = String(shares[index]); });
+            queueKioskMeasurementLiveUpdate();
+        }
+
+        function queueKioskMeasurementAddColor() {
+            const colors = queueKioskState.measurement && queueKioskState.measurement.current && queueKioskState.measurement.current.colors;
+            if (!Array.isArray(colors) || colors.length >= 4) return;
+            queueKioskArmPrivacyTimer();
+            colors.push({ name: `لون ${colors.length + 1}`, percent: '0', price: '' });
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementRemoveColor(index) {
+            const colors = queueKioskState.measurement && queueKioskState.measurement.current && queueKioskState.measurement.current.colors;
+            if (!Array.isArray(colors) || colors.length <= 1 || !colors[index]) return;
+            queueKioskArmPrivacyTimer();
+            const removedPercent = queueKioskMeasurementNumber(colors[index].percent) || 0;
+            colors.splice(index, 1);
+            if (colors.length === 1) colors[0].percent = '100';
+            else {
+                const target = colors[Math.min(index, colors.length - 1)];
+                target.percent = String((queueKioskMeasurementNumber(target.percent) || 0) + removedPercent);
+            }
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementAddItem() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current) return;
+            queueKioskArmPrivacyTimer();
+            try {
+                const item = queueKioskMeasurementCalculate(measurement.current);
+                measurement.items.push(item);
+                measurement.current = queueKioskMeasurementNewDraft();
+                measurement.preview = false;
+                queueKioskState.notice = `تمت إضافة ${item.roomLabel} للمقايسة.`;
+                queueKioskState.noticeKind = 'success';
+            } catch (error) {
+                queueKioskState.notice = error && error.message || 'راجع بيانات المكان والألوان والأسعار.';
+                queueKioskState.noticeKind = 'warning';
+            }
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementEditItem(index) {
+            const measurement = queueKioskState.measurement;
+            const item = measurement && measurement.items && measurement.items[index];
+            if (!item) return;
+            queueKioskArmPrivacyTimer();
+            measurement.items.splice(index, 1);
+            measurement.current = {
+                roomType: item.roomType, roomName: item.roomLabel, materialType: item.materialType, model: item.model,
+                length: item.length ? String(item.length) : '', width: item.width ? String(item.width) : '',
+                directArea: item.directArea ? String(item.directArea) : '', tileWidth: item.tileWidthCm ? String(item.tileWidthCm) : '60',
+                tileLength: item.tileLengthCm ? String(item.tileLengthCm) : '60', wastePercent: String(item.wastePercent || 0),
+                quantity: item.isTile ? '' : String(item.itemQuantity),
+                colors: item.colors.map(color => ({ name: color.name, percent: String(color.percent), price: String(color.unitPrice) })), note: item.note || ''
+            };
+            measurement.preview = false;
+            queueKioskState.notice = 'عدّل البيانات ثم أضف المكان مرة أخرى.';
+            queueKioskState.noticeKind = 'info';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementRemoveItem(index) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.items || !measurement.items[index]) return;
+            queueKioskArmPrivacyTimer();
+            measurement.items.splice(index, 1);
+            measurement.preview = false;
+            queueKioskState.notice = 'تم حذف المكان من المقايسة.';
+            queueKioskState.noticeKind = 'info';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementDraftHasData(draft) {
+            if (!draft) return false;
+            const tile = ['ceramic', 'porcelain'].includes(draft.materialType);
+            const quantityOrArea = tile
+                ? [draft.length, draft.width, draft.directArea].some(value => String(value || '').trim() !== '')
+                : String(draft.quantity || '').trim() !== '';
+            const defaults = ['فاتح', 'غامق'];
+            const colorsChanged = (draft.colors || []).length !== 2 || (draft.colors || []).some((color, index) =>
+                String(color.name || '') !== defaults[index] || String(color.percent) !== '50' || String(color.price || '').trim() !== '');
+            return quantityOrArea || colorsChanged || String(draft.roomName || '').trim() !== '' || String(draft.model || '').trim() !== '' || String(draft.note || '').trim() !== '';
+        }
+
+        function queueKioskMeasurementPreview() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement) return;
+            queueKioskArmPrivacyTimer();
+            if (!measurement.items || !measurement.items.length) {
+                queueKioskState.notice = 'أضف مكانًا واحدًا على الأقل قبل معاينة المقايسة.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return;
+            }
+            if (queueKioskMeasurementDraftHasData(measurement.current)) {
+                queueKioskState.notice = 'اضغط «إضافة المكان للمقايسة» لحفظ المساحة الحالية قبل المعاينة.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return;
+            }
+            measurement.quoteNo = measurement.quoteNo || `EST-${Date.now().toString(36).toUpperCase()}`;
+            measurement.preview = true;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementEditQuote() {
+            if (!queueKioskState.measurement) return;
+            queueKioskArmPrivacyTimer();
+            queueKioskState.measurement.preview = false;
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementBookQueue() {
+            if (!queueKioskState.measurement || !queueKioskState.measurement.items.length) return;
+            queueKioskArmPrivacyTimer();
+            if (!queueKioskState.measurement.printed) {
+                queueKioskState.notice = 'اطبع المقايسة أولًا، وبعدها تقدر تحجز دور بالقسم C.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return;
+            }
+            queueKioskState.flow = 'visitor';
+            queueKioskState.queueService = 'C';
+            queueKioskState.ticket = null;
+            queueKioskState.notice = '';
+            queueKioskState.noticeKind = 'info';
+            queueKioskState.step = 'flow';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementFinish() {
+            queueKioskReset();
+        }
+
+        function queueKioskMeasurementPrint() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.items || !measurement.items.length) return false;
+            queueKioskArmPrivacyTimer();
+            const popup = window.open('', '_blank', 'width=1000,height=800');
+            if (!popup) {
+                queueKioskState.notice = 'السماح بالنوافذ المنبثقة مطلوب لطباعة المقايسة.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return false;
+            }
+            const totals = queueKioskMeasurementTotals(measurement.items);
+            const printedAt = new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', dateStyle: 'long', timeStyle: 'short' }).format(new Date());
+            const rows = measurement.items.map((item, index) => item.colors.map(color => `<tr>
+                <td>${index + 1}</td><td><b>${esc(item.roomLabel)}</b><small>${esc(item.materialLabel)}${item.model ? ` · ${esc(item.model)}` : ''}</small></td>
+                <td>${esc(color.name)} <small>${fmtNumber(color.percent, 1)}%</small></td>
+                <td>${item.isTile ? `${fmtNumber(color.tileCount)} بلاطة` : `${fmtNumber(color.quantity)} قطعة`}</td>
+                <td>${item.isTile ? `${fmtNumber(color.purchasedArea, 2)} م²` : '—'}</td>
+                <td>${fmtMoney(color.unitPrice)} <small>/ ${item.isTile ? 'م²' : 'قطعة'}</small></td><td class="money">${fmtMoney(color.amount)}</td>
+            </tr>`).join('')).join('');
+            const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مقايسة تقديرية ${esc(measurement.quoteNo)}</title><style>
+                @page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{margin:0;padding:0;color:#1A1A1A;background:#fff;font-family:Tahoma,Arial,sans-serif;font-size:12px}
+                .sheet{max-width:188mm;margin:0 auto}.brand{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 0 12px;border-bottom:3px solid #D4AF37}.brand-left{display:flex;align-items:center;gap:12px}.brand img{width:64px;height:64px;object-fit:contain}.brand-name{font-size:18px;font-weight:900}.brand-en{margin-top:3px;color:#8C6D0D;font-size:9px;font-weight:800;letter-spacing:1px}.document-title{text-align:left;color:#8C6D0D;font-size:22px;font-weight:950}.quote-no{margin-top:5px;color:#746b5a;font-size:10px}
+                .meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.meta div,.summary div{padding:10px;border:1px solid #eadba9;border-radius:10px;background:#FCFBF7}.meta small,.summary small{display:block;color:#796b4a;font-size:9px}.meta strong,.summary strong{display:block;margin-top:4px;font-size:11px}
+                table{width:100%;border-collapse:collapse;margin-top:8px;font-size:10px}th,td{padding:8px 7px;border:1px solid #e3d7b5;text-align:right;vertical-align:top}th{color:#fff;background:#8C6D0D;font-size:9px}tbody tr:nth-child(even){background:#FCFBF7}td small{display:block;margin-top:3px;color:#776c56;font-size:8px}.money{white-space:nowrap;font-weight:900}
+                .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}.summary .grand{color:#fff;background:linear-gradient(135deg,#D4AF37,#8C6D0D);border:0}.summary .grand small,.summary .grand strong{color:#fff}.summary strong{font-size:12px}.disclaimer{margin:12px 0;padding:10px;border-right:4px solid #D4AF37;border-radius:6px;background:#FBF6E9;color:#665628;font-size:9px;line-height:1.8}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:26px}.signatures div{padding-top:8px;border-top:1px solid #b7aa88;text-align:center;color:#665d4b;font-size:9px}.footer{margin-top:14px;padding-top:8px;border-top:1px solid #eee4ca;text-align:center;color:#8b8069;font-size:8px}
+                @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}.sheet{max-width:none}}
+            </style></head><body><main class="sheet"><header class="brand"><div class="brand-left"><img src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><div><div class="brand-name">الرحمة للسيراميك والبورسلين</div><div class="brand-en">AL-RAHMA CERAMICS &amp; PORCELAIN</div></div></div><div class="document-title">مقايسة تقديرية<div class="quote-no">رقم ${esc(measurement.quoteNo)}</div></div></header>
+                <section class="meta"><div><small>اسم العميل</small><strong>${esc(queueKioskState.name || 'زائر كريم')}</strong></div><div><small>رقم التواصل</small><strong dir="ltr">${esc(queueKioskMaskedPhone(queueKioskState.phone))}</strong></div><div><small>تاريخ الإصدار</small><strong>${esc(printedAt)}</strong></div></section>
+                <table><thead><tr><th>#</th><th>المكان / الخامة / الموديل</th><th>اللون والنسبة</th><th>الكمية</th><th>المساحة المشتراة</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
+                <section class="summary"><div><small>صافي المساحة</small><strong>${fmtNumber(totals.baseArea, 2)} م²</strong></div><div><small>المساحة بعد الهالك</small><strong>${fmtNumber(totals.requiredArea, 2)} م²</strong></div><div><small>البلاط / القطع</small><strong>${fmtNumber(totals.tilePieces)} بلاطة · ${fmtNumber(totals.unitPieces)} قطعة</strong></div><div class="grand"><small>الإجمالي التقديري</small><strong>${fmtMoney(totals.total)}</strong></div></section>
+                <p class="disclaimer">هذه مقايسة تقديرية حسب المقاسات والأسعار المدخلة، وليست فاتورة بيع نهائية. يُراجع المقاس والتوافر والسعر مع موظف المعرض قبل الشراء.</p>
+                <section class="signatures"><div>إعداد المعاينة</div><div>اعتماد موظف المعرض</div></section><footer class="footer">شركة الرحمة للسيراميك والبورسلين · نتمنى لكم اختيارًا موفقًا</footer></main></body></html>`;
+            popup.document.open();
+            popup.document.write(html);
+            popup.document.close();
+            measurement.printed = true;
+            queueKioskRepaint();
+            setTimeout(() => { try { popup.focus(); popup.print(); } catch (error) { console.warn('measurement estimate print failed:', error); } }, 350);
+            return true;
+        }
+
         function queueKioskContentHtml() {
             const state = queueKioskState;
             const busyAttr = state.busy ? 'disabled' : '';
@@ -16826,7 +17363,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     { code: 'A', label: 'عميل جديد', badge: 'جديد', description: 'السيراميك والبورسلين واختيار المناسب.', icon: 'fa-user-plus' },
                     ...CUSTOMER_QUEUE_SERVICES.filter(service => !['A', 'B'].includes(service.code))
                 ];
-                const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('visitor','${service.code}')" aria-label="${service.code === 'A' ? 'عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`);
+                const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('${service.code === 'C' ? 'measurement' : 'visitor'}','${service.code}')" aria-label="${service.code === 'A' ? 'عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`);
                 return `<div class="cq-services-topbar">
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
@@ -16844,9 +17381,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             const flowTitles = {
                 invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
                 visitor: [department.code === 'A' ? 'عميل جديد' : `القسم ${department.code} · ${department.label}`, 'اكتب اسمك إن رغبت، ثم أصدر رقم الدور وانتظر نداء القسم.'],
+                measurement: ['حساب المقاسات والمقايسة', 'أضف الأماكن والخامات والألوان لحساب الكميات والأسعار.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
-            const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-ticket', complaint: 'fa-comment-dots' };
+            const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-ticket', measurement: 'fa-ruler-combined', complaint: 'fa-comment-dots' };
             const [title, subtitle] = flowTitles[state.flow] || flowTitles.invoice;
             let form = '';
             if (state.flow === 'invoice') {
@@ -16881,7 +17419,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     const visitNo = String(ticket.visitNo || state.arrival?.visitNo || '').trim();
                     const ticketNoDisplay = customerQueueTicketNo(ticket);
                     const waitText = customerQueueWaitText(ticket);
-                    form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><img class="cq-ticket-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><h3 class="text-center">تم تسجيل طلبك</h3><p class="cq-ticket-customer-message">تم حفظ تذكرتك في طابور الاستقبال. تابع شاشة العرض حتى يظهر رقمك.</p><div class="cq-ticket-service"><small>القسم المختار</small><strong>${serviceMeta.code ? `القسم ${serviceMeta.code} · ` : ''}${esc(serviceMeta.label)}</strong></div><div class="text-center text-xs font-bold text-slate-600 mt-4">رقم الدور اليومي</div><div class="cq-ticket-number cq-ticket-daily-number" dir="ltr">${esc(ticketNoDisplay)}</div><div class="cq-ticket-wait"><small>موعد الانتظار</small><strong>${esc(waitText)}</strong><span class="cq-ticket-wait-note">تقدير مبدئي يتغير حسب سرعة الخدمة وعدد المنتظرين.</span></div>${visitNo ? `<div class="cq-ticket-visit-code"><span>كود الزيارة</span><bdi class="cq-ticket-visit-number" dir="ltr">${esc(visitNo)}</bdi></div>` : ''}${queueKioskTicketContactLinks(ticket, serviceMeta, waitText, visitNo)}<div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskPrintTicket(true)"><i class="fa-solid fa-print"></i> طباعة التذكرة</button><button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
+                    form = `<div id="queueKioskTicketCard" class="cq-ticket-receipt"><img class="cq-ticket-logo" src="${CUSTOMER_QUEUE_PRINT_LOGO}" alt="الرحمة"><h3 class="text-center">تم تسجيل طلبك</h3><p class="cq-ticket-customer-message">تم حفظ تذكرتك في طابور الاستقبال. تابع شاشة العرض حتى يظهر رقمك.</p><div class="cq-ticket-service"><small>القسم المختار</small><strong>${serviceMeta.code ? `القسم ${serviceMeta.code} · ` : ''}${esc(serviceMeta.label)}</strong></div><div class="text-center text-xs font-bold text-slate-600 mt-4">رقم الدور اليومي</div><div class="cq-ticket-number cq-ticket-daily-number" dir="ltr">${esc(ticketNoDisplay)}</div><div class="cq-ticket-wait"><small>موعد الانتظار</small><strong>${esc(waitText)}</strong><span class="cq-ticket-wait-note">تقدير مبدئي يتغير حسب سرعة الخدمة وعدد المنتظرين.</span></div>${visitNo ? `<div class="cq-ticket-visit-code"><span>كود الزيارة</span><bdi class="cq-ticket-visit-number" dir="ltr">${esc(visitNo)}</bdi></div>` : ''}${queueKioskTicketContactLinks(ticket, serviceMeta, waitText, visitNo)}<div class="cq-actions justify-center"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskPrintTicket(true)"><i class="fa-solid fa-print"></i> طباعة التذكرة</button>${state.measurement && state.measurement.items.length ? `<button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskMeasurementPrint()"><i class="fa-solid fa-file-invoice"></i> إعادة طباعة المقايسة</button>` : ''}<button type="button" class="cq-btn cq-btn-primary" onclick="queueKioskReset()">بدء من جديد <i class="fa-solid fa-rotate"></i></button></div></div>`;
                 } else {
                     form = `<form onsubmit="queueKioskSubmit(event,'visitor')">
                         <label class="cq-field"><span>اسم العميل <small class="cq-optional-tag">اختياري</small></span><input class="cq-input" name="name" type="text" maxlength="80" autocomplete="name" value="${esc(state.name)}" oninput="queueKioskDraft('name',this.value)" placeholder="اكتب الاسم إن رغبت" ${busyAttr}></label>
@@ -16891,6 +17429,8 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                         <div class="cq-actions"><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskBack()" ${busyAttr}><i class="fa-solid fa-arrow-right"></i> رجوع</button><button class="cq-btn cq-btn-primary" type="submit" ${busyAttr}>${state.busy ? '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ التسجيل…' : 'إصدار رقم الانتظار <i class="fa-solid fa-ticket"></i>'}</button></div>
                     </form>`;
                 }
+            } else if (state.flow === 'measurement') {
+                form = queueKioskMeasurementFormHtml(state);
             } else {
                 const cats = [['factory','مصنع'],['rep','مندوب'],['driver','سائق'],['other','أخرى']];
                 if (state.complaintResult) {
@@ -16909,7 +17449,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return `${queueKioskProgressHtml(3)}
                 <div class="cq-visitor-greeting"><div><strong>أهلاً بك</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
                 ${queueKioskArrivalStatusCardHtml()}
-                <section class="cq-panel cq-panel-narrow">
+                <section class="cq-panel ${state.flow === 'measurement' ? 'cq-measurement-panel' : 'cq-panel-narrow'}">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
                     <div class="mt-4">${form}</div>
                 </section>`;
@@ -17172,11 +17712,12 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         }
 
         function queueKioskChooseFlow(flow, service = '') {
-            if (!['invoice','visitor','complaint'].includes(flow)) return;
-            if (flow === 'visitor') {
+            if (!['invoice','visitor','measurement','complaint'].includes(flow)) return;
+            if (flow === 'visitor' || flow === 'measurement') {
                 const selected = CUSTOMER_QUEUE_SERVICES.find(item => item.code === String(service || '').trim().toUpperCase());
-                if (!selected) return;
+                if (!selected || (flow === 'measurement' && selected.code !== 'C')) return;
                 queueKioskState.queueService = selected.code;
+                if (flow === 'measurement' && !queueKioskState.measurement) queueKioskState.measurement = queueKioskMeasurementNewState();
             } else {
                 queueKioskState.queueService = '';
             }
@@ -17219,7 +17760,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             queueKioskRequestToken++;
             const printRoot = el('queueKioskPrintRoot');
             if (printRoot) printRoot.replaceChildren();
-            queueKioskState = { step: 'identity', flow: '', phone: '', name: '', queueService: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
+            queueKioskState = { step: 'identity', flow: '', phone: '', name: '', queueService: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, measurement: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
         }
 
         function queueKioskReset() {
@@ -43904,5 +44445,5 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         };
 
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6eb0c93aa230e5e',t:'MTc5ODA2NzUyNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6eb0c93aa230e5e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
