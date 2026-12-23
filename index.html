@@ -835,6 +835,7 @@ html body.customer-queue-display-on {
     backdrop-filter: blur(9px);
     font-family: 'Cairo', Tahoma, Arial, sans-serif;
 }
+.cq-design-header-kiosk { grid-template-columns: minmax(0,1fr) auto; }
 .cq-design-brand { min-width: 0; display: flex; align-items: center; gap: 13px; color: var(--cq-charcoal); }
 .cq-design-logo { width: 62px; height: 62px; flex: 0 0 62px; display: grid; place-items: center; filter: drop-shadow(0 3px 5px rgba(140,109,13,.20)); }
 .cq-design-logo svg { display: block; width: 100%; height: 100%; }
@@ -16399,8 +16400,12 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 .cq-service-card:nth-child(3) .cq-service-icon { background:linear-gradient(135deg,#f97316,#e11d48); }
                 .cq-service-card strong { display:block; margin-bottom:10px; font-size:clamp(21px,2.1vw,25px); font-weight:950; }
                 .cq-service-card p { margin:0; color:#64748b; font-size:clamp(14px,1.3vw,16px); line-height:1.8; font-weight:650; }
-                .cq-department-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; width:min(1280px,100%); margin:0 auto; }
-                .cq-department-card { min-height:218px; padding:22px; border-color:rgba(165,243,252,.72); }
+                .cq-department-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px; width:min(1480px,100%); margin:0 auto; }
+                .cq-department-card { min-height:218px; padding:20px 18px; border-color:rgba(165,243,252,.72); }
+                .cq-kiosk-five-card-grid .cq-service-main { width:100%; min-width:0; }
+                .cq-kiosk-five-card-grid .cq-department-card strong { font-size:clamp(16px,1.28vw,20px); line-height:1.4; }
+                .cq-kiosk-five-card-grid .cq-department-card p { font-size:clamp(11px,.92vw,13px); line-height:1.65; }
+                .cq-kiosk-extra-card .cq-department-code { color:#8C6D0D; background:rgba(212,175,55,.13); }
                 .cq-department-code { display:inline-flex; align-items:center; gap:6px; padding:5px 9px; border-radius:999px; color:#0e7490; background:#ecfeff; font-size:11px; font-weight:950; }
                 .cq-department-card .cq-service-icon { width:58px; height:58px; border-radius:18px; font-size:23px; }
                 .cq-department-card strong { font-size:clamp(17px,1.55vw,21px); line-height:1.45; }
@@ -16414,15 +16419,16 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 .cq-ticket-service strong, .cq-ticket-wait strong { display:block; margin-top:4px; font-size:14px; font-weight:950; }
                 .cq-ticket-wait { color:#14532d; background:#f0fdf4; border:1px solid #bbf7d0; }
                 .cq-ticket-wait-note { display:block; margin-top:5px; color:#64748b; font-size:10px; line-height:1.6; }
-                @media (max-width:1100px) { .cq-department-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+                @media (max-width:900px) { .cq-department-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
                 @media (max-width:760px) {
-                    .cq-department-grid, .cq-other-service-grid { grid-template-columns:1fr; gap:12px; }
+                    .cq-department-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
                     .cq-department-card { min-height:132px; flex-direction:row; align-items:center; padding:18px; gap:14px; }
                     .cq-department-card .cq-service-main { flex:1; min-width:0; }
                     .cq-department-card .cq-service-icon { width:52px; height:52px; flex:0 0 52px; }
                     .cq-secondary-card { min-height:118px; padding:16px; }
                     .cq-ticket-service strong, .cq-ticket-wait strong { font-size:13px; }
                 }
+                @media (max-width:520px) { .cq-department-grid { grid-template-columns:1fr; } }
                 .cq-service-arrow { align-self:flex-end; color:#0891b2; font-size:22px; }
                 .cq-visitor-greeting { width:min(1000px,100%); margin:0 auto -4px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
                 .cq-visitor-greeting strong { display:block; font-size:clamp(20px,3vw,27px); font-weight:950; }
@@ -16817,21 +16823,19 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             }
             if (state.step === 'services') {
                 const kioskServices = [
-                    { code: 'A', label: 'عميل جديد', badge: 'استقبال جديد', description: 'السيراميك والبورسلين واختيار المناسب.', icon: 'fa-user-plus' },
+                    { code: 'A', label: 'عميل جديد', badge: 'جديد', description: 'السيراميك والبورسلين واختيار المناسب.', icon: 'fa-user-plus' },
                     ...CUSTOMER_QUEUE_SERVICES.filter(service => !['A', 'B'].includes(service.code))
                 ];
-                const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('visitor','${service.code}')" aria-label="${service.code === 'A' ? 'بدء استقبال عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`).join('');
+                const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('visitor','${service.code}')" aria-label="${service.code === 'A' ? 'عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`).join('');
                 return `<div class="cq-services-topbar">
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
                     </div>
                     ${queueKioskArrivalStatusCardHtml()}
-                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> استقبال العملاء</span><h1>اختر القسم الذي ترغب في زيارته</h1><p>سنصدر لك رقم دور مرتبطًا بالقسم لمتابعة النداء على شاشة الاستقبال.</p></div>
-                    <div class="cq-department-grid">${departmentCards}</div>
-                    <div class="cq-other-services-title">خدمات أخرى</div>
-                    <div class="cq-other-service-grid">
-                        <button type="button" class="cq-service-card cq-secondary-card" onclick="queueKioskChooseFlow('invoice')"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar"></i></span><span class="cq-service-main"><strong>استكمال فاتورة</strong><p>تحقق من فاتورة واحدة باستخدام رقم هاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
-                        <button type="button" class="cq-service-card cq-secondary-card" onclick="queueKioskChooseFlow('complaint')"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots"></i></span><span class="cq-service-main"><strong>الشكاوى</strong><p>أرسل شكوى تُحفظ في صندوق العملاء المنفصل.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left"></i></span></button>
+                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر الخدمة</span><h1>اختر الخدمة المطلوبة</h1><p>حدد الخدمة لمتابعة رقمك على الشاشة.</p></div>
+                    <div class="cq-department-grid cq-kiosk-five-card-grid">${departmentCards}
+                        <button type="button" class="cq-service-card cq-department-card cq-kiosk-extra-card" onclick="queueKioskChooseFlow('invoice')" aria-label="استكمال فاتورة"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">الفواتير</span><strong>استكمال فاتورة</strong><p>تحقق من فاتورة واحدة برقم هاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>
+                        <button type="button" class="cq-service-card cq-department-card cq-kiosk-extra-card" onclick="queueKioskChooseFlow('complaint')" aria-label="تقديم شكوى"><span class="cq-service-icon"><i class="fa-solid fa-comment-dots" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">الشكاوى</span><strong>الشكاوى</strong><p>أرسل شكوى تُحفظ في صندوق العملاء المنفصل.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>
                     </div>`;
             }
 
@@ -17046,13 +17050,13 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 canManageQueue ? { id: 'admin', route: 'reception/queue', icon: 'fa-list-check', label: 'لوحة الموظف' } : null,
                 canManageQueue ? { id: 'display', route: 'reception/queue-display', icon: 'fa-display', label: 'شاشة العرض' } : null
             ].filter(Boolean);
-            const nav = modes.map(mode => `<button type="button" class="cq-design-tab ${active === mode.id ? 'is-active' : ''}" ${active === mode.id ? 'aria-current="page"' : ''} onclick="navigate('${mode.route}')"><i class="fa-solid ${mode.icon}" aria-hidden="true"></i><span>${mode.label}</span></button>`).join('');
-            return `<header class="cq-design-header" dir="rtl">
+            const nav = active === 'kiosk' ? '' : modes.map(mode => `<button type="button" class="cq-design-tab ${active === mode.id ? 'is-active' : ''}" ${active === mode.id ? 'aria-current="page"' : ''} onclick="navigate('${mode.route}')"><i class="fa-solid ${mode.icon}" aria-hidden="true"></i><span>${mode.label}</span></button>`).join('');
+            return `<header class="cq-design-header ${active === 'kiosk' ? 'cq-design-header-kiosk' : ''}" dir="rtl">
                 <div class="cq-design-brand" aria-label="الرحمة للسيراميك والبورسلين">
                     <span class="cq-design-logo"><svg viewBox="0 0 100 100" role="img" aria-label="الرحمة"><polygon points="30,4 70,4 96,30 96,70 70,96 30,96 4,70 4,30" fill="#B89212" stroke="#8C6D0D" stroke-width="2"/><polygon points="33,10 67,10 90,33 90,67 67,90 33,90 10,67 10,33" fill="none" stroke="#FCFBF7" stroke-width="1.5" opacity=".8"/><text x="50" y="61" text-anchor="middle" fill="#FFFFFF" font-family="Amiri,serif" font-weight="700" font-size="29">الرحمة</text></svg></span>
                     <span class="cq-design-brand-copy"><strong>الرحمة للسيراميك والبورسلين</strong><small>AL-RAHMA CERAMICS &amp; PORCELAIN</small></span>
                 </div>
-                <nav class="cq-design-nav" aria-label="التنقل بين شاشات الاستقبال">${nav}</nav>
+                ${nav ? `<nav class="cq-design-nav" aria-label="التنقل بين شاشات الاستقبال">${nav}</nav>` : ''}
                 <div class="cq-design-header-tools"><div class="cq-design-clock"><strong id="queueDisplayClockTime">--:--:--</strong><small id="queueDisplayClockDate">--/--/----</small></div>${extraTools}</div>
             </header>`;
         }
@@ -17076,7 +17080,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         function queueKioskView() {
             queueKioskInjectStyles();
             document.body.classList.add('customer-kiosk-on');
-            return { title: 'استقبال العملاء', actions: '', html: queueKioskPageHtml(), after: () => {
+            return { title: 'حجز رقم', actions: '', html: queueKioskPageHtml(), after: () => {
                 queueDesignClockStart();
                 queueKioskIdleHide();
                 queueKioskIdleInstallListeners();
@@ -17853,7 +17857,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 @media(prefers-reduced-motion:reduce) { #visitorArrivalCallScreen .vac-call-panel,#visitorArrivalCallScreen .vac-marquee span { animation:none !important; } }
             </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><div class="vac-shell">
                 <header class="cq-design-header vac-header"><div class="cq-design-brand"><span class="cq-design-logo"><svg viewBox="0 0 100 100" role="img" aria-label="الرحمة"><polygon points="30,4 70,4 96,30 96,70 70,96 30,96 4,70 4,30" fill="#B89212" stroke="#8C6D0D" stroke-width="2"/><polygon points="33,10 67,10 90,33 90,67 67,90 33,90 10,67 10,33" fill="none" stroke="#FCFBF7" stroke-width="1.5" opacity=".8"/><text x="50" y="61" text-anchor="middle" fill="#FFFFFF" font-family="Amiri,serif" font-weight="700" font-size="29">الرحمة</text></svg></span><span class="cq-design-brand-copy"><strong>الرحمة للسيراميك والبورسلين</strong><small>AL-RAHMA CERAMICS &amp; PORCELAIN</small></span></div><div class="vac-brand-title"><small>شاشة نداء وصول الزوار</small><strong>${esc(stageLabel)} · شباك ${esc(windowNo)}</strong></div><div class="cq-design-clock"><strong id="queueDisplayClockTime">--:--:--</strong><small id="queueDisplayClockDate">--/--/----</small></div></header>
-                <main class="vac-main"><section class="vac-call-panel"><span class="vac-call-kicker"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> جاري النداء الآن على الرقم</span><div id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</div></section><aside class="vac-info-panel"><span class="vac-info-kicker">استقبال العملاء · ${esc(stageLabel)}</span><h2>يرجى متابعة رقم النداء</h2><div class="vac-window"><small>الشباك</small><strong>${esc(windowNo)}</strong></div><p>عند ظهور كود الزيارة على الشاشة، توجّه إلى الموظف في هذا الشباك. يُحدّث الرقم تلقائيًا من نظام الوصول.</p><p>الرحمة للسيراميك والبورسلين</p></aside></main>
+                <main class="vac-main"><section class="vac-call-panel"><span class="vac-call-kicker"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> جاري النداء الآن على الرقم</span><div id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</div></section><aside class="vac-info-panel"><span class="vac-info-kicker">شاشة النداء · ${esc(stageLabel)}</span><h2>يرجى متابعة رقم النداء</h2><div class="vac-window"><small>الشباك</small><strong>${esc(windowNo)}</strong></div><p>عند ظهور كود الزيارة على الشاشة، توجّه إلى الموظف في هذا الشباك. يُحدّث الرقم تلقائيًا من نظام الوصول.</p><p>الرحمة للسيراميك والبورسلين</p></aside></main>
                 <div class="vac-marquee"><span>✦ أهلاً وسهلاً بكم في شركة الرحمة للسيراميك والبورسلين ✦ يرجى متابعة رقم النداء والتوجه إلى الشباك الموضح ✦ شكراً لاختياركم الرحمة ✦</span></div><footer class="vac-footer">نظام نداء وصول الزوار · تحديث مباشر · ${esc(stageLabel)} · شباك ${esc(windowNo)}</footer>
             </div></div>`;
         }
