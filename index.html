@@ -14674,6 +14674,11 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 || { code: '', label: code === 'NEW_VISITOR' ? 'زائر من تذكرة سابقة' : 'غير محدد', description: '', icon: 'fa-circle-question' };
         }
 
+        function queueKioskServiceDisplayMeta(service) {
+            const meta = typeof service === 'object' && service ? service : customerQueueServiceMeta(service);
+            return meta.code === 'A' ? { ...meta, label: 'عميل جديد' } : meta;
+        }
+
         function customerQueueTicketNo(ticket) {
             const raw = String(ticket && (ticket.ticketNo || ticket.number) || '').trim();
             return /^\d+$/.test(raw) ? raw.padStart(3, '0') : raw;
@@ -16811,7 +16816,11 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     </section>`;
             }
             if (state.step === 'services') {
-                const departmentCards = CUSTOMER_QUEUE_SERVICES.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('visitor','${service.code}')" aria-label="اختيار القسم ${service.code} ${esc(service.label)}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">القسم ${service.code}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`).join('');
+                const kioskServices = [
+                    { code: 'A', label: 'عميل جديد', badge: 'استقبال جديد', description: 'السيراميك والبورسلين واختيار المناسب.', icon: 'fa-user-plus' },
+                    ...CUSTOMER_QUEUE_SERVICES.filter(service => !['A', 'B'].includes(service.code))
+                ];
+                const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('visitor','${service.code}')" aria-label="${service.code === 'A' ? 'بدء استقبال عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`).join('');
                 return `<div class="cq-services-topbar">
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
@@ -16826,10 +16835,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     </div>`;
             }
 
-            const department = customerQueueServiceMeta(state.queueService);
+            const department = queueKioskServiceDisplayMeta(state.queueService);
             const flowTitles = {
                 invoice: ['استكمال فاتورة', 'أدخل رقم فاتورة واحدة ورقم الهاتف المسجل عليها.'],
-                visitor: [`القسم ${department.code} · ${department.label}`, 'اكتب اسمك إن رغبت، ثم أصدر رقم الدور وانتظر نداء القسم.'],
+                visitor: [department.code === 'A' ? 'عميل جديد' : `القسم ${department.code} · ${department.label}`, 'اكتب اسمك إن رغبت، ثم أصدر رقم الدور وانتظر نداء القسم.'],
                 complaint: ['تقديم شكوى', 'اختر التصنيف واكتب تفاصيل الشكوى باختصار.']
             };
             const flowIcons = { invoice: 'fa-file-invoice-dollar', visitor: 'fa-ticket', complaint: 'fa-comment-dots' };
@@ -16863,7 +16872,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             } else if (state.flow === 'visitor') {
                 if (state.ticket) {
                     const ticket = state.ticket;
-                    const serviceMeta = customerQueueServiceMeta(ticket.service || state.queueService);
+                    const serviceMeta = queueKioskServiceDisplayMeta(ticket.service || state.queueService);
                     const visitNo = String(ticket.visitNo || state.arrival?.visitNo || '').trim();
                     const ticketNoDisplay = customerQueueTicketNo(ticket);
                     const waitText = customerQueueWaitText(ticket);
@@ -17229,7 +17238,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             if (!ticket || !document.body.classList.contains('customer-kiosk-on')) return false;
             const ticketNo = String(ticket.ticketNo || ticket.number || '').trim();
             const visitNo = String(ticket.visitNo || queueKioskState.arrival?.visitNo || '').trim();
-            const serviceMeta = customerQueueServiceMeta(ticket.service || queueKioskState.queueService);
+            const serviceMeta = queueKioskServiceDisplayMeta(ticket.service || queueKioskState.queueService);
             const waitText = customerQueueWaitText({ ...ticket, service: ticket.service || queueKioskState.queueService });
             const printKey = `${ticket.createdAt || ''}:${ticketNo}:${visitNo}:${serviceMeta.code}`;
             if (!ticketNo || (!force && queueKioskLastPrintKey === printKey)) return false;
@@ -17806,18 +17815,51 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         }
 
         function visitorArrivalCallScreenHtml() {
+            const info = visitorArrivalCallScreenInfo();
+            const stageLabel = info ? visitorArrivalStageLabel(info.stage) : 'شاشة النداء';
+            const windowNo = info ? info.windowNo : '—';
             return `<style id="visitorArrivalCallScreenStyles">
-                body.visitor-call-screen-on { overflow:hidden !important; }
-                #visitorArrivalCallScreen { position:fixed; inset:0; z-index:999999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:2rem; overflow:hidden; background:radial-gradient(circle at 50% 35%,#164e63 0%,#0b1b2b 52%,#050b14 100%); color:#fff; text-align:center; }
-                #visitorArrivalCallScreenNumber { display:flex; flex-direction:column; align-items:center; gap:1.5rem; max-width:96vw; overflow:hidden; font-family:Arial,sans-serif; }
-                #visitorArrivalCallScreenNumber .visitor-call-screen-value { max-width:96vw; overflow:hidden; text-overflow:clip; white-space:nowrap; direction:ltr; font-size:clamp(7rem,min(38vw,40vh),38rem); line-height:.9; font-weight:1000; letter-spacing:.025em; font-variant-numeric:tabular-nums; text-shadow:0 16px 50px rgba(0,0,0,.38); }
-                #visitorArrivalCallScreenNumber .visitor-call-screen-state { max-width:min(90vw,56rem); font-size:clamp(1.3rem,4vw,3rem); line-height:1.5; font-weight:900; }
-                #visitorArrivalCallScreenNumber .visitor-call-screen-caption { max-width:90vw; color:#a5f3fc; font-size:clamp(1rem,2vw,1.75rem); font-weight:800; }
-            </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><div id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</div></div>`;
+                body.visitor-call-screen-on { overflow:hidden !important; background:#FAF7F0 !important; }
+                #visitorArrivalCallScreen { position:fixed; inset:0; z-index:999999; overflow:auto; color:#1A1A1A; text-align:center; font-family:'Cairo',Tahoma,Arial,sans-serif; background-color:#FAF7F0; background-image:radial-gradient(at 10% 10%,rgba(212,175,55,.09) 0,transparent 50%),radial-gradient(at 90% 90%,rgba(184,146,18,.09) 0,transparent 50%),linear-gradient(125deg,rgba(255,255,255,.82),rgba(240,234,224,.44) 40%,rgba(255,255,255,.86) 68%,rgba(235,227,212,.5)); }
+                #visitorArrivalCallScreen .vac-shell { width:min(1480px,100%); min-height:100dvh; margin:0 auto; padding:0 clamp(12px,2vw,26px) 18px; display:flex; flex-direction:column; gap:clamp(14px,2vh,24px); }
+                #visitorArrivalCallScreen .vac-header { position:sticky; top:0; max-width:none; margin:0; grid-template-columns:minmax(260px,1fr) minmax(200px,auto) minmax(180px,1fr); border-radius:0 0 22px 22px; }
+                #visitorArrivalCallScreen .vac-brand-title { min-width:0; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; text-align:right; }
+                #visitorArrivalCallScreen .vac-brand-title small { color:#8C6D0D; font-size:11px; font-weight:850; }
+                #visitorArrivalCallScreen .vac-brand-title strong { display:block; margin-top:3px; color:#1A1A1A; font-size:clamp(15px,1.7vw,22px); font-weight:950; }
+                #visitorArrivalCallScreen .vac-main { flex:1; display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:clamp(14px,2vw,24px); align-items:stretch; }
+                #visitorArrivalCallScreen .vac-call-panel { position:relative; isolation:isolate; overflow:hidden; min-height:clamp(360px,56vh,570px); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:clamp(16px,3vh,28px); padding:clamp(20px,4vw,54px); border:4px solid #D4AF37; border-radius:30px; background:rgba(255,255,255,.94); box-shadow:0 18px 48px rgba(140,109,13,.14),inset 0 1px 0 #fff; animation:visitorCallGoldPulse 3s ease-in-out infinite; }
+                #visitorArrivalCallScreen .vac-call-panel::before,#visitorArrivalCallScreen .vac-call-panel::after { content:''; position:absolute; z-index:-1; width:160px; height:160px; border-radius:50%; background:rgba(212,175,55,.10); }
+                #visitorArrivalCallScreen .vac-call-panel::before { top:-70px; left:-60px; }
+                #visitorArrivalCallScreen .vac-call-panel::after { right:-70px; bottom:-70px; }
+                #visitorArrivalCallScreen .vac-call-kicker { display:inline-flex; align-items:center; gap:9px; padding:9px 18px; border:1px solid rgba(212,175,55,.38); border-radius:999px; color:#8C6D0D; background:rgba(212,175,55,.13); font-size:clamp(12px,1.4vw,17px); font-weight:950; }
+                #visitorArrivalCallScreenNumber { position:relative; z-index:1; width:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1rem; overflow:hidden; font-family:'Cairo',Tahoma,Arial,sans-serif; }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-value { max-width:100%; overflow:hidden; text-overflow:clip; white-space:nowrap; direction:ltr; color:#8C6D0D; font-size:clamp(6rem, min(25vw,42vh), 24rem); line-height:.92; font-weight:1000; letter-spacing:.025em; font-variant-numeric:tabular-nums; text-shadow:0 8px 28px rgba(184,146,18,.18); }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-state { max-width:min(90vw,56rem); color:#1A1A1A; font-size:clamp(1.3rem,3.4vw,2.8rem); line-height:1.45; font-weight:950; }
+                #visitorArrivalCallScreenNumber .visitor-call-screen-caption { max-width:90vw; color:#8C6D0D; font-size:clamp(1rem,1.8vw,1.65rem); font-weight:850; }
+                #visitorArrivalCallScreen .vac-info-panel { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:15px; padding:clamp(22px,3vw,36px); border:1px solid rgba(212,175,55,.38); border-radius:26px; background:rgba(255,255,255,.91); box-shadow:0 14px 34px rgba(140,109,13,.10); }
+                #visitorArrivalCallScreen .vac-info-kicker { color:#8C6D0D; font-size:11px; font-weight:950; }
+                #visitorArrivalCallScreen .vac-info-panel h2 { margin:0; color:#1A1A1A; font-size:clamp(21px,2.2vw,30px); font-weight:950; line-height:1.4; }
+                #visitorArrivalCallScreen .vac-info-panel p { margin:0; color:#6B6250; font-size:clamp(12px,1.3vw,15px); font-weight:700; line-height:1.85; }
+                #visitorArrivalCallScreen .vac-window { width:100%; padding:14px; border:1px solid rgba(212,175,55,.30); border-radius:16px; background:#FCFBF7; }
+                #visitorArrivalCallScreen .vac-window small { display:block; color:#81765E; font-size:11px; font-weight:800; }
+                #visitorArrivalCallScreen .vac-window strong { display:block; margin-top:5px; color:#8C6D0D; font-size:clamp(22px,2.6vw,34px); font-weight:1000; }
+                #visitorArrivalCallScreen .vac-marquee { overflow:hidden; padding:12px 0; border:2px solid rgba(212,175,55,.48); border-radius:16px; color:#FCFBF7; background:#1A1A1A; box-shadow:0 10px 24px rgba(140,109,13,.14); }
+                #visitorArrivalCallScreen .vac-marquee span { display:inline-block; min-width:100%; color:#E6C666; font-size:clamp(13px,1.3vw,18px); font-weight:850; white-space:nowrap; animation:visitorCallMarquee 26s linear infinite; }
+                #visitorArrivalCallScreen .vac-footer { padding:3px 0 8px; color:#7A705B; font-size:10px; font-weight:750; }
+                @keyframes visitorCallGoldPulse { 0%,100% { box-shadow:0 18px 48px rgba(140,109,13,.13),0 0 0 0 rgba(212,175,55,.22),inset 0 1px 0 #fff; } 50% { box-shadow:0 23px 55px rgba(140,109,13,.18),0 0 0 12px rgba(212,175,55,0),inset 0 1px 0 #fff; } }
+                @keyframes visitorCallMarquee { 0% { transform:translateX(-100%); } 100% { transform:translateX(100%); } }
+                @media(max-width:1000px) { #visitorArrivalCallScreen .vac-header { grid-template-columns:1fr; justify-items:center; gap:10px; } #visitorArrivalCallScreen .vac-brand-title { align-items:center; text-align:center; } #visitorArrivalCallScreen .vac-main { grid-template-columns:1fr; } #visitorArrivalCallScreen .vac-call-panel { min-height:400px; } }
+                @media(max-width:620px) { #visitorArrivalCallScreen .vac-shell { padding:0 10px 12px; gap:12px; } #visitorArrivalCallScreen .vac-header { padding:9px; } #visitorArrivalCallScreen .cq-design-brand-copy strong { font-size:14px; } #visitorArrivalCallScreen .cq-design-brand-copy small { font-size:8px; } #visitorArrivalCallScreen .vac-call-panel { min-height:300px; padding:20px 12px; border-width:3px; } #visitorArrivalCallScreenNumber .visitor-call-screen-value { font-size:clamp(4.5rem,20vw,8rem); } #visitorArrivalCallScreen .vac-info-panel { gap:11px; padding:19px 14px; } #visitorArrivalCallScreen .vac-marquee span { animation-duration:30s; } }
+                @media(prefers-reduced-motion:reduce) { #visitorArrivalCallScreen .vac-call-panel,#visitorArrivalCallScreen .vac-marquee span { animation:none !important; } }
+            </style><div id="visitorArrivalCallScreen" aria-live="polite" aria-atomic="true"><div class="vac-shell">
+                <header class="cq-design-header vac-header"><div class="cq-design-brand"><span class="cq-design-logo"><svg viewBox="0 0 100 100" role="img" aria-label="الرحمة"><polygon points="30,4 70,4 96,30 96,70 70,96 30,96 4,70 4,30" fill="#B89212" stroke="#8C6D0D" stroke-width="2"/><polygon points="33,10 67,10 90,33 90,67 67,90 33,90 10,67 10,33" fill="none" stroke="#FCFBF7" stroke-width="1.5" opacity=".8"/><text x="50" y="61" text-anchor="middle" fill="#FFFFFF" font-family="Amiri,serif" font-weight="700" font-size="29">الرحمة</text></svg></span><span class="cq-design-brand-copy"><strong>الرحمة للسيراميك والبورسلين</strong><small>AL-RAHMA CERAMICS &amp; PORCELAIN</small></span></div><div class="vac-brand-title"><small>شاشة نداء وصول الزوار</small><strong>${esc(stageLabel)} · شباك ${esc(windowNo)}</strong></div><div class="cq-design-clock"><strong id="queueDisplayClockTime">--:--:--</strong><small id="queueDisplayClockDate">--/--/----</small></div></header>
+                <main class="vac-main"><section class="vac-call-panel"><span class="vac-call-kicker"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> جاري النداء الآن على الرقم</span><div id="visitorArrivalCallScreenNumber">${visitorArrivalCallScreenNumberHtml()}</div></section><aside class="vac-info-panel"><span class="vac-info-kicker">استقبال العملاء · ${esc(stageLabel)}</span><h2>يرجى متابعة رقم النداء</h2><div class="vac-window"><small>الشباك</small><strong>${esc(windowNo)}</strong></div><p>عند ظهور كود الزيارة على الشاشة، توجّه إلى الموظف في هذا الشباك. يُحدّث الرقم تلقائيًا من نظام الوصول.</p><p>الرحمة للسيراميك والبورسلين</p></aside></main>
+                <div class="vac-marquee"><span>✦ أهلاً وسهلاً بكم في شركة الرحمة للسيراميك والبورسلين ✦ يرجى متابعة رقم النداء والتوجه إلى الشباك الموضح ✦ شكراً لاختياركم الرحمة ✦</span></div><footer class="vac-footer">نظام نداء وصول الزوار · تحديث مباشر · ${esc(stageLabel)} · شباك ${esc(windowNo)}</footer>
+            </div></div>`;
         }
 
         function visitorArrivalCallScreenView() {
-            return { title: 'شاشة النداء', actions: '', html: visitorArrivalCallScreenHtml(), after: visitorArrivalStart };
+            return { title: 'شاشة النداء', actions: '', html: visitorArrivalCallScreenHtml(), after: () => { queueDesignClockStart(); visitorArrivalStart(); } };
         }
 
         function visitorArrivalEventKey(item) {
