@@ -1432,6 +1432,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 ['reception.delete', 'حذف سجلات الزوار'],
                 ['reception.kiosk', 'فتح شاشة كشك استقبال العملاء بعد تسجيل الدخول بحساب مخصص'],
                 ['reception.queue.manage', 'إدارة طابور العملاء وشاشة نداء الأقسام وسجل النداءات وصندوق الشكاوى'],
+                ['reception.measurement.catalog.manage', 'إدارة فئات وأنواع وأسعار كتالوج حاسبة المقاسات'],
                 ['reception.visitors.view', 'قراءة حركة زوار المعرض ومتابعة جميع المراحل'],
                 ['reception.visitors.claim', 'استلام العميل في القسم المسموح به'],
                 ['reception.visitors.complete', 'إتمام الخدمة أو المرحلة الحالية'],
@@ -5346,7 +5347,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             if (name === 'expenses') return can('expenses.request') || can('expenses.approve') || isSystemAdmin();
             if (name === 'debts') return can('debts.view') || can('debts.manage') || can('debts.delete');
             if (name === 'claims') return typeof claimsCanView === 'function' ? claimsCanView() : (can('claims.view') || can('claims.create') || can('claims.manage') || can('claims.approve') || can('claims.analytics') || can('claims.delete'));
-            if (name === 'reception') return (typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'))) || can('reception.kiosk') || can('reception.queue.manage') || (typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals());
+            if (name === 'reception') return (typeof recCanView === 'function' ? recCanView() : (can('reception.viewAll') || can('reception.view') || can('reception.create') || can('reception.manage') || can('reception.outcome') || can('reception.analytics') || can('reception.delete') || can('reception.ownRep'))) || can('reception.kiosk') || can('reception.queue.manage') || can('reception.measurement.catalog.manage') || (typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals());
             if (name === 'hr') return typeof hrCanAccess === 'function' ? hrCanAccess() : (can('hr.self') || can('hr.view') || can('hr.employees') || can('hr.attendance') || can('hr.movements') || can('hr.payroll') || can('hr.settings') || can('hr.delete'));
             if (name === 'finance') return typeof finCanAccess === 'function' ? finCanAccess() : (isSystemAdmin() || can('finance.access'));
             if (name === 'announcements') return true;
@@ -5673,7 +5674,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             let { name, param } = parseRoute();
             const visitorQueueScreenActive = name === 'reception'
                 && (['arrivals', 'workflow', 'workspace'].includes(param) || visitorArrivalIsCallScreenRoute(param));
-            const visitorHomeMonitorActive = !(name === 'reception' && (['kiosk', 'queue', 'queue-display'].includes(param) || visitorArrivalIsCallScreenRoute(param)))
+            const visitorHomeMonitorActive = !(name === 'reception' && (['kiosk', 'queue', 'queue-display', 'catalog'].includes(param) || visitorArrivalIsCallScreenRoute(param)))
                 && typeof visitorArrivalHomeMonitorAllowed === 'function'
                 && visitorArrivalHomeMonitorAllowed();
             if (!(visitorQueueScreenActive || visitorHomeMonitorActive) && typeof visitorArrivalStop === 'function') visitorArrivalStop();
@@ -5689,20 +5690,23 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             }
             if (!ROUTES[name]) name = 'dashboard';
             if (typeof recIsKioskAccount === 'function' && recIsKioskAccount() && (name !== 'reception' || param !== 'kiosk')) return navigate('reception/kiosk');
-            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && (['queue', 'queue-display', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) || visitorArrivalIsCallScreenRoute(param)))) return navigate('reception/queue');
+            if (typeof recIsQueueOnly === 'function' && recIsQueueOnly() && !(name === 'reception' && (['queue', 'queue-display', 'catalog', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) || visitorArrivalIsCallScreenRoute(param)))) return navigate('reception/queue');
             if (name === 'reception') {
                 const canReceptionAdmin = typeof recCanView === 'function' && recCanView();
                 const canQueueAdmin = typeof recCanQueueManage === 'function' && recCanQueueManage();
+                const canCatalogAdmin = typeof recCanMeasurementCatalogManage === 'function' && recCanMeasurementCatalogManage();
                 const canKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
                 const canVisitorArrivals = typeof recCanUseVisitorArrivals === 'function' && recCanUseVisitorArrivals();
                 if (!param && !canReceptionAdmin) {
                     if (canQueueAdmin) return navigate('reception/queue');
+                    if (canCatalogAdmin) return navigate('reception/catalog');
                     if (canKiosk) return navigate('reception/kiosk');
                     if (canVisitorArrivals) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : 'reception/reports');
                 }
                 if (param === 'kiosk' && !canKiosk) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/workspace' : 'home');
                 if (param === 'queue' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/workspace' : 'home');
                 if (param === 'queue-display' && !canQueueAdmin) return navigate(canReceptionAdmin ? 'reception' : canVisitorArrivals ? 'reception/workspace' : 'home');
+                if (param === 'catalog' && !canCatalogAdmin) return navigate(canReceptionAdmin ? 'reception' : canQueueAdmin ? 'reception/queue' : canVisitorArrivals ? 'reception/workspace' : 'home');
                 if (param === 'arrivals' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
                 if (param === 'workflow' && !canVisitorArrivals) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
                 if (param === 'workspace' && (!canVisitorArrivals || !visitorArrivalCanLoadQueue())) return navigate(canReceptionAdmin ? 'reception' : recCanVisitorReports() ? 'reception/reports' : 'home');
@@ -5712,13 +5716,13 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     const callInfo = visitorArrivalCallScreenInfo(param);
                     if (!visitorArrivalCanOpenCallScreen(callInfo.stage, callInfo.windowNo)) return navigate(visitorArrivalCanLoadQueue() ? 'reception/workspace' : 'home');
                 }
-                if (param && !['kiosk', 'queue', 'queue-display', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) && !visitorArrivalIsCallScreenRoute(param)) return navigate('reception');
+                if (param && !['kiosk', 'queue', 'queue-display', 'catalog', 'arrivals', 'workflow', 'workspace', 'reports'].includes(param) && !visitorArrivalIsCallScreenRoute(param)) return navigate('reception');
             }
             if (!(name === 'reception' && param === 'queue')) queueAdminStopAutoRefresh();
             if (!(name === 'reception' && param === 'queue-display')) queueDisplayStop();
             if (!(name === 'reception' && ['kiosk', 'queue'].includes(param))) queueDesignClockStop();
             document.body.classList.toggle('customer-kiosk-on', name === 'reception' && param === 'kiosk');
-            document.body.classList.toggle('customer-queue-admin-on', name === 'reception' && param === 'queue');
+            document.body.classList.toggle('customer-queue-admin-on', name === 'reception' && ['queue', 'catalog'].includes(param));
             document.body.classList.toggle('customer-queue-display-on', name === 'reception' && param === 'queue-display');
             document.body.classList.toggle('visitor-call-screen-on', name === 'reception' && visitorArrivalIsCallScreenRoute(param));
             if (!canAccessRoute(name)) {
@@ -5742,7 +5746,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             const animatePage = routeKey !== lastAnimatedRoute;
             lastAnimatedRoute = routeKey;
             const dir = navDirection; navDirection = 'forward';
-            const skipPageMotion = (name === 'finance') || (name === 'shipping' && param === 'screen') || (name === 'reception' && ['kiosk', 'queue', 'queue-display'].includes(param));
+            const skipPageMotion = (name === 'finance') || (name === 'shipping' && param === 'screen') || (name === 'reception' && ['kiosk', 'queue', 'queue-display', 'catalog'].includes(param));
             const applyView = () => {
                 el('pageTitle').textContent = view.title;
                 const subEl = el('pageSub');
@@ -5751,7 +5755,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 const contentEl = el('content');
                 contentEl.classList.remove('motion-stagger', 'page-slide-in');
                 contentEl.innerHTML = view.html;
-                if (name !== 'finance' && !(name === 'reception' && ['kiosk', 'queue', 'queue-display'].includes(param))) contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
+                if (name !== 'finance' && !(name === 'reception' && ['kiosk', 'queue', 'queue-display', 'catalog'].includes(param))) contentEl.insertAdjacentHTML('afterbegin', checkReportBanner());
                 renderChrome(name);
                 if (view.after) view.after();
                 if (visitorHomeMonitorActive && typeof visitorArrivalStart === 'function') visitorArrivalStart();
@@ -14945,6 +14949,15 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         let queueAdminError = '';
         let queueAdminServiceFilter = 'all';
         let queueAdminPollTimer = null;
+        let queueMeasurementCatalogData = { categories: [], products: [], updatedAt: '' };
+        let queueMeasurementCatalogLoadedUid = '';
+        let queueMeasurementCatalogLoading = false;
+        let queueMeasurementCatalogError = '';
+        let queueMeasurementCatalogPromise = null;
+        let queueMeasurementCatalogSaveBusy = false;
+        let queueMeasurementCatalogAdminDraft = null;
+        let queueMeasurementCatalogRequestId = 0;
+        let queueKioskMeasurementNumericPad = null;
         let queueDisplayItems = [];
         let queueDisplayDay = '';
         let queueDisplayLoading = false;
@@ -15007,6 +15020,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         const recCanAnalytics = () => isSystemAdmin() || can('reception.analytics');
         const recCanDelete    = () => isSystemAdmin() || can('reception.delete');
         const recCanQueueManage = () => isSystemAdmin() || can('reception.queue.manage');
+        const recCanMeasurementCatalogManage = () => isSystemAdmin() || can('reception.measurement.catalog.manage');
         const recCanVisitorManage = () => isSystemAdmin() || recCanQueueManage() || can('reception.visitors.manage');
         const recCanVisitorViewAll = () => recCanVisitorManage() || (!currentRepId() && can('reception.visitors.view'));
         const recCanVisitorReports = () => recCanVisitorManage() || can('reception.visitors.reports');
@@ -15019,7 +15033,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         // reception.create permission needed to read the existing representative name directory.
         const recIsKioskAccount = () => !isSystemAdmin() && can('reception.kiosk') && ![
             'reception.viewAll', 'reception.view', 'reception.manage', 'reception.outcome',
-            'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage',
+            'reception.analytics', 'reception.delete', 'reception.ownRep', 'reception.queue.manage', 'reception.measurement.catalog.manage',
             'reception.visitors.view', 'reception.visitors.claim', 'reception.visitors.complete',
             'reception.visitors.transfer', 'reception.visitors.computer', 'reception.visitors.cashier',
             'reception.visitors.shipping', 'reception.visitors.reports', 'reception.visitors.manage'
@@ -16369,6 +16383,14 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 queueAdminLoadingTab = '';
                 queueAdminError = '';
                 queueAdminServiceFilter = 'all';
+                queueMeasurementCatalogData = { categories: [], products: [], updatedAt: '' };
+                queueMeasurementCatalogLoadedUid = '';
+                queueMeasurementCatalogLoading = false;
+                queueMeasurementCatalogError = '';
+                queueMeasurementCatalogPromise = null;
+                queueMeasurementCatalogAdminDraft = null;
+                queueMeasurementCatalogRequestId++;
+                queueKioskMeasurementNumericPad = null;
                 queueAdminStopAutoRefresh();
                 queueDisplayStop();
                 queueAdminRequestId++;
@@ -16390,6 +16412,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     queueBackendCheckPromise = null;
                     if (parseRoute().name === 'reception' && parseRoute().param === 'kiosk') queueKioskRepaint();
                     if (parseRoute().name === 'reception' && parseRoute().param === 'queue') queueAdminRepaint();
+                    if (parseRoute().name === 'reception' && parseRoute().param === 'catalog') queueMeasurementCatalogAdminRepaint();
                 }
             });
             queueBackendCheckPromise = promise;
@@ -17586,9 +17609,11 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         function queueDesignHeaderHtml(active, extraTools = '') {
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
+            const canManageCatalog = typeof recCanMeasurementCatalogManage === 'function' && recCanMeasurementCatalogManage();
             const modes = [
                 canOpenKiosk ? { id: 'kiosk', route: 'reception/kiosk', icon: 'fa-ticket', label: 'شاشة العميل (حجز رقم)' } : null,
                 canManageQueue ? { id: 'admin', route: 'reception/queue', icon: 'fa-list-check', label: 'لوحة الموظف' } : null,
+                canManageCatalog ? { id: 'catalog', route: 'reception/catalog', icon: 'fa-layer-group', label: 'كتالوج الحاسبة' } : null,
                 canManageQueue ? { id: 'display', route: 'reception/queue-display', icon: 'fa-display', label: 'شاشة العرض' } : null
             ].filter(Boolean);
             const nav = active === 'kiosk' ? '' : modes.map(mode => `<button type="button" class="cq-design-tab ${active === mode.id ? 'is-active' : ''}" ${active === mode.id ? 'aria-current="page"' : ''} onclick="navigate('${mode.route}')"><i class="fa-solid ${mode.icon}" aria-hidden="true"></i><span>${mode.label}</span></button>`).join('');
@@ -17620,6 +17645,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
 
         function queueKioskView() {
             queueKioskInjectStyles();
+            queueKioskInjectMeasurementStyles();
             document.body.classList.add('customer-kiosk-on');
             return { title: 'حجز رقم', actions: '', html: queueKioskPageHtml(), after: () => {
                 queueDesignClockStart();
@@ -17718,6 +17744,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 if (!selected || (flow === 'measurement' && selected.code !== 'C')) return;
                 queueKioskState.queueService = selected.code;
                 if (flow === 'measurement' && !queueKioskState.measurement) queueKioskState.measurement = queueKioskMeasurementNewState();
+                if (flow === 'measurement') queueMeasurementCatalogLoad(true);
             } else {
                 queueKioskState.queueService = '';
             }
@@ -18842,7 +18869,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             const route = parseRoute();
             const onVisitorPage = route.name === 'reception'
                 && (['arrivals', 'workflow', 'workspace'].includes(route.param) || visitorArrivalIsCallScreenRoute(route.param));
-            const monitorAllowed = !(route.name === 'reception' && ['kiosk', 'queue', 'queue-display'].includes(route.param)) && visitorArrivalHomeMonitorAllowed();
+            const monitorAllowed = !(route.name === 'reception' && ['kiosk', 'queue', 'queue-display', 'catalog'].includes(route.param)) && visitorArrivalHomeMonitorAllowed();
             return !document.hidden && (onVisitorPage || monitorAllowed);
         }
 
@@ -19915,9 +19942,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         function queueReceptionLauncherHtml() {
             const canOpenKiosk = typeof recCanOpenKiosk === 'function' && recCanOpenKiosk();
             const canManageQueue = typeof recCanQueueManage === 'function' && recCanQueueManage();
+            const canManageCatalog = typeof recCanMeasurementCatalogManage === 'function' && recCanMeasurementCatalogManage();
             const canViewArrivals = visitorArrivalCanLoadQueue();
             const canViewReports = recCanVisitorReports();
-            const links = `${canViewArrivals ? visitorArrivalCallScreenLinks() : ''}${canViewArrivals ? `<button type="button" onclick="navigate('reception/workspace')" class="${BTN_PRIMARY}"><i class="fa-solid fa-briefcase"></i><span>شاشة العمل حسب القسم</span></button>` : ''}${canViewReports ? `<button type="button" onclick="navigate('reception/reports')" class="${BTN_SECONDARY}"><i class="fa-solid fa-chart-column"></i><span>تقارير حركة الزوار</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>${queueDisplayOpenLink()}` : ''}`;
+            const links = `${canViewArrivals ? visitorArrivalCallScreenLinks() : ''}${canViewArrivals ? `<button type="button" onclick="navigate('reception/workspace')" class="${BTN_PRIMARY}"><i class="fa-solid fa-briefcase"></i><span>شاشة العمل حسب القسم</span></button>` : ''}${canViewReports ? `<button type="button" onclick="navigate('reception/reports')" class="${BTN_SECONDARY}"><i class="fa-solid fa-chart-column"></i><span>تقارير حركة الزوار</span></button>` : ''}${canOpenKiosk ? `<button type="button" onclick="navigate('reception/kiosk')" class="${BTN_PRIMARY}"><i class="fa-solid fa-tablet-screen-button"></i><span>شاشة الاستقبال</span></button>` : ''}${canManageQueue ? `<button type="button" onclick="navigate('reception/queue')" class="${BTN_SECONDARY}"><i class="fa-solid fa-list-check"></i><span>إدارة الطابور والشكاوى</span></button>${queueDisplayOpenLink()}` : ''}${canManageCatalog ? `<button type="button" onclick="navigate('reception/catalog')" class="${BTN_SECONDARY}"><i class="fa-solid fa-layer-group"></i><span>كتالوج المقاسات</span></button>` : ''}`;
             return `<section class="rounded-2xl border border-cyan-200 bg-gradient-to-l from-cyan-50 via-white to-indigo-50 p-4 sm:p-5 shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-4"><div class="min-w-0"><span class="text-[11px] font-black tracking-wide text-cyan-700">CUSTOMER QUEUE MANAGEMENT</span><h3 class="font-black text-lg text-slate-900 mt-1">نظام تنظيم واستقبال العملاء</h3><p class="text-xs text-slate-600 mt-1">شاشة عميل كاملة، ولوحة للنداء وتحديث الحالات، وشاشة عرض لنداءات الأقسام.</p></div>
                 <div class="flex flex-wrap gap-2">${links}</div></div>
@@ -19934,6 +19962,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             if (visitorArrivalIsCallScreenRoute(param)) return visitorArrivalCallScreenView();
             if (param === 'kiosk') return queueKioskView();
             if (param === 'queue') return queueAdminView();
+            if (param === 'catalog') return queueMeasurementCatalogAdminView();
             if (param === 'queue-display') return queueDisplayView();
             if (param === 'arrivals') return visitorArrivalBoardView();
             if (param === 'workflow') return visitorArrivalWorkflowView();
@@ -44444,6 +44473,878 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return Object.keys(updates).length;
         };
 
+
+        // Touch-first measurement catalog and guided calculator.
+        const QUEUE_MEASURE_CATALOG_DEFAULT_CATEGORIES = [
+            { id: 'ceramic', label: 'سيراميك', unitType: 'area', active: true, builtIn: true },
+            { id: 'porcelain', label: 'بورسلين', unitType: 'area', active: true, builtIn: true },
+            { id: 'sanitary', label: 'صحي', unitType: 'piece', active: true, builtIn: true },
+            { id: 'doors', label: 'أبواب', unitType: 'piece', active: true, builtIn: true }
+        ];
+
+        function queueKioskMeasurementNewDraft() {
+            return { roomType: '', categoryId: '', length: '', width: '', directArea: '', wastePercent: '10', quantity: '', selections: [] };
+        }
+
+        function queueKioskMeasurementNewState() {
+            return { current: queueKioskMeasurementNewDraft(), items: [], preview: false, quoteNo: '', printed: false, step: 1 };
+        }
+
+        function queueMeasurementCatalogUserId() {
+            return String((fbAuth && fbAuth.currentUser && fbAuth.currentUser.uid) || (fbUser && fbUser.uid) || sessionUserId || '');
+        }
+
+        function queueMeasurementCatalogClone(value) {
+            return JSON.parse(JSON.stringify(value || { categories: [], products: [], updatedAt: '' }));
+        }
+
+        function queueMeasurementCatalogNormalizeClient(value) {
+            const source = value && typeof value === 'object' ? value : {};
+            const categories = Array.isArray(source.categories) ? source.categories : [];
+            const products = Array.isArray(source.products) ? source.products : [];
+            return {
+                categories: categories.filter(row => row && row.id && row.label && ['area', 'piece'].includes(row.unitType)).map(row => ({
+                    id: String(row.id), label: String(row.label), unitType: row.unitType, active: row.active !== false, builtIn: row.builtIn === true
+                })),
+                products: products.filter(row => row && row.id && row.categoryId && row.label && row.color).map(row => ({
+                    id: String(row.id), categoryId: String(row.categoryId), label: String(row.label), color: String(row.color),
+                    price: Number(row.price) || 0, tileWidthCm: Number(row.tileWidthCm) || 0, tileLengthCm: Number(row.tileLengthCm) || 0,
+                    active: row.active !== false
+                })),
+                updatedAt: String(source.updatedAt || '')
+            };
+        }
+
+        function queueMeasurementCatalogLoad(force = false) {
+            const uid = queueMeasurementCatalogUserId();
+            if (!uid) {
+                queueMeasurementCatalogError = 'سجّل الدخول بحساب الكشك أو الإدارة لعرض الكتالوج.';
+                return Promise.resolve(false);
+            }
+            if (!force && queueMeasurementCatalogLoadedUid === uid) return Promise.resolve(true);
+            if (queueMeasurementCatalogLoading && queueMeasurementCatalogPromise) return queueMeasurementCatalogPromise;
+            const requestId = ++queueMeasurementCatalogRequestId;
+            queueMeasurementCatalogLoading = true;
+            queueMeasurementCatalogError = '';
+            queueMeasurementCatalogPromise = queueCall('getMeasurementCatalog').then(result => {
+                if (requestId !== queueMeasurementCatalogRequestId) return false;
+                queueMeasurementCatalogData = queueMeasurementCatalogNormalizeClient(result && result.catalog);
+                queueMeasurementCatalogLoadedUid = uid;
+                queueMeasurementCatalogAdminDraft = queueMeasurementCatalogClone(queueMeasurementCatalogData);
+                return true;
+            }).catch(error => {
+                if (requestId === queueMeasurementCatalogRequestId) {
+                    queueMeasurementCatalogError = queueFunctionErrorMessage(error, 'تعذر تحميل كتالوج المقاسات.');
+                    queueMeasurementCatalogLoadedUid = '';
+                }
+                return false;
+            }).finally(() => {
+                if (requestId === queueMeasurementCatalogRequestId) {
+                    queueMeasurementCatalogLoading = false;
+                    queueMeasurementCatalogPromise = null;
+                    const route = parseRoute();
+                    if (route.name === 'reception' && route.param === 'kiosk' && queueKioskState.flow === 'measurement') queueKioskRepaint();
+                    if (route.name === 'reception' && route.param === 'catalog') queueMeasurementCatalogAdminRepaint();
+                }
+            });
+            const route = parseRoute();
+            if (route.name === 'reception' && route.param === 'kiosk' && queueKioskState.flow === 'measurement') queueKioskRepaint();
+            if (route.name === 'reception' && route.param === 'catalog') queueMeasurementCatalogAdminRepaint();
+            return queueMeasurementCatalogPromise;
+        }
+
+        function queueMeasurementCatalogActiveCategories(includeSelected = '') {
+            const categories = queueMeasurementCatalogData && Array.isArray(queueMeasurementCatalogData.categories)
+                ? queueMeasurementCatalogData.categories : [];
+            return categories.filter(category => category.active !== false || category.id === includeSelected);
+        }
+
+        function queueKioskMeasurementSetRoom(roomType) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current || !QUEUE_KIOSK_MEASURE_ROOMS.some(room => room.key === roomType)) return;
+            queueKioskArmPrivacyTimer();
+            measurement.current.roomType = roomType;
+            measurement.step = 2;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementSetCategory(categoryId) {
+            const measurement = queueKioskState.measurement;
+            const category = queueMeasurementCatalogActiveCategories(measurement && measurement.current && measurement.current.categoryId).find(row => row.id === categoryId);
+            const hasActiveProducts = (queueMeasurementCatalogData.products || []).some(product => product.categoryId === categoryId && product.active !== false);
+            if (!measurement || !measurement.current || !category || (!hasActiveProducts && measurement.current.categoryId !== categoryId)) return;
+            queueKioskArmPrivacyTimer();
+            if (measurement.current.categoryId !== categoryId) {
+                measurement.current.categoryId = categoryId;
+                measurement.current.selections = [];
+                measurement.current.length = '';
+                measurement.current.width = '';
+                measurement.current.quantity = '';
+                measurement.current.wastePercent = '10';
+            }
+            measurement.step = 3;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementCategory(draft = queueKioskState.measurement && queueKioskState.measurement.current) {
+            if (!draft) return null;
+            return (queueMeasurementCatalogData.categories || []).find(category => category.id === draft.categoryId) || null;
+        }
+
+        function queueKioskMeasurementPadOpen(field, label) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current || !['length', 'width', 'quantity'].includes(field)) return;
+            queueKioskArmPrivacyTimer();
+            queueKioskMeasurementNumericPad = { field, label, value: String(measurement.current[field] || ''), open: true };
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementPadPress(key) {
+            const pad = queueKioskMeasurementNumericPad;
+            if (!pad || !pad.open) return;
+            queueKioskArmPrivacyTimer();
+            let value = String(pad.value || '');
+            if (key === 'clear') value = '';
+            else if (key === 'back') value = value.slice(0, -1);
+            else if (key === '.') {
+                if (pad.field !== 'quantity' && !value.includes('.')) value = value ? `${value}.` : '0.';
+            } else if (/^\d$/.test(String(key))) {
+                if (value.replace('.', '').length >= 9) return;
+                value = value === '0' ? String(key) : `${value}${key}`;
+            }
+            pad.value = value;
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementPadCancel() {
+            queueKioskArmPrivacyTimer();
+            queueKioskMeasurementNumericPad = null;
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementPadConfirm() {
+            const pad = queueKioskMeasurementNumericPad;
+            const measurement = queueKioskState.measurement;
+            if (!pad || !measurement || !measurement.current) return;
+            queueKioskArmPrivacyTimer();
+            const value = String(pad.value || '').trim();
+            const number = value ? queueKioskMeasurementNumber(value) : 0;
+            if (!Number.isFinite(number) || number < 0 || (pad.field === 'quantity' && value && !Number.isInteger(number))) {
+                queueKioskState.notice = pad.field === 'quantity' ? 'عدد القطع لازم يكون رقمًا صحيحًا.' : 'راجع الرقم المدخل.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskMeasurementNumericPad = null;
+                queueKioskRepaint();
+                return;
+            }
+            measurement.current[pad.field] = value;
+            queueKioskMeasurementNumericPad = null;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementPadButton(field, label, value) {
+            const display = String(value || '').trim();
+            return `<button type="button" class="cq-mw-number-field" onclick="queueKioskMeasurementPadOpen('${field}','${esc(label)}')"><small>${esc(label)}</small><strong>${display ? esc(fmtNumber(queueKioskMeasurementNumber(display), field === 'quantity' ? 0 : 2)) : 'اضغط لإدخال الرقم'}</strong><span>لوحة أرقام لمس <i class="fa-solid fa-calculator"></i></span></button>`;
+        }
+
+        function queueKioskMeasurementPadHtml() {
+            const pad = queueKioskMeasurementNumericPad;
+            if (!pad || !pad.open) return '';
+            const keys = ['7','8','9','4','5','6','1','2','3','clear','0', pad.field === 'quantity' ? 'back' : '.'];
+            const labels = { clear: 'مسح', back: '⌫', '.': '٫' };
+            return `<div class="cq-mw-pad-backdrop" onclick="queueKioskMeasurementPadCancel()" role="presentation"><section class="cq-mw-pad" dir="rtl" role="dialog" aria-modal="true" aria-label="لوحة إدخال رقم" onclick="event.stopPropagation()"><div class="cq-mw-pad-head"><div><small>إدخال رقمي</small><strong>${esc(pad.label)}</strong></div><button type="button" aria-label="إغلاق" onclick="queueKioskMeasurementPadCancel()"><i class="fa-solid fa-xmark"></i></button></div><div class="cq-mw-pad-value" dir="ltr">${esc(pad.value || '—')}</div><div class="cq-mw-pad-keys">${keys.map(key => `<button type="button" class="${['clear','back','.'].includes(key) ? 'is-action' : ''}" onclick="queueKioskMeasurementPadPress('${key}')">${labels[key] || ({'0':'٠','1':'١','2':'٢','3':'٣','4':'٤','5':'٥','6':'٦','7':'٧','8':'٨','9':'٩'})[key]}</button>`).join('')}</div><div class="cq-mw-pad-actions"><button type="button" onclick="queueKioskMeasurementPadCancel()">إلغاء</button><button type="button" class="is-done" onclick="queueKioskMeasurementPadConfirm()">تم <i class="fa-solid fa-check"></i></button></div></section></div>`;
+        }
+
+        function queueKioskMeasurementSetWaste(value) {
+            const measurement = queueKioskState.measurement;
+            const number = Number(value);
+            if (!measurement || !measurement.current || ![0, 5, 10, 15, 20, 25, 30].includes(number)) return;
+            queueKioskArmPrivacyTimer();
+            measurement.current.wastePercent = String(number);
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementSelectedProducts(draft = queueKioskState.measurement && queueKioskState.measurement.current) {
+            if (!draft) return [];
+            const products = Array.isArray(queueMeasurementCatalogData.products) ? queueMeasurementCatalogData.products : [];
+            return (Array.isArray(draft.selections) ? draft.selections : []).map(selection => ({
+                selection,
+                product: products.find(product => product.id === selection.productId)
+            })).filter(row => row.product);
+        }
+
+        function queueKioskMeasurementProductOptions(draft = queueKioskState.measurement && queueKioskState.measurement.current) {
+            const category = queueKioskMeasurementCategory(draft);
+            if (!category) return [];
+            const all = (queueMeasurementCatalogData.products || []).filter(product => product.categoryId === category.id && product.active !== false);
+            const selected = queueKioskMeasurementSelectedProducts(draft);
+            const size = selected.length && category.unitType === 'area'
+                ? `${selected[0].product.tileWidthCm}x${selected[0].product.tileLengthCm}` : '';
+            return all.filter(product => !size || `${product.tileWidthCm}x${product.tileLengthCm}` === size);
+        }
+
+        function queueKioskMeasurementToggleProduct(productId) {
+            const measurement = queueKioskState.measurement;
+            const draft = measurement && measurement.current;
+            if (!draft || !draft.categoryId) return;
+            queueKioskArmPrivacyTimer();
+            const product = (queueMeasurementCatalogData.products || []).find(row => row.id === productId && row.categoryId === draft.categoryId);
+            const selections = Array.isArray(draft.selections) ? draft.selections : (draft.selections = []);
+            const index = selections.findIndex(row => row.productId === productId);
+            if (index >= 0) selections.splice(index, 1);
+            else {
+                if (!product || product.active === false) return;
+                if (selections.length >= 4) {
+                    queueKioskState.notice = 'يمكن اختيار 4 ألوان كحد أقصى.';
+                    queueKioskState.noticeKind = 'warning';
+                    queueKioskRepaint();
+                    return;
+                }
+                selections.push({ productId, percent: 0 });
+            }
+            if (!selections.length) {
+                queueKioskState.notice = '';
+                queueKioskRepaint();
+                return;
+            }
+            const share = Math.floor(100 / selections.length);
+            let remainder = 100 - share * selections.length;
+            selections.forEach(row => { row.percent = share + (remainder-- > 0 ? 1 : 0); });
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementSharePresets(count) {
+            if (count === 1) return [[100]];
+            if (count === 2) return [[50, 50], [70, 30], [60, 40], [30, 70], [40, 60]];
+            if (count === 3) return [[50, 25, 25], [25, 50, 25], [25, 25, 50], [40, 30, 30], [30, 40, 30], [30, 30, 40]];
+            if (count === 4) return [[25, 25, 25, 25]];
+            return [];
+        }
+
+        function queueKioskMeasurementSetSharePreset(encoded) {
+            const measurement = queueKioskState.measurement;
+            const selections = measurement && measurement.current && measurement.current.selections;
+            if (!Array.isArray(selections) || !selections.length) return;
+            queueKioskArmPrivacyTimer();
+            const values = String(encoded || '').split(',').map(Number);
+            if (values.length !== selections.length || values.some(value => !Number.isInteger(value) || value < 0 || value > 100)
+                || values.reduce((sum, value) => sum + value, 0) !== 100) return;
+            selections.forEach((selection, index) => { selection.percent = values[index]; });
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementCalculateFromCatalog(draft) {
+            const category = queueKioskMeasurementCategory(draft);
+            const room = QUEUE_KIOSK_MEASURE_ROOMS.find(row => row.key === draft.roomType);
+            if (!category) throw new Error('اختر نوع المنتج.');
+            if (!room) throw new Error('اختر المكان.');
+            const rows = queueKioskMeasurementSelectedProducts(draft);
+            if (!rows.length || rows.length > 4) throw new Error('اختر صنفًا واحدًا على الأقل.');
+            const shares = rows.reduce((sum, row) => sum + (Number(row.selection.percent) || 0), 0);
+            if (shares !== 100) throw new Error('اختَر توزيعًا يساوي 100٪.');
+            if (category.unitType === 'area') {
+                const firstSize = `${rows[0].product.tileWidthCm}x${rows[0].product.tileLengthCm}`;
+                if (rows.some(row => `${row.product.tileWidthCm}x${row.product.tileLengthCm}` !== firstSize)) {
+                    throw new Error('اختَر ألوانًا من نفس مقاس البلاطة.');
+                }
+            }
+            const colors = rows.map(row => ({
+                name: `${row.product.color} · ${row.product.label}`,
+                percent: String(row.selection.percent),
+                price: String(row.product.price),
+                catalogProductId: row.product.id,
+                productLabel: row.product.label,
+                colorLabel: row.product.color
+            }));
+            const firstProduct = rows[0].product;
+            const isArea = category.unitType === 'area';
+            const item = queueKioskMeasurementCalculate({
+                roomType: draft.roomType,
+                roomName: '',
+                materialType: isArea ? 'ceramic' : 'sanitary',
+                model: rows.map(row => row.product.label).join('، '),
+                length: draft.length || '', width: draft.width || '', directArea: '',
+                tileWidth: String(firstProduct.tileWidthCm || 60), tileLength: String(firstProduct.tileLengthCm || 60),
+                wastePercent: draft.wastePercent || '10', quantity: draft.quantity || '',
+                colors, note: ''
+            });
+            item.materialType = category.id;
+            item.materialLabel = category.label;
+            item.unitType = category.unitType;
+            item.model = [...new Set(rows.map(row => row.product.label))].join('، ');
+            item.colors = item.colors.map((color, index) => ({
+                ...color,
+                catalogProductId: rows[index].product.id,
+                productLabel: rows[index].product.label,
+                colorLabel: rows[index].product.color,
+                tileWidthCm: Number(rows[index].product.tileWidthCm) || 0,
+                tileLengthCm: Number(rows[index].product.tileLengthCm) || 0
+            }));
+            return item;
+        }
+
+        function queueKioskMeasurementAdvance() {
+            const measurement = queueKioskState.measurement;
+            const draft = measurement && measurement.current;
+            const category = queueKioskMeasurementCategory(draft);
+            if (!measurement || !draft) return;
+            queueKioskArmPrivacyTimer();
+            if (measurement.step === 3) {
+                if (!category) {
+                    queueKioskState.notice = 'اختر نوع المنتج أولًا.';
+                    queueKioskState.noticeKind = 'warning';
+                } else if (category.unitType === 'area') {
+                    const length = queueKioskMeasurementNumber(draft.length);
+                    const width = queueKioskMeasurementNumber(draft.width);
+                    if (!(length > 0) || !(width > 0)) {
+                        queueKioskState.notice = 'أدخل طول المكان وعرضه بالمتر.';
+                        queueKioskState.noticeKind = 'warning';
+                    } else {
+                        measurement.step = 4;
+                        queueKioskState.notice = '';
+                    }
+                } else {
+                    const quantity = queueKioskMeasurementNumber(draft.quantity);
+                    if (!(quantity > 0) || !Number.isInteger(quantity)) {
+                        queueKioskState.notice = 'أدخل عدد القطع كرقم صحيح.';
+                        queueKioskState.noticeKind = 'warning';
+                    } else {
+                        measurement.step = 4;
+                        queueKioskState.notice = '';
+                    }
+                }
+            } else if (measurement.step === 4) {
+                try {
+                    queueKioskMeasurementCalculateFromCatalog(draft);
+                    measurement.step = 5;
+                    queueKioskState.notice = '';
+                } catch (error) {
+                    queueKioskState.notice = error && error.message || 'راجع اختيارات الصنف والنسب.';
+                    queueKioskState.noticeKind = 'warning';
+                }
+            }
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementStepBack() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement) return;
+            queueKioskArmPrivacyTimer();
+            if (queueKioskMeasurementNumericPad) {
+                queueKioskMeasurementNumericPad = null;
+                queueKioskRepaint();
+                return;
+            }
+            if (measurement.step <= 1) {
+                queueKioskBack();
+                return;
+            }
+            measurement.step--;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementWizardStepTitle(step) {
+            return ({ 1: 'اختيار المكان', 2: 'اختيار الفئة', 3: 'المقاس والكمية', 4: 'اختيار اللون والصنف', 5: 'مراجعة المكان' })[step] || 'حساب المقاسات';
+        }
+
+        function queueKioskMeasurementSavedItemsHtml(items) {
+            const rows = Array.isArray(items) ? items : [];
+            if (!rows.length) return '';
+            return `<section class="cq-mw-saved"><div class="cq-mw-saved-head"><strong><i class="fa-solid fa-list-check"></i> أماكن بالمقايسة</strong><span>${rows.length}</span><button type="button" onclick="queueKioskMeasurementPreview()">مراجعة وطباعة</button></div><div class="cq-mw-saved-list">${rows.map((item, index) => `<article><div><b>${esc(item.roomLabel || 'مكان')}</b><small>${esc(item.materialLabel || '')} · ${fmtMoney(item.total)}</small></div><div class="cq-mw-saved-actions"><button type="button" aria-label="تعديل" onclick="queueKioskMeasurementEditItem(${index})"><i class="fa-solid fa-pen"></i></button><button type="button" aria-label="حذف" onclick="queueKioskMeasurementRemoveItem(${index})"><i class="fa-solid fa-trash"></i></button></div></article>`).join('')}</div></section>`;
+        }
+
+        function queueKioskMeasurementProductSelectionHtml(measurement) {
+            const draft = measurement.current;
+            const category = queueKioskMeasurementCategory(draft);
+            if (!category) return '<div class="cq-mw-empty">اختَر نوع المنتج للمتابعة.</div>';
+            const options = queueKioskMeasurementProductOptions(draft);
+            const selected = queueKioskMeasurementSelectedProducts(draft);
+            const selectedIds = new Set(selected.map(row => row.product.id));
+            const productCards = options.map(product => {
+                const chosen = selectedIds.has(product.id);
+                return `<button type="button" class="cq-mw-product-card ${chosen ? 'is-selected' : ''}" aria-pressed="${chosen}" onclick="queueKioskMeasurementToggleProduct('${esc(product.id)}')"><span class="cq-mw-product-check"><i class="fa-solid ${chosen ? 'fa-check' : 'fa-plus'}"></i></span><strong>${esc(product.color)}</strong><small>${esc(product.label)}</small><b>${fmtMoney(product.price)} <small>/ ${category.unitType === 'area' ? 'م²' : 'قطعة'}</small></b>${category.unitType === 'area' ? `<em>${fmtNumber(product.tileWidthCm)} × ${fmtNumber(product.tileLengthCm)} سم</em>` : ''}</button>`;
+            }).join('');
+            const presets = queueKioskMeasurementSharePresets(selected.length);
+            const currentShares = selected.map(row => Number(row.selection.percent) || 0).join(',');
+            const shareCards = selected.length ? `<div class="cq-mw-share-box"><div class="cq-mw-share-title"><strong>توزيع النسب</strong><span>المجموع لازم يبقى 100٪</span></div><div class="cq-mw-share-options">${presets.map(values => {
+                const encoded = values.join(',');
+                const isCurrent = encoded === currentShares;
+                return `<button type="button" class="${isCurrent ? 'is-active' : ''}" onclick="queueKioskMeasurementSetSharePreset('${encoded}')">${values.join(' / ')}٪</button>`;
+            }).join('')}</div><div class="cq-mw-selected-colors">${selected.map(row => `<div><span>${esc(row.product.color)} · ${esc(row.product.label)}</span><b>${fmtNumber(row.selection.percent, 0)}٪</b><button type="button" onclick="queueKioskMeasurementToggleProduct('${esc(row.product.id)}')" aria-label="إزالة اللون"><i class="fa-solid fa-xmark"></i></button></div>`).join('')}</div></div>` : '';
+            return `<div class="cq-mw-product-intro"><strong>اختار من الأصناف المتاحة</strong><span>${selected.length} من 4 ألوان</span></div>${productCards ? `<div class="cq-mw-product-grid">${productCards}</div>` : `<div class="cq-mw-empty">لا توجد أصناف مضافة لهذه الفئة حاليًا. راجع الإدارة لإضافتها.</div>`}${shareCards}`;
+        }
+
+        function queueKioskMeasurementReviewHtml(measurement) {
+            let item;
+            let error = '';
+            try { item = queueKioskMeasurementCalculateFromCatalog(measurement.current); }
+            catch (exception) { error = exception && exception.message || 'راجع البيانات.'; }
+            if (!item) return `<div class="cq-mw-review-error"><i class="fa-solid fa-circle-exclamation"></i><span>${esc(error)}</span><button type="button" onclick="queueKioskMeasurementStepBack()">رجوع</button></div>`;
+            const metric = item.isTile
+                ? `<div><small>المساحة</small><strong>${fmtNumber(item.baseArea, 2)} م²</strong></div><div><small>بعد الهالك ${fmtNumber(item.wastePercent, 0)}٪</small><strong>${fmtNumber(item.requiredArea, 2)} م²</strong></div><div><small>عدد البلاط</small><strong>${fmtNumber(item.totalQuantity, 0)}</strong></div>`
+                : `<div><small>عدد القطع</small><strong>${fmtNumber(item.totalQuantity, 0)}</strong></div>`;
+            const lines = item.colors.map(color => `<li><span>${esc(color.colorLabel || color.name)} · ${fmtNumber(color.percent, 0)}٪</span><b>${item.isTile ? `${fmtNumber(color.tileCount, 0)} بلاطة` : `${fmtNumber(color.quantity, 0)} قطعة`}</b><strong>${fmtMoney(color.amount)}</strong></li>`).join('');
+            return `<div class="cq-mw-review"><div class="cq-mw-review-title"><span>${esc(item.roomLabel)}</span><b>${esc(item.materialLabel)}</b></div><div class="cq-mw-review-metrics">${metric}</div><ul>${lines}</ul><div class="cq-mw-review-total"><span>الإجمالي التقديري</span><strong>${fmtMoney(item.total)}</strong></div><div class="cq-mw-review-actions"><button type="button" class="cq-mw-secondary" onclick="queueKioskMeasurementStepBack()">تعديل الاختيارات</button><button type="button" class="cq-mw-primary" onclick="queueKioskMeasurementAddItem()">إضافة المكان للمقايسة <i class="fa-solid fa-plus"></i></button></div></div>`;
+        }
+
+        function queueKioskMeasurementWizardBodyHtml(measurement) {
+            const draft = measurement.current;
+            const step = Number(measurement.step) || 1;
+            if (step === 1) {
+                const roomCards = QUEUE_KIOSK_MEASURE_ROOMS.map((room, index) => `<button type="button" class="cq-mw-choice-card" onclick="queueKioskMeasurementSetRoom('${esc(room.key)}')"><span>${['fa-couch','fa-utensils','fa-bath','fa-sun','fa-water','fa-ellipsis'][index] ? `<i class="fa-solid ${['fa-couch','fa-utensils','fa-bath','fa-sun','fa-water','fa-ellipsis'][index]}"></i>` : ''}</span><strong>${esc(room.label)}</strong></button>`).join('');
+                return `<div class="cq-mw-choice-grid">${roomCards}</div>`;
+            }
+            if (step === 2) {
+                const categories = queueMeasurementCatalogActiveCategories(draft.categoryId).filter(category => category.id === draft.categoryId || (queueMeasurementCatalogData.products || []).some(product => product.categoryId === category.id && product.active !== false));
+                const cards = categories.map(category => `<button type="button" class="cq-mw-choice-card" onclick="queueKioskMeasurementSetCategory('${esc(category.id)}')"><span><i class="fa-solid ${category.unitType === 'area' ? 'fa-border-all' : 'fa-box-open'}"></i></span><strong>${esc(category.label)}</strong><small>${category.unitType === 'area' ? 'حساب بالمتر والبلاط' : 'حساب بالقطعة'}</small></button>`).join('');
+                return cards ? `<div class="cq-mw-choice-grid">${cards}</div>` : '<div class="cq-mw-empty">لا توجد فئات مفعّلة. راجع الإدارة.</div>';
+            }
+            if (step === 3) {
+                const category = queueKioskMeasurementCategory(draft);
+                if (!category) return '<div class="cq-mw-empty">اختَر نوع المنتج للمتابعة.</div>';
+                if (category.unitType === 'area') {
+                    const wasteOptions = [0, 5, 10, 15, 20, 25, 30];
+                    return `<div class="cq-mw-measure-fields">${queueKioskMeasurementPadButton('length', 'طول المكان · متر', draft.length)}${queueKioskMeasurementPadButton('width', 'عرض المكان · متر', draft.width)}</div><div class="cq-mw-waste"><div><strong>الهالك والقص</strong><small>الافتراضي 10٪</small></div><div class="cq-mw-waste-options">${wasteOptions.map(value => `<button type="button" class="${Number(draft.wastePercent) === value ? 'is-active' : ''}" onclick="queueKioskMeasurementSetWaste(${value})">${value}٪</button>`).join('')}</div></div><p class="cq-mw-hint"><i class="fa-solid fa-circle-info"></i> مقاس البلاطة يتحدد تلقائيًا من الصنف الذي تختاره.</p>`;
+                }
+                return `<div class="cq-mw-measure-fields cq-mw-single-field">${queueKioskMeasurementPadButton('quantity', 'عدد القطع', draft.quantity)}</div>`;
+            }
+            if (step === 4) return queueKioskMeasurementProductSelectionHtml(measurement);
+            return queueKioskMeasurementReviewHtml(measurement);
+        }
+
+        function queueKioskMeasurementItemsHtml(items) {
+            return queueKioskMeasurementSavedItemsHtml(items);
+        }
+
+        function queueKioskMeasurementFormHtml(state) {
+            const measurement = state.measurement || queueKioskMeasurementNewState();
+            if (measurement.preview) return queueKioskMeasurementQuoteHtml(measurement);
+            const step = Math.min(5, Math.max(1, Number(measurement.step) || 1));
+            const titles = ['المكان', 'الفئة', 'المقاس', 'اللون والصنف', 'مراجعة'];
+            const progress = `<div class="cq-mw-progress"><div class="cq-mw-progress-top"><span>خطوة ${step} من 5</span><strong>${titles[step - 1]}</strong></div><div class="cq-mw-progress-track"><span style="width:${step * 20}%"></span></div><div class="cq-mw-progress-steps">${titles.map((title, index) => `<span class="${index + 1 <= step ? 'is-done' : ''}">${index + 1}</span>`).join('')}</div></div>`;
+            const uid = queueMeasurementCatalogUserId();
+            let body = '';
+            if (queueMeasurementCatalogLoading || queueMeasurementCatalogLoadedUid !== uid) {
+                body = `<div class="cq-mw-empty"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل اختيارات المنتجات…</div>`;
+            } else if (queueMeasurementCatalogError) {
+                body = `<div class="cq-mw-empty is-error"><i class="fa-solid fa-triangle-exclamation"></i><span>${esc(queueMeasurementCatalogError)}</span><button type="button" onclick="queueMeasurementCatalogLoad(true)">إعادة المحاولة</button></div>`;
+            } else {
+                body = queueKioskMeasurementWizardBodyHtml(measurement);
+            }
+            const notice = queueKioskNoticeHtml();
+            const nav = step < 5
+                ? `<button type="button" class="cq-mw-secondary" onclick="queueKioskMeasurementStepBack()">${step === 1 ? 'رجوع للخدمات' : 'السابق'}</button>${step >= 3 ? `<button type="button" class="cq-mw-primary" onclick="queueKioskMeasurementAdvance()">التالي <i class="fa-solid fa-arrow-left"></i></button>` : ''}`
+                : '';
+            const quoteButton = measurement.items.length ? `<button type="button" class="cq-mw-quote-button" onclick="queueKioskMeasurementPreview()"><i class="fa-solid fa-file-invoice"></i> مراجعة وطباعة المقايسة (${measurement.items.length})</button>` : '';
+            return `<div class="cq-measure-wizard" dir="rtl"><div class="cq-mw-heading"><span>حاسبة المقاسات</span><strong>${queueKioskMeasurementWizardStepTitle(step)}</strong></div>${progress}${notice}${queueKioskMeasurementSavedItemsHtml(measurement.items)}<section class="cq-mw-stage">${body}</section><div class="cq-mw-navigation">${nav}</div>${quoteButton}${queueKioskMeasurementPadHtml()}</div>`;
+        }
+
+        function queueKioskMeasurementAddItem() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.current) return;
+            queueKioskArmPrivacyTimer();
+            try {
+                const item = queueKioskMeasurementCalculateFromCatalog(measurement.current);
+                measurement.items.push(item);
+                measurement.current = queueKioskMeasurementNewDraft();
+                measurement.step = 1;
+                measurement.preview = false;
+                queueKioskMeasurementNumericPad = null;
+                queueKioskState.notice = `اتضاف ${item.roomLabel} للمقايسة.`;
+                queueKioskState.noticeKind = 'success';
+            } catch (error) {
+                queueKioskState.notice = error && error.message || 'راجع بيانات المكان والاختيارات.';
+                queueKioskState.noticeKind = 'warning';
+            }
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementEditItem(index) {
+            const measurement = queueKioskState.measurement;
+            const item = measurement && measurement.items && measurement.items[index];
+            if (!item) return;
+            queueKioskArmPrivacyTimer();
+            measurement.items.splice(index, 1);
+            measurement.current = {
+                roomType: item.roomType,
+                categoryId: item.materialType,
+                length: item.length ? String(item.length) : '',
+                width: item.width ? String(item.width) : '',
+                directArea: item.directArea ? String(item.directArea) : '',
+                wastePercent: String(item.wastePercent || 10),
+                quantity: item.isTile ? '' : String(item.itemQuantity),
+                selections: (item.colors || []).map(color => ({ productId: color.catalogProductId, percent: Number(color.percent) || 0 }))
+                    .filter(selection => (queueMeasurementCatalogData.products || []).some(product => product.id === selection.productId))
+            };
+            measurement.step = 1;
+            measurement.preview = false;
+            queueKioskState.notice = 'عدّل المكان ثم راجع اختياراته.';
+            queueKioskState.noticeKind = 'info';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementRemoveItem(index) {
+            const measurement = queueKioskState.measurement;
+            if (!measurement || !measurement.items || !measurement.items[index]) return;
+            queueKioskArmPrivacyTimer();
+            measurement.items.splice(index, 1);
+            measurement.preview = false;
+            queueKioskState.notice = 'اتحذف المكان من المقايسة.';
+            queueKioskState.noticeKind = 'info';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementDraftHasData(draft) {
+            if (!draft) return false;
+            return !!String(draft.roomType || '').trim() || !!String(draft.categoryId || '').trim()
+                || !!String(draft.length || '').trim() || !!String(draft.width || '').trim()
+                || !!String(draft.quantity || '').trim() || (Array.isArray(draft.selections) && draft.selections.length > 0);
+        }
+
+        function queueKioskMeasurementPreview() {
+            const measurement = queueKioskState.measurement;
+            if (!measurement) return;
+            queueKioskArmPrivacyTimer();
+            if (!measurement.items || !measurement.items.length) {
+                queueKioskState.notice = 'أضف مكانًا واحدًا على الأقل قبل مراجعة المقايسة.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return;
+            }
+            if (queueKioskMeasurementDraftHasData(measurement.current)) {
+                queueKioskState.notice = 'أضف المكان الحالي للمقايسة أو احذفه قبل المراجعة.';
+                queueKioskState.noticeKind = 'warning';
+                queueKioskRepaint();
+                return;
+            }
+            measurement.quoteNo = measurement.quoteNo || `EST-${Date.now().toString(36).toUpperCase()}`;
+            measurement.preview = true;
+            queueKioskState.notice = '';
+            queueKioskRepaint();
+        }
+
+        function queueKioskMeasurementEditQuote() {
+            if (!queueKioskState.measurement) return;
+            queueKioskState.measurement.preview = false;
+            queueKioskState.measurement.step = 1;
+            queueKioskArmPrivacyTimer();
+            queueKioskRepaint();
+        }
+
+        function queueKioskInjectMeasurementStyles() {
+            if (document.getElementById('customerQueueMeasurementWizardStyles')) return;
+            const style = document.createElement('style');
+            style.id = 'customerQueueMeasurementWizardStyles';
+            style.textContent = `
+                #queueKioskStage .cq-measure-wizard { width:min(100%,1120px); margin:0 auto; padding:clamp(14px,2.2vw,26px); border:1px solid rgba(212,175,55,.34); border-radius:26px; background:linear-gradient(145deg,#fff,#fcfbf7); box-shadow:0 20px 48px rgba(91,72,27,.10); color:#242116; }
+                #queueKioskStage .cq-mw-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+                #queueKioskStage .cq-mw-heading span { color:#8C6D0D; font-size:13px; font-weight:950; }
+                #queueKioskStage .cq-mw-heading strong { color:#282318; font-size:clamp(18px,2.2vw,26px); font-weight:1000; }
+                #queueKioskStage .cq-mw-progress { margin:0 0 18px; padding:12px 14px; border:1px solid rgba(212,175,55,.23); border-radius:18px; background:#fbf8ef; }
+                #queueKioskStage .cq-mw-progress-top { display:flex; justify-content:space-between; gap:12px; color:#6b6250; font-size:12px; font-weight:850; }
+                #queueKioskStage .cq-mw-progress-top strong { color:#7b5d05; }
+                #queueKioskStage .cq-mw-progress-track { height:8px; overflow:hidden; margin:10px 0 9px; border-radius:99px; background:#e9e2d0; }
+                #queueKioskStage .cq-mw-progress-track span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,#e7c95e,#8c6d0d); transition:width .25s ease; }
+                #queueKioskStage .cq-mw-progress-steps { display:flex; justify-content:space-between; }
+                #queueKioskStage .cq-mw-progress-steps span { width:25px; height:25px; display:grid; place-items:center; border:1px solid #ddd3b7; border-radius:50%; color:#8a806a; background:#fff; font-size:11px; font-weight:950; }
+                #queueKioskStage .cq-mw-progress-steps span.is-done { border-color:#9b7d1b; color:#fff; background:#9b7d1b; }
+                #queueKioskStage .cq-mw-stage { min-height:clamp(220px,34vh,380px); padding:clamp(8px,1.2vw,14px) 0; }
+                #queueKioskStage .cq-mw-choice-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+                #queueKioskStage .cq-mw-choice-card { min-height:118px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:7px; padding:16px 12px; border:1px solid rgba(184,146,18,.30); border-radius:19px; color:#292418; background:linear-gradient(150deg,#fff,#fbf8f0); box-shadow:0 6px 18px rgba(91,72,27,.07); font:inherit; cursor:pointer; transition:transform .15s ease,border-color .15s ease,box-shadow .15s ease; }
+                #queueKioskStage .cq-mw-choice-card:hover,#queueKioskStage .cq-mw-choice-card:focus-visible { transform:translateY(-2px); border-color:#b89212; box-shadow:0 11px 24px rgba(140,109,13,.14); outline:none; }
+                #queueKioskStage .cq-mw-choice-card > span { width:44px; height:44px; display:grid; place-items:center; border-radius:15px; color:#8c6d0d; background:rgba(212,175,55,.16); font-size:20px; }
+                #queueKioskStage .cq-mw-choice-card strong { font-size:16px; font-weight:950; }
+                #queueKioskStage .cq-mw-choice-card small { color:#786b4c; font-size:11px; font-weight:750; }
+                #queueKioskStage .cq-mw-measure-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; max-width:740px; margin:6px auto 20px; }
+                #queueKioskStage .cq-mw-measure-fields.cq-mw-single-field { grid-template-columns:minmax(240px,450px); justify-content:center; }
+                #queueKioskStage .cq-mw-number-field { min-height:114px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:5px; padding:16px 20px; border:2px solid rgba(184,146,18,.38); border-radius:20px; text-align:right; background:#fff; box-shadow:0 8px 20px rgba(91,72,27,.08); cursor:pointer; font-family:inherit; }
+                #queueKioskStage .cq-mw-number-field small { color:#786b4c; font-size:13px; font-weight:900; }
+                #queueKioskStage .cq-mw-number-field strong { color:#292418; font-size:clamp(25px,4vw,38px); font-weight:1000; line-height:1.2; }
+                #queueKioskStage .cq-mw-number-field span { color:#9b7d1b; font-size:10px; font-weight:850; }
+                #queueKioskStage .cq-mw-waste { max-width:740px; margin:0 auto; padding:14px; border:1px solid rgba(212,175,55,.28); border-radius:18px; background:#fbf8ef; }
+                #queueKioskStage .cq-mw-waste > div:first-child { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:11px; }
+                #queueKioskStage .cq-mw-waste strong { color:#473b1c; font-size:13px; font-weight:950; }
+                #queueKioskStage .cq-mw-waste small { color:#86764b; font-size:10px; font-weight:800; }
+                #queueKioskStage .cq-mw-waste-options { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:7px; }
+                #queueKioskStage .cq-mw-waste-options button,#queueKioskStage .cq-mw-share-options button { min-height:46px; border:1px solid rgba(184,146,18,.33); border-radius:12px; color:#51482f; background:#fff; font:inherit; font-size:12px; font-weight:950; cursor:pointer; }
+                #queueKioskStage .cq-mw-waste-options button.is-active,#queueKioskStage .cq-mw-share-options button.is-active { color:#fff; border-color:#8c6d0d; background:linear-gradient(135deg,#d4af37,#8c6d0d); box-shadow:0 5px 12px rgba(140,109,13,.16); }
+                #queueKioskStage .cq-mw-hint { margin:11px 0 0; color:#7b6a3b; font-size:11px; font-weight:750; }
+                #queueKioskStage .cq-mw-hint i { margin-inline-end:5px; }
+                #queueKioskStage .cq-mw-product-intro { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; }
+                #queueKioskStage .cq-mw-product-intro strong { color:#41371d; font-size:14px; font-weight:950; }
+                #queueKioskStage .cq-mw-product-intro span { color:#8c6d0d; font-size:11px; font-weight:900; }
+                #queueKioskStage .cq-mw-product-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+                #queueKioskStage .cq-mw-product-card { min-height:126px; position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:5px; padding:16px 15px; border:1px solid rgba(184,146,18,.28); border-radius:17px; color:#302a1b; text-align:right; background:#fff; font-family:inherit; cursor:pointer; }
+                #queueKioskStage .cq-mw-product-card.is-selected { border:2px solid #9b7d1b; background:#fbf5df; box-shadow:0 8px 20px rgba(140,109,13,.11); }
+                #queueKioskStage .cq-mw-product-card > strong { font-size:15px; font-weight:950; }
+                #queueKioskStage .cq-mw-product-card > small { color:#776b50; font-size:11px; font-weight:750; }
+                #queueKioskStage .cq-mw-product-card > b { margin-top:4px; color:#75600e; font-size:13px; font-weight:950; }
+                #queueKioskStage .cq-mw-product-card > b small { font-size:10px; }
+                #queueKioskStage .cq-mw-product-card em { color:#958668; font-size:10px; font-style:normal; font-weight:800; }
+                #queueKioskStage .cq-mw-product-check { position:absolute; top:10px; left:10px; width:27px; height:27px; display:grid; place-items:center; border:1px solid rgba(184,146,18,.3); border-radius:50%; color:#8c6d0d; background:#fff; }
+                #queueKioskStage .cq-mw-product-card.is-selected .cq-mw-product-check { color:#fff; border-color:#8c6d0d; background:#8c6d0d; }
+                #queueKioskStage .cq-mw-share-box { margin-top:14px; padding:14px; border:1px solid rgba(212,175,55,.30); border-radius:18px; background:#fbf8ef; }
+                #queueKioskStage .cq-mw-share-title { display:flex; justify-content:space-between; gap:10px; margin-bottom:10px; }
+                #queueKioskStage .cq-mw-share-title strong { color:#443919; font-size:13px; font-weight:950; }
+                #queueKioskStage .cq-mw-share-title span { color:#86764b; font-size:10px; font-weight:800; }
+                #queueKioskStage .cq-mw-share-options { display:flex; flex-wrap:wrap; gap:7px; }
+                #queueKioskStage .cq-mw-share-options button { min-width:90px; padding:5px 10px; }
+                #queueKioskStage .cq-mw-selected-colors { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+                #queueKioskStage .cq-mw-selected-colors > div { display:flex; align-items:center; gap:10px; padding:9px 11px; border:1px solid rgba(184,146,18,.20); border-radius:12px; background:#fff; }
+                #queueKioskStage .cq-mw-selected-colors span { flex:1; color:#4c432f; font-size:11px; font-weight:850; }
+                #queueKioskStage .cq-mw-selected-colors b { color:#806407; font-size:12px; }
+                #queueKioskStage .cq-mw-selected-colors button { width:34px; height:34px; border:0; border-radius:10px; color:#9c3830; background:#fff0ed; cursor:pointer; }
+                #queueKioskStage .cq-mw-review { max-width:760px; margin:0 auto; padding:18px; border:1px solid rgba(184,146,18,.30); border-radius:20px; background:#fff; box-shadow:0 9px 24px rgba(91,72,27,.08); }
+                #queueKioskStage .cq-mw-review-title { display:flex; justify-content:space-between; gap:10px; padding-bottom:11px; border-bottom:1px solid #eee5c9; }
+                #queueKioskStage .cq-mw-review-title span { color:#292418; font-size:17px; font-weight:950; }
+                #queueKioskStage .cq-mw-review-title b { color:#8c6d0d; font-size:12px; }
+                #queueKioskStage .cq-mw-review-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; }
+                #queueKioskStage .cq-mw-review-metrics > div { padding:10px; border:1px solid #eee6d0; border-radius:12px; background:#fcfbf7; }
+                #queueKioskStage .cq-mw-review-metrics small { display:block; color:#81765e; font-size:9px; }
+                #queueKioskStage .cq-mw-review-metrics strong { display:block; margin-top:4px; color:#3b321b; font-size:14px; }
+                #queueKioskStage .cq-mw-review ul { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+                #queueKioskStage .cq-mw-review li { display:grid; grid-template-columns:1.3fr .8fr .8fr; gap:8px; align-items:center; padding:9px 10px; border-radius:11px; background:#fbf8ef; font-size:11px; }
+                #queueKioskStage .cq-mw-review li b { color:#6f5a14; }
+                #queueKioskStage .cq-mw-review li strong { text-align:left; }
+                #queueKioskStage .cq-mw-review-total { display:flex; justify-content:space-between; gap:10px; margin-top:12px; padding:12px; border-radius:13px; color:#fff; background:linear-gradient(135deg,#d4af37,#8c6d0d); font-weight:900; }
+                #queueKioskStage .cq-mw-review-total strong { font-size:19px; }
+                #queueKioskStage .cq-mw-review-actions { display:flex; gap:9px; margin-top:13px; }
+                #queueKioskStage .cq-mw-primary,#queueKioskStage .cq-mw-secondary { min-height:54px; padding:10px 17px; border-radius:14px; font:inherit; font-size:13px; font-weight:950; cursor:pointer; }
+                #queueKioskStage .cq-mw-primary { flex:1; border:1px solid #8c6d0d; color:#fff; background:linear-gradient(135deg,#d4af37,#8c6d0d); }
+                #queueKioskStage .cq-mw-secondary { border:1px solid rgba(184,146,18,.38); color:#6d5711; background:#fff; }
+                #queueKioskStage .cq-mw-navigation { display:flex; justify-content:space-between; gap:10px; margin-top:12px; }
+                #queueKioskStage .cq-mw-navigation .cq-mw-primary { flex:0 1 220px; }
+                #queueKioskStage .cq-mw-quote-button { width:100%; min-height:54px; margin-top:12px; border:1px solid rgba(184,146,18,.36); border-radius:14px; color:#6f5712; background:#fbf8ef; font:inherit; font-size:13px; font-weight:950; cursor:pointer; }
+                #queueKioskStage .cq-mw-saved { margin:12px 0; padding:12px; border:1px solid rgba(212,175,55,.25); border-radius:16px; background:#fffdf7; }
+                #queueKioskStage .cq-mw-saved-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; color:#554719; font-size:12px; }
+                #queueKioskStage .cq-mw-saved-head strong { flex:1; }
+                #queueKioskStage .cq-mw-saved-head > span { width:24px; height:24px; display:grid; place-items:center; border-radius:50%; color:#fff; background:#8c6d0d; }
+                #queueKioskStage .cq-mw-saved-head button { padding:7px 10px; border:1px solid rgba(184,146,18,.34); border-radius:10px; color:#755c0d; background:#fff; font:inherit; font-size:10px; font-weight:900; cursor:pointer; }
+                #queueKioskStage .cq-mw-saved-list { display:flex; flex-direction:column; gap:6px; }
+                #queueKioskStage .cq-mw-saved-list article { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:11px; background:#f8f5eb; }
+                #queueKioskStage .cq-mw-saved-list article > div:first-child { flex:1; min-width:0; }
+                #queueKioskStage .cq-mw-saved-list b,#queueKioskStage .cq-mw-saved-list small { display:block; }
+                #queueKioskStage .cq-mw-saved-list b { font-size:11px; }
+                #queueKioskStage .cq-mw-saved-list small { margin-top:3px; color:#796f59; font-size:9px; }
+                #queueKioskStage .cq-mw-saved-actions { display:flex; gap:5px; }
+                #queueKioskStage .cq-mw-saved-actions button { width:32px; height:32px; border:1px solid rgba(184,146,18,.25); border-radius:9px; color:#715a12; background:#fff; cursor:pointer; }
+                #queueKioskStage .cq-mw-empty,#queueKioskStage .cq-mw-review-error { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:150px; padding:20px; border:1px dashed rgba(184,146,18,.40); border-radius:16px; color:#76633a; text-align:center; background:#fcfaf3; font-size:13px; font-weight:850; }
+                #queueKioskStage .cq-mw-empty > i { color:#9b7d1b; font-size:22px; }
+                #queueKioskStage .cq-mw-empty button,#queueKioskStage .cq-mw-review-error button { padding:9px 14px; border:1px solid rgba(184,146,18,.35); border-radius:10px; color:#6f5712; background:#fff; font:inherit; cursor:pointer; }
+                .cq-mw-pad-backdrop { position:fixed; inset:0; z-index:100000; display:grid; place-items:center; padding:18px; background:rgba(15,20,31,.55); backdrop-filter:blur(5px); }
+                .cq-mw-pad { width:min(100%,430px); padding:18px; border:1px solid rgba(212,175,55,.48); border-radius:25px; background:linear-gradient(145deg,#fff,#fbf7e9); box-shadow:0 28px 90px rgba(0,0,0,.35); }
+                .cq-mw-pad-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+                .cq-mw-pad-head small,.cq-mw-pad-head strong { display:block; }
+                .cq-mw-pad-head small { color:#8c6d0d; font-size:10px; font-weight:950; }
+                .cq-mw-pad-head strong { margin-top:3px; color:#2b2619; font-size:17px; font-weight:950; }
+                .cq-mw-pad-head button { width:40px; height:40px; border:1px solid #e9dfc0; border-radius:13px; color:#6a5730; background:#fff; cursor:pointer; }
+                .cq-mw-pad-value { min-height:64px; display:grid; place-items:center; margin:12px 0; border:1px solid rgba(184,146,18,.30); border-radius:15px; color:#282318; background:#fff; font-size:30px; font-weight:1000; }
+                .cq-mw-pad-keys { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+                .cq-mw-pad-keys button { min-height:58px; border:1px solid #e4dbc0; border-radius:14px; color:#2b2619; background:#fff; box-shadow:0 3px 0 #eee7d3; font:inherit; font-size:23px; font-weight:950; cursor:pointer; }
+                .cq-mw-pad-keys button.is-action { color:#7d6413; background:#f8f3e5; font-size:15px; }
+                .cq-mw-pad-actions { display:flex; gap:9px; margin-top:11px; }
+                .cq-mw-pad-actions button { flex:1; min-height:50px; border:1px solid #e3d9bd; border-radius:13px; color:#65572e; background:#fff; font:inherit; font-weight:900; cursor:pointer; }
+                .cq-mw-pad-actions button.is-done { border-color:#8c6d0d; color:#fff; background:linear-gradient(135deg,#d4af37,#8c6d0d); }
+                #queueCatalogAdminRoot { color:#292418; }
+                #queueCatalogAdminRoot .qcm-panel { margin:14px 0; padding:16px; border:1px solid rgba(212,175,55,.29); border-radius:18px; background:rgba(255,255,255,.94); box-shadow:0 10px 26px rgba(140,109,13,.07); }
+                #queueCatalogAdminRoot .qcm-title { margin:0 0 12px; color:#54451a; font-size:15px; font-weight:950; }
+                #queueCatalogAdminRoot .qcm-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+                #queueCatalogAdminRoot .qcm-field { display:flex; flex-direction:column; gap:5px; color:#665c46; font-size:10px; font-weight:850; }
+                #queueCatalogAdminRoot .qcm-field input,#queueCatalogAdminRoot .qcm-field select { width:100%; min-height:42px; padding:8px 10px; border:1px solid rgba(184,146,18,.32); border-radius:10px; color:#282318; background:#fff; font:inherit; font-size:12px; }
+                #queueCatalogAdminRoot .qcm-action { min-height:42px; padding:8px 14px; border:1px solid rgba(184,146,18,.34); border-radius:11px; color:#70590e; background:#fff; font:inherit; font-size:11px; font-weight:900; cursor:pointer; }
+                #queueCatalogAdminRoot .qcm-action-primary { border-color:#8c6d0d; color:#fff; background:linear-gradient(135deg,#d4af37,#8c6d0d); }
+                #queueCatalogAdminRoot .qcm-category-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+                #queueCatalogAdminRoot .qcm-category { display:grid; grid-template-columns:1.2fr 1fr auto; gap:8px; align-items:end; padding:10px; border:1px solid rgba(184,146,18,.20); border-radius:13px; background:#fcfaf4; }
+                #queueCatalogAdminRoot .qcm-products-wrap { overflow:auto; }
+                #queueCatalogAdminRoot .qcm-products { min-width:900px; width:100%; border-collapse:collapse; font-size:10px; }
+                #queueCatalogAdminRoot .qcm-products th,#queueCatalogAdminRoot .qcm-products td { padding:7px; border-bottom:1px solid rgba(184,146,18,.17); text-align:right; }
+                #queueCatalogAdminRoot .qcm-products th { color:#5e4c14; background:#f8f3e5; }
+                #queueCatalogAdminRoot .qcm-products input,#queueCatalogAdminRoot .qcm-products select { width:100%; min-width:80px; min-height:36px; padding:5px 7px; border:1px solid rgba(184,146,18,.28); border-radius:8px; background:#fff; font:inherit; }
+                #queueCatalogAdminRoot .qcm-toolbar { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px 14px; border:1px solid rgba(212,175,55,.25); border-radius:14px; background:#fbf8ef; }
+                @media(max-width:760px) {
+                    #queueKioskStage .cq-measure-wizard { padding:12px; border-radius:19px; }
+                    #queueKioskStage .cq-mw-choice-grid,#queueKioskStage .cq-mw-product-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+                    #queueKioskStage .cq-mw-choice-card { min-height:96px; padding:11px 8px; }
+                    #queueKioskStage .cq-mw-choice-card strong { font-size:13px; }
+                    #queueKioskStage .cq-mw-measure-fields { gap:8px; }
+                    #queueKioskStage .cq-mw-number-field { min-height:98px; padding:12px; }
+                    #queueKioskStage .cq-mw-waste-options { grid-template-columns:repeat(4,minmax(0,1fr)); }
+                    #queueKioskStage .cq-mw-product-card { min-height:116px; padding:13px 10px; }
+                    #queueKioskStage .cq-mw-review-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+                    #queueKioskStage .cq-mw-review-actions { flex-direction:column; }
+                    #queueKioskStage .cq-mw-review li { grid-template-columns:1fr auto; }
+                    #queueKioskStage .cq-mw-review li strong { grid-column:2; }
+                    #queueCatalogAdminRoot .qcm-category-list,#queueCatalogAdminRoot .qcm-grid { grid-template-columns:1fr; }
+                    #queueCatalogAdminRoot .qcm-category { grid-template-columns:1fr 1fr; }
+                    #queueCatalogAdminRoot .qcm-category .qcm-field:first-child { grid-column:1/-1; }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+
+        function queueMeasurementCatalogAdminCaptureDraft() {
+            const draft = queueMeasurementCatalogAdminDraft || queueMeasurementCatalogClone(queueMeasurementCatalogData);
+            draft.categories = (draft.categories || []).map(category => {
+                const label = el(`qcm-cat-label-${category.id}`);
+                const unit = el(`qcm-cat-unit-${category.id}`);
+                const active = el(`qcm-cat-active-${category.id}`);
+                return {
+                    ...category,
+                    label: label ? String(label.value || '').trim() : category.label,
+                    unitType: unit ? String(unit.value || category.unitType) : category.unitType,
+                    active: active ? !!active.checked : category.active !== false
+                };
+            });
+            draft.products = (draft.products || []).map(product => {
+                const category = el(`qcm-product-category-${product.id}`);
+                const label = el(`qcm-product-label-${product.id}`);
+                const color = el(`qcm-product-color-${product.id}`);
+                const price = el(`qcm-product-price-${product.id}`);
+                const width = el(`qcm-product-width-${product.id}`);
+                const length = el(`qcm-product-length-${product.id}`);
+                const active = el(`qcm-product-active-${product.id}`);
+                return {
+                    ...product,
+                    categoryId: category ? String(category.value || '') : product.categoryId,
+                    label: label ? String(label.value || '').trim() : product.label,
+                    color: color ? String(color.value || '').trim() : product.color,
+                    price: price ? queueKioskMeasurementNumber(price.value) : Number(product.price) || 0,
+                    tileWidthCm: width ? queueKioskMeasurementNumber(width.value) : Number(product.tileWidthCm) || 0,
+                    tileLengthCm: length ? queueKioskMeasurementNumber(length.value) : Number(product.tileLengthCm) || 0,
+                    active: active ? !!active.checked : product.active !== false
+                };
+            });
+            queueMeasurementCatalogAdminDraft = draft;
+            return draft;
+        }
+
+        function queueMeasurementCatalogAdminHtml() {
+            if (!recCanMeasurementCatalogManage()) return `<div id="queueCatalogAdminRoot" dir="rtl"><div class="qcm-panel">لا توجد صلاحية لإدارة الكتالوج.</div></div>`;
+            const uid = queueMeasurementCatalogUserId();
+            if (queueMeasurementCatalogLoading || queueMeasurementCatalogLoadedUid !== uid) {
+                return `<div id="queueCatalogAdminRoot" dir="rtl"><section class="qcm-panel text-center">${queueMeasurementCatalogError ? `<p>${esc(queueMeasurementCatalogError)}</p><button class="qcm-action" onclick="queueMeasurementCatalogLoad(true)">إعادة المحاولة</button>` : '<i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل الكتالوج…'}</section></div>`;
+            }
+            const catalog = queueMeasurementCatalogAdminDraft || queueMeasurementCatalogData;
+            const categories = Array.isArray(catalog.categories) ? catalog.categories : [];
+            const products = Array.isArray(catalog.products) ? catalog.products : [];
+            const categoryOptions = categories.map(category => `<option value="${esc(category.id)}">${esc(category.label)}${category.active === false ? ' · موقوف' : ''}</option>`).join('');
+            const categoryRows = categories.map(category => `<article class="qcm-category"><label class="qcm-field">اسم الفئة<input id="qcm-cat-label-${esc(category.id)}" maxlength="60" value="${esc(category.label)}"></label><label class="qcm-field">طريقة الحساب<select id="qcm-cat-unit-${esc(category.id)}" onchange="queueMeasurementCatalogCategoryUnitChanged()"><option value="area" ${category.unitType === 'area' ? 'selected' : ''}>بالمتر والبلاط</option><option value="piece" ${category.unitType === 'piece' ? 'selected' : ''}>بالقطعة</option></select></label><label class="qcm-field">مفعّلة<input id="qcm-cat-active-${esc(category.id)}" type="checkbox" ${category.active !== false ? 'checked' : ''}></label></article>`).join('');
+            const productRows = products.map(product => {
+                const category = categories.find(row => row.id === product.categoryId);
+                const area = category && category.unitType === 'area';
+                return `<tr><td><select id="qcm-product-category-${esc(product.id)}" onchange="queueMeasurementCatalogProductCategoryChanged()">${categories.map(row => `<option value="${esc(row.id)}" ${row.id === product.categoryId ? 'selected' : ''}>${esc(row.label)}</option>`).join('')}</select></td><td><input id="qcm-product-label-${esc(product.id)}" maxlength="80" value="${esc(product.label)}" aria-label="اسم الموديل"></td><td><input id="qcm-product-color-${esc(product.id)}" maxlength="40" value="${esc(product.color)}" aria-label="اللون"></td><td><input id="qcm-product-price-${esc(product.id)}" type="number" min="0" step="0.01" value="${esc(product.price)}" aria-label="السعر"></td><td>${area ? `<input id="qcm-product-width-${esc(product.id)}" type="number" min="1" max="300" step="1" value="${esc(product.tileWidthCm)}" aria-label="عرض البلاطة سم">` : '—'}</td><td>${area ? `<input id="qcm-product-length-${esc(product.id)}" type="number" min="1" max="300" step="1" value="${esc(product.tileLengthCm)}" aria-label="طول البلاطة سم">` : '—'}</td><td><input id="qcm-product-active-${esc(product.id)}" type="checkbox" ${product.active !== false ? 'checked' : ''} aria-label="مفعّل"></td><td><button type="button" class="qcm-action" onclick="queueMeasurementCatalogRemoveProduct('${esc(product.id)}')" aria-label="حذف الصنف"><i class="fa-solid fa-trash"></i></button></td></tr>`;
+            }).join('');
+            const error = queueMeasurementCatalogError ? `<div class="cq-result-note cq-result-warning" role="alert">${esc(queueMeasurementCatalogError)}</div>` : '';
+            return `<div id="queueCatalogAdminRoot" dir="rtl"><div class="qcm-toolbar"><div><strong>كتالوج حاسبة المقاسات</strong><small class="block mt-1 text-slate-500">تظهر الفئات والأصناف المفعّلة كأزرار اختيار في شاشة العميل.</small></div><div class="flex gap-2"><button type="button" class="qcm-action" onclick="queueMeasurementCatalogLoad(true)" ${queueMeasurementCatalogSaveBusy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i></button><button type="button" class="qcm-action qcm-action-primary" onclick="queueMeasurementCatalogSave()" ${queueMeasurementCatalogSaveBusy ? 'disabled' : ''}><i class="fa-solid ${queueMeasurementCatalogSaveBusy ? 'fa-spinner fa-spin' : 'fa-floppy-disk'}"></i> حفظ الكتالوج</button></div></div>${error}
+                <section class="qcm-panel"><h3 class="qcm-title"><i class="fa-solid fa-layer-group"></i> الفئات والأنواع</h3><div class="qcm-category-list">${categoryRows}</div><div class="qcm-grid mt-3"><label class="qcm-field">إضافة فئة جديدة<input id="qcm-new-category-label" maxlength="60" placeholder="مثال: باركيه"></label><label class="qcm-field">طريقة الحساب<select id="qcm-new-category-unit"><option value="area">بالمتر والبلاط</option><option value="piece">بالقطعة</option></select></label></div><button type="button" class="qcm-action mt-3" onclick="queueMeasurementCatalogAddCategory()"><i class="fa-solid fa-plus"></i> إضافة الفئة</button></section>
+                <section class="qcm-panel"><h3 class="qcm-title"><i class="fa-solid fa-tags"></i> إضافة صنف / موديل ولون وسعر</h3><div class="qcm-grid"><label class="qcm-field">الفئة<select id="qcm-new-product-category">${categoryOptions}</select></label><label class="qcm-field">اسم الموديل<input id="qcm-new-product-label" maxlength="80" placeholder="اكتب اسم الموديل للإدارة"></label><label class="qcm-field">اللون<input id="qcm-new-product-color" maxlength="40" placeholder="مثال: بيج"></label><label class="qcm-field">السعر · جنيه للمتر أو للقطعة<input id="qcm-new-product-price" type="number" min="0" step="0.01" placeholder="السعر بالجنيه"></label><label class="qcm-field">عرض البلاطة · سم<input id="qcm-new-product-width" type="number" min="1" max="300" step="1" placeholder="60"></label><label class="qcm-field">طول البلاطة · سم<input id="qcm-new-product-length" type="number" min="1" max="300" step="1" placeholder="60"></label></div><p class="mt-2 text-[10px] text-slate-500">مقاس البلاطة مطلوب للفئات المحسوبة بالمتر؛ الصحي والأبواب تُحسب بالقطعة.</p><button type="button" class="qcm-action mt-2" onclick="queueMeasurementCatalogAddProduct()"><i class="fa-solid fa-plus"></i> إضافة الصنف</button></section>
+                <section class="qcm-panel"><h3 class="qcm-title"><i class="fa-solid fa-boxes-stacked"></i> الأصناف الحالية (${products.length})</h3>${products.length ? `<div class="qcm-products-wrap"><table class="qcm-products"><thead><tr><th>الفئة</th><th>الموديل</th><th>اللون</th><th>السعر</th><th>عرض البلاطة</th><th>طول البلاطة</th><th>نشط</th><th>حذف</th></tr></thead><tbody>${productRows}</tbody></table></div>` : '<div class="cq-mw-empty">لا توجد أصناف بعد. أضف موديلًا وسعرًا لكل لون من النموذج أعلاه.</div>'}</section></div>`;
+        }
+
+        function queueMeasurementCatalogAdminRepaint() {
+            const host = el('queueMeasurementCatalogAdminHost');
+            if (host) host.innerHTML = queueMeasurementCatalogAdminHtml();
+        }
+
+        function queueMeasurementCatalogCategoryUnitChanged() {
+            queueMeasurementCatalogAdminCaptureDraft();
+            queueMeasurementCatalogAdminRepaint();
+        }
+
+        function queueMeasurementCatalogProductCategoryChanged() {
+            queueMeasurementCatalogAdminCaptureDraft();
+            queueMeasurementCatalogAdminRepaint();
+        }
+
+        function queueMeasurementCatalogAddCategory() {
+            const labelNode = el('qcm-new-category-label');
+            const unitNode = el('qcm-new-category-unit');
+            const label = String(labelNode && labelNode.value || '').trim();
+            if (!label) {
+                queueMeasurementCatalogError = 'اكتب اسم الفئة الجديدة.';
+                queueMeasurementCatalogAdminRepaint();
+                return;
+            }
+            const draft = queueMeasurementCatalogAdminCaptureDraft();
+            if (draft.categories.some(row => row.label.toLocaleLowerCase() === label.toLocaleLowerCase())) {
+                queueMeasurementCatalogError = 'اسم الفئة موجود بالفعل.';
+                queueMeasurementCatalogAdminRepaint();
+                return;
+            }
+            const id = `category-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+            draft.categories.push({ id, label: label.slice(0, 60), unitType: unitNode && unitNode.value === 'piece' ? 'piece' : 'area', active: true, builtIn: false });
+            queueMeasurementCatalogError = '';
+            queueMeasurementCatalogAdminRepaint();
+        }
+
+        function queueMeasurementCatalogAddProduct() {
+            const draft = queueMeasurementCatalogAdminCaptureDraft();
+            const categoryId = String(el('qcm-new-product-category') && el('qcm-new-product-category').value || '');
+            const label = String(el('qcm-new-product-label') && el('qcm-new-product-label').value || '').trim();
+            const color = String(el('qcm-new-product-color') && el('qcm-new-product-color').value || '').trim();
+            const priceText = String(el('qcm-new-product-price') && el('qcm-new-product-price').value || '').trim();
+            const price = priceText ? queueKioskMeasurementNumber(priceText) : NaN;
+            const category = draft.categories.find(row => row.id === categoryId);
+            const width = queueKioskMeasurementNumber(el('qcm-new-product-width') && el('qcm-new-product-width').value);
+            const length = queueKioskMeasurementNumber(el('qcm-new-product-length') && el('qcm-new-product-length').value);
+            if (!category || !label || !color || !Number.isFinite(price) || price < 0) {
+                queueMeasurementCatalogError = 'أدخل الفئة والموديل واللون والسعر.';
+                queueMeasurementCatalogAdminRepaint();
+                return;
+            }
+            if (category.unitType === 'area' && (!(width > 0) || !(length > 0) || width > 300 || length > 300)) {
+                queueMeasurementCatalogError = 'أدخل مقاس البلاطة بالسنتيمتر من 1 إلى 300.';
+                queueMeasurementCatalogAdminRepaint();
+                return;
+            }
+            const id = `product-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+            draft.products.push({ id, categoryId, label: label.slice(0, 80), color: color.slice(0, 40), price, tileWidthCm: category.unitType === 'area' ? width : 0, tileLengthCm: category.unitType === 'area' ? length : 0, active: true });
+            queueMeasurementCatalogError = '';
+            queueMeasurementCatalogAdminRepaint();
+        }
+
+        function queueMeasurementCatalogRemoveProduct(productId) {
+            const draft = queueMeasurementCatalogAdminCaptureDraft();
+            draft.products = draft.products.filter(product => product.id !== productId);
+            queueMeasurementCatalogAdminRepaint();
+        }
+
+        function queueMeasurementCatalogSave() {
+            if (!recCanMeasurementCatalogManage() || queueMeasurementCatalogSaveBusy) return;
+            const draft = queueMeasurementCatalogAdminCaptureDraft();
+            queueMeasurementCatalogSaveBusy = true;
+            queueMeasurementCatalogError = '';
+            queueMeasurementCatalogAdminRepaint();
+            queueCall('saveMeasurementCatalog', { catalog: draft }).then(result => {
+                queueMeasurementCatalogData = queueMeasurementCatalogNormalizeClient(result && result.catalog);
+                queueMeasurementCatalogLoadedUid = queueMeasurementCatalogUserId();
+                queueMeasurementCatalogAdminDraft = queueMeasurementCatalogClone(queueMeasurementCatalogData);
+                queueMeasurementCatalogError = '';
+                if (typeof toast === 'function') toast('اتحفظ كتالوج الحاسبة واتحدثت اختيارات شاشة العميل.', 'success');
+            }).catch(error => {
+                queueMeasurementCatalogError = queueFunctionErrorMessage(error, 'تعذر حفظ الكتالوج.');
+            }).finally(() => {
+                queueMeasurementCatalogSaveBusy = false;
+                queueMeasurementCatalogAdminRepaint();
+            });
+        }
+
+        function queueMeasurementCatalogAdminView() {
+            queueKioskInjectMeasurementStyles();
+            return {
+                title: 'كتالوج حاسبة المقاسات',
+                actions: '',
+                html: `<div id="queueAdminRoot" dir="rtl"><div class="cqa-shell">${queueDesignHeaderHtml('catalog')}<main class="cqa-main"><div id="queueMeasurementCatalogAdminHost">${queueMeasurementCatalogAdminHtml()}</div></main><footer class="cqa-footer">إدارة الأصناف والأسعار تتم بصلاحية مستقلة · تُقرأ اختيارات الكشك من Worker</footer></div></div>`,
+                after: () => { queueDesignClockStart(); queueMeasurementCatalogLoad(true); }
+            };
+        }
+
     </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6eb0c93aa230e5e',t:'MTc5ODA2NzUyNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6eb0c93aa230e5e',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6eb37c0e9d1ee99',t:'MTc5ODA2OTI5NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6eb37c0e9d1ee99',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
