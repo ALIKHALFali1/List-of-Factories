@@ -46354,7 +46354,7 @@ function queueKioskMeasurementStartPlace(type, index = -1) {
         values = existing ? { ...existing } : queueKioskMeasurementNewExtraDraft(type);
     }
 
-    measurement.placeDraft = { type, index: normalizedIndex, values, resumeStep: 2 };
+    measurement.placeDraft = { type, index: normalizedIndex, values, resumeStep: 2, optionStep: 1 };
     measurement.wizardStep = 2;
     measurement.preview = false;
     queueKioskState.notice = '';
@@ -46442,7 +46442,16 @@ function queueKioskMeasurementAdvance() {
         if (measurement.placeDraft) measurement.placeDraft.resumeStep = 3;
         measurement.wizardStep = 3;
     } else if (step === 3) {
-        return queueKioskMeasurementSavePlace();
+        const draft=measurement.placeDraft;
+        if(!draft)return;
+        const option=queueKioskMeasurementPlaceOptionStep(draft);
+        if(option.current.key==='shares'){
+            const shares=queueKioskMeasurementEnsureWallFinishes(draft.values).map(finish=>queueKioskMeasurementNumber(finish.share));
+            const valid=shares.every(value=>Number.isFinite(value)&&value>=0&&value<=100)&&Math.abs(shares.reduce((sum,value)=>sum+value,0)-100)<1e-9;
+            if(!valid){queueKioskState.notice='مجموع نسب الحوائط لازم يساوي 100٪ قبل المتابعة.';queueKioskState.noticeKind='warning';queueKioskRepaint();return;}
+        }
+        if(option.next){draft.optionStep=option.index+1;draft.resumeStep=3;}
+        else return queueKioskMeasurementSavePlace();
     } else return;
     queueKioskState.notice = '';
     queueKioskState.noticeKind = 'info';
@@ -46478,6 +46487,45 @@ function queueKioskMeasurementDraftWetPresetButtons(draft) {
     return `<div class="qef-presets">${choices.map(choice => `<button type="button" class="${draft.sharePreset === choice.key ? 'is-active' : ''}" onclick="queueKioskMeasurementSetDraftWetShare('${choice.key}')">${choice.label}</button>`).join('')}</div>`;
 }
 
+function queueKioskMeasurementPlaceOptionSteps(draft) {
+    if (!draft || !['kitchen','bathroom'].includes(draft.type)) return [{key:'general',title:'إعداد العبوة والسعر'}];
+    return [
+        {key:'floor',title:'بيانات الأرضية'},
+        {key:'shares',title:'توزيع نسب الحوائط'},
+        {key:'light',title:'تشطيب الحائط الفاتح'},
+        {key:'dark',title:'تشطيب الحائط الغامق'},
+        {key:'mix',title:'تشطيب حائط الميكس'},
+        {key:'decor',title:'مقاسات الديكور'}
+    ];
+}
+
+function queueKioskMeasurementPlaceOptionStep(draft) {
+    const steps=queueKioskMeasurementPlaceOptionSteps(draft);
+    const raw=Number(draft&&draft.optionStep)||1;
+    const index=Math.max(1,Math.min(steps.length,raw));
+    return {steps,index,current:steps[index-1],next:steps[index]||null};
+}
+
+function queueKioskMeasurementPlaceOptionNextLabel(draft) {
+    const info=queueKioskMeasurementPlaceOptionStep(draft);
+    return info.next?`التالي: ${info.next.title}`:'حفظ المكان والعودة للاختيارات';
+}
+
+function queueKioskMeasurementDraftWetSharesHtml(room) {
+    const finishes=queueKioskMeasurementEnsureWallFinishes(room);
+    const sharesSum=finishes.reduce((sum,finish)=>sum+(queueKioskMeasurementNumber(finish.share)||0),0);
+    const shares=finishes.map((finish,index)=>queueKioskMeasurementPadButton(`placeDraft.values.wallFinishes.${index}.share`,`نسبة حائط ${finish.label}`,finish.share,'٪',true)).join('');
+    return `<section class="qef-split-section"><div class="qef-section-mini"><strong>توزيع نسب الحوائط</strong><small>مجموع النسب الحالي ${fmtNumber(sharesSum,0)}٪؛ يجب أن يساوي 100٪.</small></div>${queueKioskMeasurementDraftWetPresetButtons(room)}<div class="qef-number-grid qef-three-col">${shares}</div></section>`;
+}
+
+function queueKioskMeasurementDraftWetFinishHtml(room,key) {
+    const finishes=queueKioskMeasurementEnsureWallFinishes(room);
+    const index=finishes.findIndex(finish=>finish.key===key);
+    if(index<0)return '<div class="qef-empty">نوع التشطيب غير موجود.</div>';
+    const finish=finishes[index],path=`placeDraft.values.wallFinishes.${index}`;
+    return `<article class="qef-wall-finish-card qef-single-wall-finish" data-finish="${esc(finish.key)}"><header><strong>حائط ${esc(finish.label)}</strong><small>النسبة الحالية ${fmtNumber(finish.share,0)}٪</small></header><div class="qef-number-grid">${queueKioskMeasurementPadButton(`${path}.tilesPerCarton`,`بلاطات ${finish.label} بالكرتونة`,finish.tilesPerCarton,'بلاطة / كرتونة',true)}${queueKioskMeasurementPadButton(`${path}.price`,`سعر متر الحائط ${finish.label}`,finish.price,'جنيه / م²')}</div><div class="qef-finish-package-grid">${queueKioskMeasurementTileSizeField(`${path}.tileSize`,finish.tileSize)}${queueKioskMeasurementCartonOptions(`${path}.cartonArea`,`مساحة كرتونة ${finish.label} (م²)`)}</div><small class="qef-field-hint">السعر على الكمية المطلوبة؛ والكمية الفعلية بعد تقريب الكرتونة للتوريد.</small></article>`;
+}
+
 function queueKioskMeasurementPlaceDimensionsHtml(measurement) {
     const draft = measurement && measurement.placeDraft;
     if (!draft) return '<div class="qef-empty">اختَر مكانًا للبدء.</div>';
@@ -46507,18 +46555,35 @@ function queueKioskMeasurementPlaceOptionsHtml(measurement) {
     const path = key => `placeDraft.values.${key}`;
     const optional = 'اختياري';
     const title = queueKioskMeasurementPlaceLabel(measurement, draft);
+    const isWet = draft.type === 'kitchen' || draft.type === 'bathroom';
+    const option = queueKioskMeasurementPlaceOptionStep(draft);
     let fields = '';
+    let sectionTitle = title;
+    let sectionHint = `اختيارات هذه الصفحة مرتبطة بـ${title} فقط.`;
     if (draft.type === 'salon') {
         fields = `<div class="qef-carton-price-grid"><section>${queueKioskMeasurementCartonOptions(path('livingCarton'), 'مقاس الكرتونة (م² / كرتونة)')}${queueKioskMeasurementPadButton(path('livingSkiloPercent'), 'سكلو الأرضية', value.livingSkiloPercent, '% — 0 للإيقاف')}${queueKioskMeasurementPadButton(path('livingPrice'), 'سعر المتر', value.livingPrice, 'جنيه / م² — ${optional}')}</section></div>`;
     } else if (draft.type === 'room') {
         fields = `<div class="qef-carton-price-grid"><section>${queueKioskMeasurementCartonOptions(path('bedroomCarton'), 'مقاس كرتونة الغرف (م² / كرتونة)')}${queueKioskMeasurementPadButton(path('skiloPercent'), 'سكلو الأرضية', value.skiloPercent, '% — 0 للإيقاف')}${queueKioskMeasurementPadButton(path('bedroomPrice'), 'سعر المتر للغرف', value.bedroomPrice, 'جنيه / م² — ${optional}')}</section></div><p class="qef-summary-note">مقاس الكرتونة وسعر المتر إعداد موحّد لكل الغرف في المقايسة.</p>`;
-    } else if (draft.type === 'kitchen' || draft.type === 'bathroom') {
+    } else if (isWet) {
         queueKioskMeasurementEnsureWallFinishes(value);
-        fields = `${queueKioskMeasurementWallFinishesHtml(value,-1,'placeDraft.values')}${queueKioskMeasurementDecorFieldsHtml(value,-1,'placeDraft.values')}<div class="qef-carton-price-grid"><section>${queueKioskMeasurementCartonOptions(path('floorCarton'), 'كرتونة الأرضية (م²)')}${queueKioskMeasurementPadButton(path('floorSkiloPercent'), 'سكلو الأرضية', value.floorSkiloPercent, '% — 0 للإيقاف')}${queueKioskMeasurementPadButton(path('floorPrice'), 'سعر متر الأرضية', value.floorPrice, 'جنيه / م² — ${optional}')}</section><p>السكلو للأرضيات فقط؛ أما نسب الحائط وعبوات كل تشطيب وسعره فتُضبط بصورة مستقلة أعلاه.</p></div>`;
+        sectionTitle = option.current.title;
+        sectionHint = `المكان الحالي: ${title}. انتقل خطوة خطوة لإكمال الأرضية والحوائط والديكور.`;
+        if (option.current.key === 'floor') {
+            fields = `<div class="qef-carton-price-grid"><section>${queueKioskMeasurementCartonOptions(path('floorCarton'), 'كرتونة الأرضية (م²)')}${queueKioskMeasurementPadButton(path('floorSkiloPercent'), 'سكلو الأرضية', value.floorSkiloPercent, '% — 0 للإيقاف')}${queueKioskMeasurementPadButton(path('floorPrice'), 'سعر متر الأرضية', value.floorPrice, 'جنيه / م² — ${optional}')}</section></div><p class="qef-summary-note">السكلو للأرضيات فقط؛ يضاف بعد المساحة الصافية.</p>`;
+        } else if (option.current.key === 'shares') {
+            fields = queueKioskMeasurementDraftWetSharesHtml(value);
+        } else if (['light','dark','mix'].includes(option.current.key)) {
+            fields = queueKioskMeasurementDraftWetFinishHtml(value,option.current.key);
+        } else if (option.current.key === 'decor') {
+            fields = queueKioskMeasurementDecorFieldsHtml(value,-1,'placeDraft.values');
+        }
     } else {
         fields = `<div class="qef-carton-price-grid"><section>${queueKioskMeasurementCartonOptions(path('carton'), 'مقاس الكرتونة (م² / كرتونة)')}${queueKioskMeasurementPadButton(path('skiloPercent'), 'سكلو الأرضية', value.skiloPercent, '% — 0 للإيقاف')}${queueKioskMeasurementPadButton(path('price'), 'سعر المتر', value.price, 'جنيه / م² — ${optional}')}</section></div>`;
     }
-    return `<section class="qef-place-config"><div class="qef-section-title"><div><small>خيارات المكان المحدد</small><h2>${esc(title)}</h2></div><i class="fa-solid fa-sliders"></i></div><p class="qef-step-hint">اختيارات هذه الصفحة مرتبطة بـ${esc(title)} فقط؛ لن تظهر تفاصيل الأماكن الأخرى هنا.</p>${fields}</section>`;
+    const localProgress = isWet
+        ? `<div class="qef-place-option-progress" aria-label="خطوات خيارات المكان"><div><small>مكانك في الخطوات</small><strong>الخطوة ${option.index} من ${option.steps.length}</strong></div><span class="qef-place-option-track"><i style="width:${option.index / option.steps.length * 100}%"></i></span></div>`
+        : '';
+    return `<section class="qef-place-config"><div class="qef-section-title"><div><small>${isWet ? `${esc(title)} · إعداد المكان` : 'خيارات المكان المحدد'}</small><h2>${esc(sectionTitle)}</h2></div><i class="fa-solid fa-sliders"></i></div>${localProgress}<p class="qef-step-hint">${esc(sectionHint)}</p>${fields}</section>`;
 }
 
 function queueKioskMeasurementSavePlace() {
@@ -46642,8 +46707,15 @@ function queueKioskMeasurementStepBack() {
         if (measurement.placeDraft) measurement.placeDraft.resumeStep = 2;
         measurement.wizardStep = 1;
     } else if (step === 3) {
-        if (measurement.placeDraft) measurement.placeDraft.resumeStep = 2;
-        measurement.wizardStep = 2;
+        const draft=measurement.placeDraft;
+        if(draft&&['kitchen','bathroom'].includes(draft.type)){
+            const option=queueKioskMeasurementPlaceOptionStep(draft);
+            if(option.index>1){draft.optionStep=option.index-1;draft.resumeStep=3;}
+            else{draft.resumeStep=2;measurement.wizardStep=2;}
+        }else{
+            if(draft)draft.resumeStep=2;
+            measurement.wizardStep=2;
+        }
     } else {
         measurement.wizardStep = 1;
         measurement.preview = false;
@@ -46661,7 +46733,10 @@ function queueKioskMeasurementFormHtml(state) {
     let body = '';
     if (step === 1) body = queueKioskMeasurementPlaceSelectStepHtml(measurement);
     else if (step === 2) body = `<section class="qef-panel qef-wizard-stage">${queueKioskMeasurementPlaceDimensionsHtml(measurement)}<div class="qef-step-actions"><button type="button" class="qef-secondary" onclick="queueKioskMeasurementStepBack()">السابق</button><button type="button" class="qef-primary" onclick="queueKioskMeasurementAdvance()">التالي: اختيارات المكان <i class="fa-solid fa-arrow-left"></i></button><button type="button" class="qef-delete" onclick="queueKioskMeasurementDiscardPlace()">إلغاء المكان</button></div></section>`;
-    else if (step === 3) body = `<section class="qef-panel qef-wizard-stage">${queueKioskMeasurementPlaceOptionsHtml(measurement)}<div class="qef-step-actions"><button type="button" class="qef-secondary" onclick="queueKioskMeasurementStepBack()">السابق</button><button type="button" class="qef-primary" onclick="queueKioskMeasurementSavePlace()">حفظ المكان والعودة للاختيارات <i class="fa-solid fa-check"></i></button><button type="button" class="qef-delete" onclick="queueKioskMeasurementDiscardPlace()">إلغاء المكان</button></div></section>`;
+    else if (step === 3) {
+        const nextLabel=queueKioskMeasurementPlaceOptionNextLabel(measurement.placeDraft);
+        body = `<section class="qef-panel qef-wizard-stage">${queueKioskMeasurementPlaceOptionsHtml(measurement)}<div class="qef-step-actions"><button type="button" class="qef-secondary" onclick="queueKioskMeasurementStepBack()">السابق</button><button type="button" class="qef-primary" onclick="queueKioskMeasurementAdvance()">${esc(nextLabel)} <i class="fa-solid fa-arrow-left"></i></button><button type="button" class="qef-delete" onclick="queueKioskMeasurementDiscardPlace()">إلغاء المكان</button></div></section>`;
+    }
     else {
         const summary = queueKioskMeasurementBuildSummary(measurement);
         const canBook = summary.rows.length > 0 && !summary.totals.invalidWallShares && !summary.totals.missingCarton && !summary.totals.missingTileCount && !summary.totals.missingDecorMeasure && !summary.totals.invalidDecorArea;
@@ -46926,6 +47001,15 @@ function queueKioskMeasurementInjectStyles() {
         #queueKioskStage .qef-presets button,#queueKioskStage .qef-add,#queueKioskStage .qef-delete{font-size:11px;min-height:40px}
         #queueKioskStage .qef-wall-finish-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
         #queueKioskStage .qef-wall-finish-card{min-width:0;padding:12px;border:1px solid #dfd2ad;border-radius:14px;background:linear-gradient(145deg,#fff,#fcfaf3)}
+        #queueKioskStage .qef-single-wall-finish{max-width:760px;margin:10px auto}
+        #queueKioskStage .qef-place-option-progress{display:flex;align-items:center;gap:10px;margin:7px 0 10px;padding:8px 10px;border:1px solid #e9dfc8;border-radius:11px;background:#fcfaf3}
+        #queueKioskStage .qef-place-option-progress>div{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:145px}
+        #queueKioskStage .qef-place-option-progress small{color:#786a47;font-size:10px;font-weight:850}
+        #queueKioskStage .qef-place-option-progress strong{color:#574716;font-size:11px;font-weight:950}
+        #queueKioskStage .qef-place-option-track{height:7px;flex:1;overflow:hidden;border-radius:999px;background:#eee8da}
+        #queueKioskStage .qef-place-option-track i{height:100%;display:block;border-radius:inherit;background:linear-gradient(90deg,#d4af37,#80640d);transition:width .18s}
+        @media(max-width:620px){#queueKioskStage .qef-wizard-stage .qef-step-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#queueKioskStage .qef-wizard-stage .qef-step-actions button{width:100%;min-width:0;min-height:48px;padding:7px}#queueKioskStage .qef-wizard-stage .qef-step-actions .qef-delete{grid-column:1/-1;min-height:38px}#queueKioskStage .qef-place-option-progress>div{min-width:125px}}
+        @media(max-height:760px){#queueKioskStage .qef-page{padding-top:10px;padding-bottom:10px}#queueKioskStage .qef-header{padding-bottom:8px}#queueKioskStage .qef-wizard-progress{margin-top:8px;padding:8px 10px}#queueKioskStage .qef-panel.qef-wizard-stage{margin-top:8px;padding:10px}#queueKioskStage .qef-number{min-height:62px;padding:7px 9px}#queueKioskStage .qef-place-option-progress{margin:5px 0 7px;padding:6px 8px}#queueKioskStage .qef-step-actions{margin-top:8px}}
         #queueKioskStage .qef-wall-finish-card header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
         #queueKioskStage .qef-wall-finish-card header strong{color:#4b3c0e;font-size:15px;font-weight:950}
         #queueKioskStage .qef-wall-finish-card header small{color:#716440;font-size:10px;text-align:left}
@@ -47039,5 +47123,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a70858b7af02ac32',t:'MTc5ODM3NDczMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a70858b7af02ac32',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a7087cdcfa58e1c0',t:'MTc5ODM3NjIxMQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a7087cdcfa58e1c0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
