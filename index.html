@@ -875,6 +875,26 @@ html body.customer-kiosk-on .cq-kiosk-shell { position: relative; z-index: 1; wi
 html body.customer-kiosk-on .cq-kiosk-arrival-top { position: relative; z-index: 1; width: min(1180px, 100%); margin: -16px auto 0; }
 html body.customer-kiosk-on .cq-kiosk-arrival-top:empty { display: none; }
 html body.customer-kiosk-on .cq-kiosk-arrival-top .cq-result-note { margin-top: 0; }
+html body.customer-kiosk-on .cq-kiosk-arrival-layout { display: flex; align-items: stretch; gap: 8px; }
+html body.customer-kiosk-on .cq-kiosk-arrival-card { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; padding: 8px 12px !important; border-radius: 14px !important; font-size: 11px; line-height: 1.35; }
+html body.customer-kiosk-on .cq-kiosk-arrival-content { display: grid; gap: 4px; width: 100%; min-width: 0; }
+html body.customer-kiosk-on .cq-kiosk-arrival-primary,
+html body.customer-kiosk-on .cq-kiosk-arrival-secondary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
+html body.customer-kiosk-on .cq-kiosk-arrival-primary { color: #0f3b52; }
+html body.customer-kiosk-on .cq-kiosk-arrival-primary > b { font-size: 12px; font-weight: 950; white-space: nowrap; }
+html body.customer-kiosk-on .cq-kiosk-arrival-secondary { color: #475569; font-size: 11px; }
+html body.customer-kiosk-on .cq-kiosk-arrival-updated { margin-inline-start: auto; color: #64748b; font-size: 10px; white-space: nowrap; }
+html body.customer-kiosk-on .cq-kiosk-arrival-edit { flex: 0 0 auto; align-self: center; min-height: 42px; padding: 8px 12px !important; border: 1px solid rgba(184,146,18,.38) !important; border-radius: 12px !important; background: #fff !important; color: var(--cq-gold-dark) !important; font-size: 12px; font-weight: 900; white-space: nowrap; box-shadow: 0 3px 10px rgba(140,109,13,.08); }
+@media (max-width: 760px) {
+    html body.customer-kiosk-on .cq-kiosk-arrival-layout { gap: 6px; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-card { padding: 7px 8px !important; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-primary,
+    html body.customer-kiosk-on .cq-kiosk-arrival-secondary { gap: 2px 7px; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-primary > b { font-size: 11px; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-secondary { font-size: 10px; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-updated { font-size: 9px; }
+    html body.customer-kiosk-on .cq-kiosk-arrival-edit { min-height: 40px; padding: 7px 9px !important; font-size: 10px; }
+}
 html body.customer-kiosk-on .cq-kiosk-header { color: var(--cq-charcoal) !important; }
 html body.customer-kiosk-on .cq-panel,
 html body.customer-kiosk-on .cq-identity-panel {
@@ -17037,8 +17057,20 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             const windowLabel = claimed && item.currentStageWindow ? ` · ${esc(item.currentStageWindow)}` : '';
             const changed = item.lastMovementAt ? queueAdminTime(item.lastMovementAt) : queueAdminTime(item.arrivedAt);
             const error = queueKioskArrivalStatusError
-                ? `<div class="mt-2 text-[11px] text-rose-700" role="status">${esc(queueKioskArrivalStatusError)}</div>` : '';
-            return `<section class="cq-result-note ${completed ? 'cq-result-success' : 'cq-result-info'} flex flex-wrap items-center justify-between gap-3" role="status" aria-live="polite"><div class="min-w-0"><div class="flex flex-wrap items-center gap-2"><i class="fa-solid fa-door-open"></i><b>كود الزيارة <bdi dir="ltr">${esc(item.visitNo || item.entryNo)}</bdi></b><span class="px-2.5 py-1 rounded-full text-[10px] font-black ${statusStyle}">${statusText}</span></div><div class="mt-2 text-xs">رقم الوصول <bdi dir="ltr">${esc(item.entryNo)}</bdi>${item.queueTicketNo ? ` · رقم الدور <bdi dir="ltr">${esc(item.queueTicketNo)}</bdi>${item.queueService ? ` · ${esc(queueAdminServiceLabel(item.queueService))}` : ''}` : ''}</div><div class="mt-1 text-xs">القسم الحالي: <b>${stage}</b>${employee ? ` · ${esc(employee)}` : ''}${windowLabel}</div><div class="mt-1 text-[10px] opacity-75">آخر تحديث ${esc(changed)}</div>${error}</div><i class="fa-solid ${completed ? 'fa-circle-check text-emerald-600' : claimed ? 'fa-user-check text-sky-600' : 'fa-hourglass-half text-amber-600'} text-xl"></i></section>`;
+                ? `<div class="mt-1 text-[10px] text-rose-700" role="status">${esc(queueKioskArrivalStatusError)}</div>` : '';
+            const editPhoneButton = queueKioskState.step === 'services'
+                ? `<button type="button" class="cq-btn cq-btn-secondary cq-kiosk-arrival-edit" onclick="queueKioskBack()" aria-label="تعديل رقم الهاتف"><i class="fa-solid fa-pen" aria-hidden="true"></i><span>تعديل رقم الهاتف</span></button>`
+                : '';
+            return `<div class="cq-kiosk-arrival-layout" role="group" aria-label="حالة الوصول">
+                <section class="cq-result-note ${completed ? 'cq-result-success' : 'cq-result-info'} cq-kiosk-arrival-card" role="status" aria-live="polite">
+                    <div class="cq-kiosk-arrival-content">
+                        <div class="cq-kiosk-arrival-primary"><b>كود الزيارة <bdi dir="ltr">${esc(item.visitNo || item.entryNo)}</bdi></b><span class="px-2 py-1 rounded-full text-[10px] font-black ${statusStyle}">${statusText}</span><span>رقم الوصول <bdi dir="ltr">${esc(item.entryNo)}</bdi>${item.queueTicketNo ? ` · رقم الدور <bdi dir="ltr">${esc(item.queueTicketNo)}</bdi>${item.queueService ? ` · ${esc(queueAdminServiceLabel(item.queueService))}` : ''}` : ''}</span></div>
+                        <div class="cq-kiosk-arrival-secondary"><span>القسم الحالي: <b>${stage}</b>${employee ? ` · ${esc(employee)}` : ''}${windowLabel}</span><span class="cq-kiosk-arrival-updated">آخر تحديث ${esc(changed)}</span></div>
+                        ${error}
+                    </div>
+                </section>
+                ${editPhoneButton}
+            </div>`;
         }
 
         function queueKioskProgressHtml(current) {
@@ -17433,7 +17465,6 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 const departmentCards = kioskServices.map(service => `<button type="button" class="cq-service-card cq-department-card" onclick="queueKioskChooseFlow('${service.code === 'C' ? 'measurement' : 'visitor'}','${service.code}')" aria-label="${service.code === 'A' ? 'عميل جديد' : `اختيار القسم ${service.code} ${esc(service.label)}`}"><span class="cq-service-icon"><i class="fa-solid ${service.icon}" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">${esc(service.badge || `القسم ${service.code}`)}</span><strong>${esc(service.label)}</strong><p>${esc(service.description)}</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>`);
                 return `<div class="cq-services-topbar">
                     ${queueKioskProgressHtml(2)}
-                    <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
                     </div>
                     <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر الخدمة</span><p>حدد الخدمة لمتابعة رقمك على الشاشة.</p></div>
                     <div class="cq-department-grid cq-kiosk-five-card-grid">${departmentCards[0]}
@@ -46860,5 +46891,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a707b02c5eebf539',t:'MTc5ODM2NzgyNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a707b02c5eebf539',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a707fb5d491ee1c5',t:'MTc5ODM3MDkwNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a707fb5d491ee1c5',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
