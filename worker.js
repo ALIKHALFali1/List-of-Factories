@@ -1,15 +1,80 @@
-import {
-  asText,
-  normalizePhone,
-  parseInvoiceNumber,
-  cairoDayKey,
-  isValidDay,
-  isSafeKey,
-  numeric,
-  listValues,
-  invoicePhones,
-  permissionAllowed
-} from './validation.js';
+// Self-contained GitHub Worker entry point. Validation helpers are inlined so this stays a single-file deploy.
+const PHONE_DIGITS = Object.freeze({
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9'
+});
+
+function asText(value, max = 200) {
+  return String(value == null ? '' : value).trim().slice(0, max);
+}
+
+function latinDigits(value) {
+  return String(value == null ? '' : value).replace(/[٠-٩۰-۹]/g, ch => PHONE_DIGITS[ch] || ch);
+}
+
+function normalizePhone(value) {
+  let digits = latinDigits(value).replace(/\D/g, '');
+  if (digits.startsWith('0020')) digits = '0' + digits.slice(4);
+  else if (digits.startsWith('20') && digits.length >= 12) digits = '0' + digits.slice(2);
+  else if (digits.length === 10 && digits.startsWith('1')) digits = '0' + digits;
+  return digits;
+}
+
+function parseInvoiceNumber(value) {
+  const digits = latinDigits(asText(value, 40));
+  if (!/^\d{1,12}$/.test(digits)) return null;
+  const number = Number(digits);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function cairoDayKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
+function isValidDay(value) {
+  const day = String(value == null ? '' : value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const [year, month, date] = day.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, date));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === date;
+}
+
+function isSafeKey(value) {
+  return /^[A-Za-z0-9_-]{1,128}$/.test(String(value == null ? '' : value));
+}
+
+function numeric(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function listValues(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object') return Object.values(value);
+  return [];
+}
+
+function invoicePhones(invoice) {
+  const phones = [];
+  for (const entry of listValues(invoice && invoice.customerPhones)) {
+    const phone = normalizePhone(typeof entry === 'string' ? entry : entry && entry.phone);
+    if (phone) phones.push(phone);
+  }
+  const fallback = normalizePhone(invoice && invoice.customerPhone);
+  if (fallback) phones.push(fallback);
+  return [...new Set(phones)];
+}
+
+function permissionAllowed(permissions, permission) {
+  if (Array.isArray(permissions)) return permissions.includes(permission);
+  if (!permissions || typeof permissions !== 'object') return false;
+  const key = String(permission).replace(/\./g, '_');
+  return permissions[key] === true;
+}
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
