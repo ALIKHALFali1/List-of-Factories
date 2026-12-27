@@ -5764,6 +5764,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                 return;
             }
 
+            // Background Firebase cache updates must not replace the active kiosk DOM mid-estimate;
+            // the kiosk has its own scoped repaint and keeps the estimate plus scroll position intact.
+            if (name === 'reception' && param === 'kiosk' && el('queueKioskStage')) return;
+
             const view = VIEWS[name](param);
             const routeKey = name + '/' + (param || '');
             const animatePage = routeKey !== lastAnimatedRoute;
@@ -14876,7 +14880,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
         }
 
         let queueKioskState = { step: 'identity', flow: '', phone: '', name: '', queueService: '', invoiceNo: '', repId: '', repName: '', complaintCategory: 'other', complaintText: '', invoiceResult: null, invoiceChecked: false, ticket: null, complaintResult: null, measurement: null, arrival: null, arrivalKey: '', busy: false, notice: '', noticeKind: 'info' };
+        const QUEUE_KIOSK_PRIVACY_TIMEOUT_MS = 2 * 60 * 1000;
+        const QUEUE_KIOSK_MEASUREMENT_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
         let queueKioskPrivacyTimer = null;
+        let queueKioskLastActivityAt = 0;
         let queueKioskIdleTimer = null;
         let queueKioskIdleRotateTimer = null;
         let queueKioskIdleSwapTimer = null;
@@ -16962,6 +16969,11 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return phone ? `•••• ${phone.slice(-3)}` : '';
         }
 
+        function queueKioskArrivalStatusRefresh() {
+            const status = el('queueKioskArrivalStatus');
+            if (status) status.innerHTML = queueKioskArrivalStatusCardHtml();
+        }
+
         function queueKioskArrivalStatusStop() {
             clearInterval(queueKioskArrivalPollTimer);
             queueKioskArrivalPollTimer = null;
@@ -16989,7 +17001,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             queueKioskArrivalPollKey = key;
             const hadStatusError = !!queueKioskArrivalStatusError;
             queueKioskArrivalStatusError = '';
-            if (hadStatusError) queueKioskRepaint();
+            if (hadStatusError) queueKioskArrivalStatusRefresh();
             queueKioskArrivalStatusPoll();
             queueKioskArrivalPollTimer = setInterval(() => {
                 if (document.hidden || parseRoute().name !== 'reception' || parseRoute().param !== 'kiosk') return;
@@ -17020,7 +17032,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     queueKioskArrivalPollTimer = null;
                     queueKioskArrivalPollKey = key;
                 }
-                if (changed) queueKioskRepaint();
+                if (changed) queueKioskArrivalStatusRefresh();
                 return true;
             }).catch(err => {
                 if (requestId !== queueKioskArrivalPollRequestId || queueKioskArrivalPollKey !== key) return false;
@@ -17033,7 +17045,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     queueKioskArrivalPollTimer = null;
                     queueKioskArrivalPollKey = '';
                 }
-                if (changed) queueKioskRepaint();
+                if (changed) queueKioskArrivalStatusRefresh();
                 return false;
             }).finally(() => {
                 if (requestId === queueKioskArrivalPollRequestId) queueKioskArrivalPollBusy = false;
@@ -17364,6 +17376,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             queueKioskState.notice = '';
             queueKioskState.noticeKind = 'info';
             queueKioskState.step = 'flow';
+            queueKioskArmPrivacyTimer();
             queueKioskRepaint();
         }
 
@@ -17637,9 +17650,12 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             queueKioskIdleTimer = setTimeout(queueKioskIdleShow, 30000);
         }
 
-        function queueKioskIdleHandleInteraction() {
+        function queueKioskIdleHandleInteraction(event) {
             if (!document.body.classList.contains('customer-kiosk-on')) return;
+            // Ignore an unpressed desktop mouse hover; touch contact, taps, swipes, and real input count as activity.
+            if (event && event.type === 'pointermove' && event.pointerType !== 'touch' && !event.buttons) return;
             queueKioskIdleHide();
+            if (queueKioskState.step !== 'identity') queueKioskArmPrivacyTimer();
             queueKioskIdleRefresh(true);
         }
 
@@ -17654,10 +17670,11 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
 
         function queueKioskIdleInstallListeners() {
             if (queueKioskIdleHandlersInstalled) return;
-            ['pointerdown','keydown','input','change','wheel'].forEach(type => {
+            ['pointerdown','pointermove','keydown','input','change','wheel'].forEach(type => {
                 document.addEventListener(type, queueKioskIdleHandleInteraction, { capture:true, passive:true });
             });
             document.addEventListener('touchstart', queueKioskIdleHandleInteraction, { capture:true, passive:true });
+            document.addEventListener('touchmove', queueKioskIdleHandleInteraction, { capture:true, passive:true });
             document.addEventListener('visibilitychange', queueKioskIdleVisibilityChanged);
             window.addEventListener('resize', queueKioskIdleResize, { passive:true });
             queueKioskIdleHandlersInstalled = true;
@@ -17739,6 +17756,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
 
         function queueKioskRepaint() {
             const host = el('queueKioskStage');
+            const kioskRoot = host && host.closest('.cq-kiosk-root');
+            const previousScrollTop = kioskRoot ? kioskRoot.scrollTop : 0;
+            const previousScrollLeft = kioskRoot ? kioskRoot.scrollLeft : 0;
+            const activityAtRepaint = queueKioskLastActivityAt;
             const status = el('queueKioskArrivalStatus');
             const shell = el('queueKioskShell');
             if (shell) shell.classList.toggle('cq-kiosk-shell-identity', queueKioskState.step === 'identity');
@@ -17746,6 +17767,16 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             if (host) {
                 host.innerHTML = queueKioskContentHtml();
                 host.classList.toggle('cq-kiosk-stage-has-progress', queueKioskState.step !== 'identity');
+                if (kioskRoot) {
+                    const restoreScroll = () => {
+                        if (kioskRoot.isConnected === false || queueKioskLastActivityAt !== activityAtRepaint) return;
+                        kioskRoot.scrollTop = queueKioskState.step === 'identity' ? 0 : previousScrollTop;
+                        kioskRoot.scrollLeft = queueKioskState.step === 'identity' ? 0 : previousScrollLeft;
+                    };
+                    restoreScroll();
+                    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(restoreScroll);
+                    else setTimeout(restoreScroll, 16);
+                }
                 queueKioskIdleRefresh();
             }
         }
@@ -17851,20 +17882,42 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
 
         function queueKioskBack() {
             queueKioskState.notice = '';
-            queueKioskArmPrivacyTimer();
             if (queueKioskState.step === 'flow') {
                 queueKioskState.step = 'services';
                 queueKioskState.flow = '';
             } else if (queueKioskState.step === 'services') queueKioskState.step = 'identity';
+            queueKioskArmPrivacyTimer();
             queueKioskRepaint();
         }
 
         function queueKioskArmPrivacyTimer() {
             clearTimeout(queueKioskPrivacyTimer);
-            queueKioskPrivacyTimer = setTimeout(() => {
+            queueKioskPrivacyTimer = null;
+            const route = parseRoute();
+            if (!document.body.classList.contains('customer-kiosk-on') || queueKioskState.step === 'identity'
+                || route.name !== 'reception' || route.param !== 'kiosk') return;
+            const timeoutMs = queueKioskState.flow === 'measurement'
+                ? QUEUE_KIOSK_MEASUREMENT_IDLE_TIMEOUT_MS
+                : QUEUE_KIOSK_PRIVACY_TIMEOUT_MS;
+            queueKioskLastActivityAt = Date.now();
+            const returnToPhoneEntryIfIdle = () => {
+                queueKioskPrivacyTimer = null;
+                const currentRoute = parseRoute();
+                if (!document.body.classList.contains('customer-kiosk-on') || queueKioskState.step === 'identity'
+                    || currentRoute.name !== 'reception' || currentRoute.param !== 'kiosk') return;
+                if (queueKioskState.busy) {
+                    queueKioskArmPrivacyTimer();
+                    return;
+                }
+                const remaining = timeoutMs - (Date.now() - queueKioskLastActivityAt);
+                if (remaining > 0) {
+                    queueKioskPrivacyTimer = setTimeout(returnToPhoneEntryIfIdle, remaining);
+                    return;
+                }
                 queueKioskClearState();
                 queueKioskRepaint();
-            }, 2 * 60 * 1000);
+            };
+            queueKioskPrivacyTimer = setTimeout(returnToPhoneEntryIfIdle, timeoutMs);
         }
 
         function queueKioskClearState() {
@@ -17872,6 +17925,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             queueKioskArrivalStatusError = '';
             clearTimeout(queueKioskPrivacyTimer);
             queueKioskPrivacyTimer = null;
+            queueKioskLastActivityAt = 0;
             queueKioskRequestToken++;
             const printRoot = el('queueKioskPrintRoot');
             if (printRoot) printRoot.replaceChildren();
@@ -46908,5 +46962,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a7081854b8a198d2',t:'MTc5ODM3MjA5NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a7081854b8a198d2',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a7082fe4cbed5fd0',t:'MTc5ODM3MzA1OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a7082fe4cbed5fd0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
