@@ -45614,7 +45614,8 @@ function queueKioskMeasurementPadButton(path, label, value, unit = '', integer =
     const raw = String(value || '').trim();
     const isInteger = !!integer || /(?:decorCount|share|shareLight|shareDark|shareMix|tilesPerCarton)$/.test(path);
     const display = raw ? fmtNumber(queueKioskMeasurementNumber(raw),isInteger ? 0 : 2) : 'اضغط لإدخال القيمة';
-    return `<button type="button" class="qef-number" onclick="queueKioskMeasurementPadOpen('${esc(path)}','${esc(label)}',${isInteger})"><small>${esc(label)}</small><strong>${display}</strong><span>${esc(unit || 'لوحة أرقام لمس')} <i class="fa-solid fa-calculator"></i></span></button>`;
+    const valueClass = raw ? 'qef-number-value' : 'qef-number-value is-empty';
+    return `<button type="button" class="qef-number" onclick="queueKioskMeasurementPadOpen('${esc(path)}','${esc(label)}',${isInteger})"><span class="qef-number-label">${esc(label)}</span><strong class="${valueClass}">${display}</strong><span class="qef-number-unit">${esc(unit || 'لوحة أرقام لمس')} <i class="fa-solid fa-calculator"></i></span></button>`;
 }
 
 function queueKioskMeasurementPadHtml() {
@@ -46490,7 +46491,7 @@ function queueKioskMeasurementSavedPlacesHtml(measurement) {
     (measurement.extraAreas || []).forEach((item, index) => {
         if (queueKioskMeasurementNumber(item && item.area) > 0) rows.push({ type: item.type, index, label: String(item.label || `مساحة إضافية ${index + 1}`), details: `${fmtNumber(queueKioskMeasurementNumber(item.area), 2)} م²` });
     });
-    if (!rows.length) return '<div class="qef-empty">لم تتم إضافة أماكن بعد. اختر مكانًا لفتح مقاساته واختياراته.</div>';
+    if (!rows.length) return '<div class="qef-empty">لم تُضف أماكن بعد.</div>';
     return `<div class="qef-saved-places"><div class="qef-section-mini"><strong>الأماكن المضافة (${rows.length})</strong><small>يمكنك تعديل أي مكان أو حذفه قبل مراجعة المقايسة.</small></div>${rows.map(row => `<article class="qef-saved-place"><div><strong>${esc(row.label)}</strong><small>${esc(row.details)}</small></div><div class="qef-saved-place-actions"><button type="button" class="qef-secondary" onclick="queueKioskMeasurementStartPlace('${esc(row.type)}',${row.index == null ? 'null' : row.index})">تعديل</button><button type="button" class="qef-delete" onclick="queueKioskMeasurementRemovePlace('${esc(row.type)}',${row.index == null ? 'null' : row.index})">حذف</button></div></article>`).join('')}</div>`;
 }
 
@@ -46523,9 +46524,9 @@ function queueKioskMeasurementRoomCardsHtml(measurement = queueKioskState.measur
         const disabled = pending || atLimit;
         const sub = pending ? 'أكمل المكان الحالي أولًا'
             : atLimit ? 'وصلت للحد الأقصى المسموح به'
-            : room.key === 'salon' && count ? 'مضاف · اضغط للتعديل'
-            : count ? `${count} مضاف · اضغط لإضافة آخر أو تعديل الموجود` : 'اضغط لإضافة المكان';
-        return `<button type="button" class="qef-place-card ${disabled ? 'is-disabled' : ''}" ${disabled ? 'disabled aria-disabled="true"' : `onclick="queueKioskMeasurementQuickAdd('${esc(room.key)}')"`}><span><i class="fa-solid ${icons[room.key] || 'fa-border-all'}"></i></span><strong>${esc(labels[room.key] || room.label)}</strong><small>${esc(sub)}</small></button>`;
+            : count ? `${count} مضاف` : '';
+        const status = sub ? `<small class="qef-place-card-status">${esc(sub)}</small>` : '';
+        return `<button type="button" class="qef-place-card ${disabled ? 'is-disabled' : ''}" ${disabled ? 'disabled aria-disabled="true"' : `onclick="queueKioskMeasurementQuickAdd('${esc(room.key)}')"`}><span><i class="fa-solid ${icons[room.key] || 'fa-border-all'}"></i></span><strong>${esc(labels[room.key] || room.label)}</strong>${status}</button>`;
     }).join('');
 }
 
@@ -46533,7 +46534,7 @@ function queueKioskMeasurementPlaceSelectStepHtml(measurement) {
     const pending = measurement.placeDraft;
     const summary = queueKioskMeasurementBuildSummary(measurement);
     const pendingHtml = pending ? `<div class="qef-place-pending"><div><strong>يوجد مكان قيد الإدخال: ${esc(queueKioskMeasurementPlaceLabel(measurement, pending))}</strong><small>أكمل تفاصيله أو ألغِه قبل اختيار مكان آخر أو فتح الملخص.</small></div><div class="qef-saved-place-actions"><button type="button" class="qef-primary" onclick="queueKioskMeasurementResumePlace()">متابعة الإدخال</button><button type="button" class="qef-secondary" onclick="queueKioskMeasurementDiscardPlace()">إلغاء المكان</button></div></div>` : '';
-    return `<section class="qef-panel qef-shortcuts"><div class="qef-section-title"><div><small>اختيار المكان</small><h2>إضافة مكان للمقايسة</h2></div></div>${pendingHtml}<div class="qef-place-grid">${queueKioskMeasurementRoomCardsHtml(measurement)}</div>${queueKioskMeasurementSavedPlacesHtml(measurement)}<div class="qef-step-actions"><button type="button" class="qef-primary" onclick="queueKioskMeasurementPreview()" ${summary.rows.length && !pending ? '' : 'disabled'}>مراجعة المقايسة (${summary.rows.length}) <i class="fa-solid fa-file-invoice"></i></button></div></section>`;
+    return `<section class="qef-panel qef-shortcuts">${pendingHtml}<div class="qef-place-grid">${queueKioskMeasurementRoomCardsHtml(measurement)}</div>${queueKioskMeasurementSavedPlacesHtml(measurement)}<div class="qef-step-actions"><button type="button" class="qef-primary" onclick="queueKioskMeasurementPreview()" ${summary.rows.length && !pending ? '' : 'disabled'}>مراجعة المقايسة (${summary.rows.length}) <i class="fa-solid fa-file-invoice"></i></button></div></section>`;
 }
 
 function queueKioskMeasurementStepBack() {
@@ -46866,13 +46867,19 @@ function queueKioskMeasurementInjectStyles() {
         #queueKioskStage button:focus-visible,#queueKioskStage select:focus-visible{outline:3px solid rgba(140,109,13,.32);outline-offset:2px}
         @media(max-width:760px){#queueKioskStage .qef-wall-finish-list{grid-template-columns:1fr}}
         @media(max-width:620px){#queueKioskStage .qef-wall-finish-card .qef-number-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#queueKioskStage .qef-finish-package-grid{grid-template-columns:1fr}#queueKioskStage .qef-number{min-height:70px}#queueKioskStage .qef-number small{font-size:11px}#queueKioskStage .qef-number strong{font-size:19px}#queueKioskStage .qef-delivery-actions button{font-size:13px}}
-        /* Larger, easier-to-tap place cards on the estimate's first step. */
-        #queueKioskStage .qef-place-card{min-height:124px;gap:8px;padding:12px;border-radius:18px}
-        #queueKioskStage .qef-place-card>span{width:46px;height:46px;border-radius:14px;font-size:20px}
-        #queueKioskStage .qef-place-card strong{font-size:15px;line-height:1.35}
-        #queueKioskStage .qef-place-card small{font-size:11px;line-height:1.35}
-        @media(max-width:820px){#queueKioskStage .qef-place-card{min-height:116px}}
-        @media(max-width:620px){#queueKioskStage .qef-place-grid{gap:8px}#queueKioskStage .qef-place-card{min-height:100px;padding:9px 6px;gap:5px}#queueKioskStage .qef-place-card>span{width:38px;height:38px;font-size:17px}#queueKioskStage .qef-place-card strong{font-size:12px}#queueKioskStage .qef-place-card small{font-size:9px;line-height:1.3}}
+        /* Larger place cards, with no repeated tap instructions on empty places. */
+        #queueKioskStage .qef-place-card{min-height:144px;gap:10px;padding:14px 10px;border-radius:20px}
+        #queueKioskStage .qef-place-card>span{width:54px;height:54px;border-radius:16px;font-size:23px}
+        #queueKioskStage .qef-place-card strong{font-size:16px;line-height:1.35}
+        #queueKioskStage .qef-place-card-status{font-size:10px;line-height:1.3}
+        @media(max-width:820px){#queueKioskStage .qef-place-card{min-height:132px}}
+        @media(max-width:620px){#queueKioskStage .qef-place-grid{gap:8px}#queueKioskStage .qef-place-card{min-height:112px;padding:9px 6px;gap:6px}#queueKioskStage .qef-place-card>span{width:42px;height:42px;font-size:18px}#queueKioskStage .qef-place-card strong{font-size:13px}#queueKioskStage .qef-place-card-status{font-size:9px;line-height:1.3}}
+        /* Make the measurement name prominent; keep the empty-field instruction discreet. */
+        #queueKioskStage .qef-number .qef-number-label{color:#4b3c0e;font-size:16px;font-weight:950;line-height:1.25}
+        #queueKioskStage .qef-number .qef-number-value{font-size:23px;font-weight:1000;line-height:1.15}
+        #queueKioskStage .qef-number .qef-number-value.is-empty{color:#8b8066;font-size:8px;font-weight:700;line-height:1.2}
+        #queueKioskStage .qef-number .qef-number-unit{color:#70590d;font-size:10px;font-weight:800;line-height:1.2}
+        @media(max-width:620px){#queueKioskStage .qef-number .qef-number-label{font-size:14px}#queueKioskStage .qef-number .qef-number-value{font-size:20px}#queueKioskStage .qef-number .qef-number-value.is-empty{font-size:7px}#queueKioskStage .qef-number .qef-number-unit{font-size:9px}}
 
     `;
     document.head.appendChild(style);
@@ -46901,5 +46908,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a70809d2badf1d81',t:'MTc5ODM3MTUwMA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a70809d2badf1d81',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a7081854b8a198d2',t:'MTc5ODM3MjA5NA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a7081854b8a198d2',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
