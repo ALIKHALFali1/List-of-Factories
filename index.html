@@ -872,6 +872,9 @@ html body.customer-kiosk-on .cq-kiosk-root::before {
 }
 html body.customer-kiosk-on .cq-kiosk-root::after { z-index: 0 !important; background: linear-gradient(180deg, rgba(255,255,255,.14), rgba(240,234,224,.18)) !important; }
 html body.customer-kiosk-on .cq-kiosk-shell { position: relative; z-index: 1; width: min(1480px, 100%) !important; padding: 0 clamp(12px, 2vw, 26px) 28px !important; gap: clamp(14px, 2.4vh, 26px) !important; }
+html body.customer-kiosk-on .cq-kiosk-arrival-top { position: relative; z-index: 1; width: min(1180px, 100%); margin: -16px auto 0; }
+html body.customer-kiosk-on .cq-kiosk-arrival-top:empty { display: none; }
+html body.customer-kiosk-on .cq-kiosk-arrival-top .cq-result-note { margin-top: 0; }
 html body.customer-kiosk-on .cq-kiosk-header { color: var(--cq-charcoal) !important; }
 html body.customer-kiosk-on .cq-panel,
 html body.customer-kiosk-on .cq-identity-panel {
@@ -17389,7 +17392,6 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                                 <div class="cq-identity-copy">
                                     <span class="cq-identity-badge"><i class="fa-solid fa-sparkles" aria-hidden="true"></i> استقبال سريع وسهل</span>
                                     <h1>أهلاً بك</h1>
-                                    <p>أدخل رقم الموبايل للمتابعة واختيار الخدمة المناسبة.</p>
                                 </div>
                             </div>
                             ${queueKioskNoticeHtml()}
@@ -17433,8 +17435,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     ${queueKioskProgressHtml(2)}
                     <button type="button" class="cq-btn cq-btn-secondary cq-services-back" onclick="queueKioskBack()" aria-label="رجوع لتعديل رقم الهاتف"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> تعديل رقم الهاتف</button>
                     </div>
-                    ${queueKioskArrivalStatusCardHtml()}
-                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر الخدمة</span><h1>اختر الخدمة المطلوبة</h1><p>حدد الخدمة لمتابعة رقمك على الشاشة.</p></div>
+                    <div class="cq-services-heading"><span class="cq-kicker"><i class="fa-solid fa-sparkles"></i> اختر الخدمة</span><p>حدد الخدمة لمتابعة رقمك على الشاشة.</p></div>
                     <div class="cq-department-grid cq-kiosk-five-card-grid">${departmentCards[0]}
                         <button type="button" class="cq-service-card cq-department-card cq-kiosk-extra-card" onclick="queueKioskChooseFlow('invoice')" aria-label="استكمال فاتورة"><span class="cq-service-icon"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></span><span class="cq-service-main"><span class="cq-department-code">الفواتير</span><strong>استكمال فاتورة</strong><p>تحقق من فاتورة واحدة برقم هاتفك.</p></span><span class="cq-service-arrow"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i></span></button>
                         ${departmentCards[2]}${departmentCards[1]}
@@ -17513,7 +17514,6 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             }
             return `${queueKioskProgressHtml(3)}
                 <div class="cq-visitor-greeting"><div><strong>أهلاً بك</strong><span dir="ltr">${esc(queueKioskMaskedPhone(state.phone))}</span></div><button type="button" class="cq-btn cq-btn-secondary" onclick="queueKioskReset()" ${busyAttr}>بدء من جديد</button></div>
-                ${queueKioskArrivalStatusCardHtml()}
                 <section class="cq-panel ${state.flow === 'measurement' ? 'cq-measurement-panel' : 'cq-panel-narrow'}">
                     <div class="cq-flow-head"><span class="cq-flow-icon"><i class="fa-solid ${flowIcons[state.flow] || 'fa-circle-question'}"></i></span><div><h1>${title}</h1><p>${subtitle}</p></div></div>
                     <div class="mt-4">${form}</div>
@@ -17671,6 +17671,7 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
             return `<div class="cq-kiosk-root" dir="rtl">
                 <div id="queueKioskShell" class="cq-kiosk-shell ${queueKioskState.step === 'identity' ? 'cq-kiosk-shell-identity' : ''}">
                     ${queueDesignHeaderHtml('kiosk')}
+                    <div id="queueKioskArrivalStatus" class="cq-kiosk-arrival-top">${queueKioskArrivalStatusCardHtml()}</div>
                     <main id="queueKioskStage" class="cq-kiosk-stage ${queueKioskState.step !== 'identity' ? 'cq-kiosk-stage-has-progress' : ''}" aria-live="polite">${queueKioskContentHtml()}</main>
                 </div>
                 <div id="queueKioskIdleWelcome" class="cq-idle-welcome" aria-hidden="true">
@@ -17704,8 +17705,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
 
         function queueKioskRepaint() {
             const host = el('queueKioskStage');
+            const status = el('queueKioskArrivalStatus');
             const shell = el('queueKioskShell');
             if (shell) shell.classList.toggle('cq-kiosk-shell-identity', queueKioskState.step === 'identity');
+            if (status) status.innerHTML = queueKioskArrivalStatusCardHtml();
             if (host) {
                 host.innerHTML = queueKioskContentHtml();
                 host.classList.toggle('cq-kiosk-stage-has-progress', queueKioskState.step !== 'identity');
@@ -17930,6 +17933,10 @@ html body.customer-queue-display-on #queueDisplayRoot .qds-main-empty span { fon
                     });
                     if (requestToken !== queueKioskRequestToken) return;
                     queueKioskState.arrival = result.arrival ? { ...result.arrival, day: String(result.day || '') } : null;
+                    if (queueKioskState.arrival && queueKioskState.arrival.assignedRepName) {
+                        queueKioskState.repId = '';
+                        queueKioskState.repName = String(queueKioskState.arrival.assignedRepName);
+                    }
                     if (!queueKioskState.arrival || !queueKioskState.arrival.visitNo || !queueKioskState.arrival.entryNo || !queueKioskState.arrival.id || !queueKioskState.arrival.day) throw new Error('Arrival response was incomplete');
                     queueKioskArrivalStatusError = '';
                     queueKioskState.step = 'services';
@@ -46853,5 +46860,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6ed4a8b0969e9e9',t:'MTc5ODA5MTAzNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6ed4a8b0969e9e9',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a707b02c5eebf539',t:'MTc5ODM2NzgyNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a707b02c5eebf539',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
