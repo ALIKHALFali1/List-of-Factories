@@ -46180,6 +46180,27 @@ function queueKioskMeasurementTypeTotalsHtml(summary) {
     return `<section class="qef-type-totals"><h3>المجاميع الفرعية حسب نوع التشطيب</h3><div class="qef-summary-wrap"><table class="qef-type-total-table"><thead><tr><th>النوع</th><th>المطلوب قبل التقريب</th><th>الكراتين</th><th>الفعلي بعد التقريب</th><th>إجمالي السعر على المطلوب</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
 }
 
+function queueKioskMeasurementSummaryCardHtml(label,totals,className) {
+    const cartonText=totals.missingCarton
+        ? `${fmtNumber(totals.cartons,0)} كرتونة مكتملة · بيانات ناقصة`
+        : `${fmtNumber(totals.cartons,0)} كرتونة`;
+    return `<article class="${className}"><div class="qef-type-summary-head"><strong>${esc(label)}</strong></div><div class="qef-type-summary-metrics"><div class="qef-type-summary-metric"><small>المطلوب</small><strong>${queueKioskMeasurementRequiredText(totals)}</strong></div><div class="qef-type-summary-metric"><small>الكراتين</small><strong>${cartonText}</strong></div><div class="qef-type-summary-metric"><small>الفعلي بعد التقريب</small><strong>${queueKioskMeasurementActualText(totals)}</strong></div></div><div class="qef-type-summary-foot"><span>السعر على المطلوب</span><b>${queueKioskMeasurementMoneyText(totals)}</b></div></article>`;
+}
+
+function queueKioskMeasurementPlaceSummaryCardsHtml(summary) {
+    const groups=summary.groups.filter(group=>group.rows.length);
+    if(!groups.length)return '';
+    const cards=groups.map(group=>queueKioskMeasurementSummaryCardHtml(group.label,group.totals,'qef-place-summary-item')).join('');
+    return `<section class="qef-type-totals qef-place-summary-cards"><h3>المجاميع حسب المكان</h3><div class="qef-place-summary-grid">${cards}</div></section>`;
+}
+
+function queueKioskMeasurementTypeSummaryCardsHtml(summary) {
+    const types=summary.typeTotals.filter(item=>item.rows.length);
+    if(!types.length)return '';
+    const cards=types.map(item=>queueKioskMeasurementSummaryCardHtml(item.label,item.totals,'qef-type-summary-item')).join('');
+    return `<section class="qef-type-totals qef-type-summary-cards"><h3>المجاميع الفرعية حسب نوع التشطيب</h3><div class="qef-type-summary-grid">${cards}</div></section>`;
+}
+
 function queueKioskMeasurementSummaryHtml(measurement) {
     const summary=queueKioskMeasurementBuildSummary(measurement),t=summary.totals;
     if(!summary.rows.length)return `<div class="qef-empty qef-empty-large"><i class="fa-solid fa-ruler-combined"></i><strong>قم بإدخال المقاسات بالأعلى</strong><span>ستظهر الكميات والكراتين والأسعار هنا تلقائيًا.</span></div>`;
@@ -46190,7 +46211,10 @@ function queueKioskMeasurementSummaryHtml(measurement) {
     if(t.missingDecorMeasure)warnings.push('أدخل مساحة قطعة الديكور حتى تُخصم من مساحة الحائط قبل توزيع النسب.');
     if(t.invalidDecorArea)warnings.push('مساحة الديكور أكبر من مساحة الحائط المتاحة؛ راجع القياس قبل الحجز.');
     if(t.missingPrice)warnings.push('الأسعار اختيارية؛ الإجمالي المالي جزئي حتى إدخال سعر كل بند.');
-    return `<div class="qef-summary-wrap">${queueKioskMeasurementSummaryTableHtml(summary)}${queueKioskMeasurementTypeTotalsHtml(summary)}${warnings.map(warning=>`<p class="qef-summary-warning">${esc(warning)}</p>`).join('')}<p class="qef-summary-note">السعر = الكمية المطلوبة × سعر الوحدة، وليس الكمية الفعلية بعد تقريب الكراتين. الكمية الفعلية والتغطية معروضتان منفصلتين للتوريد. السكلو للأرضيات فقط؛ لا تُحسب مساحة الديكور مرتين.</p></div>`;
+    const cartonLabel=t.missingCarton?'الكراتين المكتملة':'الكراتين';
+    const actualLabel=t.actualAreaComplete?'الفعلي بعد التقريب':'الفعلي المكتمل بعد التقريب';
+    const detailTable=queueKioskMeasurementSummaryTableHtml(summary);
+    return `<div class="qef-summary-compact"><section class="qef-summary-total"><div class="qef-summary-total-head"><div><small>الخلاصة لكل الأماكن</small><h3>إجمالي المكان (الأرضية + الحوائط + الديكور)</h3></div><i class="fa-solid fa-calculator" aria-hidden="true"></i></div><div class="qef-summary-total-grid"><div class="qef-summary-stat"><small>المطلوب</small><strong>${queueKioskMeasurementRequiredText(t)}</strong></div><div class="qef-summary-stat"><small>${cartonLabel}</small><strong>${fmtNumber(t.cartons,0)} كرتونة</strong></div><div class="qef-summary-stat"><small>${actualLabel}</small><strong>${queueKioskMeasurementActualText(t)}</strong></div><div class="qef-summary-stat qef-summary-stat-money"><small>الإجمالي المالي على المطلوب</small><strong>${queueKioskMeasurementMoneyText(t)}</strong></div></div></section>${queueKioskMeasurementPlaceSummaryCardsHtml(summary)}${queueKioskMeasurementTypeSummaryCardsHtml(summary)}${warnings.length?`<div class="qef-summary-warnings">${warnings.map(warning=>`<p class="qef-summary-warning">${esc(warning)}</p>`).join('')}</div>`:''}<p class="qef-summary-note">السعر على الكمية المطلوبة قبل تقريب الكراتين؛ والفعلي بعد التقريب للتوريد. السكلو للأرضيات فقط، والديكور يُخصم مرة واحدة.</p><details class="qef-breakdown"><summary><span><strong>تفاصيل الحساب لكل مكان وبند</strong><small>افتحها عند الحاجة لمراجعة المقاسات والعبوات والأسعار</small></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="qef-breakdown-body">${detailTable}</div></details></div>`;
 }
 
 function queueKioskMeasurementProgressHtml(step) {
@@ -46934,6 +46958,43 @@ function queueKioskMeasurementInjectStyles() {
         #queueKioskStage .qef-number .qef-number-value.is-empty{color:#8b8066;font-size:8px;font-weight:700;line-height:1.2}
         #queueKioskStage .qef-number .qef-number-unit{color:#70590d;font-size:10px;font-weight:800;line-height:1.2}
         @media(max-width:620px){#queueKioskStage .qef-number .qef-number-label{font-size:14px}#queueKioskStage .qef-number .qef-number-value{font-size:20px}#queueKioskStage .qef-number .qef-number-value.is-empty{font-size:7px}#queueKioskStage .qef-number .qef-number-unit{font-size:9px}}
+        #queueKioskStage .qef-summary-compact{display:grid;gap:10px}
+        #queueKioskStage .qef-summary-total{padding:14px;border:2px solid rgba(140,109,13,.22);border-radius:18px;background:linear-gradient(145deg,#fffdf6,#f6efd9);box-shadow:0 8px 20px rgba(54,43,17,.07)}
+        #queueKioskStage .qef-summary-total-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+        #queueKioskStage .qef-summary-total-head small{color:#8c6d0d;font-size:11px;font-weight:950}
+        #queueKioskStage .qef-summary-total-head h3{margin:3px 0 0;color:#41350e;font-size:16px;font-weight:1000}
+        #queueKioskStage .qef-summary-total-head>i{color:#9b7d1b;font-size:22px}
+        #queueKioskStage .qef-summary-total-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+        #queueKioskStage .qef-summary-stat{min-width:0;padding:9px 10px;border:1px solid #ebe1c5;border-radius:12px;background:rgba(255,255,255,.85)}
+        #queueKioskStage .qef-summary-stat>small{display:block;color:#766744;font-size:10px;font-weight:850}
+        #queueKioskStage .qef-summary-stat>strong{display:block;margin-top:4px;color:#302916;font-size:15px;font-weight:1000;line-height:1.4;overflow-wrap:anywhere}
+        #queueKioskStage .qef-summary-stat-money{grid-column:1/-1;border-color:#80640d;color:#fff;background:linear-gradient(125deg,#a38621,#70560a)}
+        #queueKioskStage .qef-summary-stat-money>small,#queueKioskStage .qef-summary-stat-money>strong{color:#fff}
+        #queueKioskStage .qef-summary-stat-money>strong{font-size:20px}
+        #queueKioskStage .qef-type-summary-cards{margin-top:0}
+        #queueKioskStage .qef-type-summary-grid,#queueKioskStage .qef-place-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
+        #queueKioskStage .qef-type-summary-item,#queueKioskStage .qef-place-summary-item{min-width:0;padding:10px 11px;border:1px solid #e9e0ca;border-radius:12px;background:#fff}
+        #queueKioskStage .qef-type-summary-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+        #queueKioskStage .qef-type-summary-head>strong{color:#4c3b0a;font-size:13px;font-weight:1000}
+        #queueKioskStage .qef-type-summary-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+        #queueKioskStage .qef-type-summary-metric{min-width:0;padding:6px 7px;border-radius:9px;background:#fcfaf4}
+        #queueKioskStage .qef-type-summary-metric>small{display:block;color:#766b4b;font-size:9px;font-weight:850}
+        #queueKioskStage .qef-type-summary-metric>strong{display:block;margin-top:3px;color:#403719;font-size:11px;font-weight:950;line-height:1.4;overflow-wrap:anywhere}
+        #queueKioskStage .qef-type-summary-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;padding-top:7px;border-top:1px solid #f0eadb;color:#675a39;font-size:10px}
+        #queueKioskStage .qef-type-summary-foot>b{color:#4a3a0c;font-size:13px;font-weight:1000;text-align:left}
+        #queueKioskStage .qef-summary-warnings{display:grid;gap:3px;padding:7px 10px;border:1px solid #ead6a7;border-radius:11px;background:#fffaf0}
+        #queueKioskStage .qef-summary-warnings .qef-summary-warning{margin:0;font-size:10px}
+        #queueKioskStage .qef-breakdown{overflow:hidden;border:1px solid #e5dcc4;border-radius:13px;background:#fff}
+        #queueKioskStage .qef-breakdown>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;list-style:none;cursor:pointer}
+        #queueKioskStage .qef-breakdown>summary::-webkit-details-marker{display:none}
+        #queueKioskStage .qef-breakdown>summary strong,#queueKioskStage .qef-breakdown>summary small{display:block}
+        #queueKioskStage .qef-breakdown>summary strong{color:#51431b;font-size:12px;font-weight:950}
+        #queueKioskStage .qef-breakdown>summary small{margin-top:3px;color:#857955;font-size:10px}
+        #queueKioskStage .qef-breakdown>summary>i{color:#80640d;transition:transform .15s}
+        #queueKioskStage .qef-breakdown[open]>summary>i{transform:rotate(180deg)}
+        #queueKioskStage .qef-breakdown-body{padding:0 10px 10px;border-top:1px solid #eee8da}
+        #queueKioskStage .qef-breakdown-body .qef-summary-wrap{margin-top:8px}
+        @media(max-width:620px){#queueKioskStage .qef-summary-total{padding:11px}#queueKioskStage .qef-summary-total-head h3{font-size:14px}#queueKioskStage .qef-summary-stat{padding:8px}#queueKioskStage .qef-summary-stat>strong{font-size:13px}#queueKioskStage .qef-summary-stat-money>strong{font-size:18px}#queueKioskStage .qef-type-summary-grid,#queueKioskStage .qef-place-summary-grid{grid-template-columns:1fr}#queueKioskStage .qef-type-summary-metric>strong{font-size:10px}}
 
     `;
     document.head.appendChild(style);
@@ -46962,5 +47023,5 @@ document.addEventListener('keydown', event => {
 }, true);
 
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a7082fe4cbed5fd0',t:'MTc5ODM3MzA1OQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a7082fe4cbed5fd0',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6327a74fc8d2558',t:'MTc5NjEzMjE2MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6327a74fc8d2558',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a708518869d5ac32',t:'MTc5ODM3NDQzNw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a708518869d5ac32',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
