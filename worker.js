@@ -578,8 +578,12 @@ async function notifyActiveRepresentatives(db, env, arrival, now, fetchImpl = fe
   if (!(subject.startsWith('mailto:') && subject.length > 7) && !(subject.startsWith('https://') && subject.length > 8)) {
     throw new ApiError('failed-precondition', 'عنوان جهة اتصال Push غير صالح.', 503);
   }
+  const targetRepId = asText(arrival && arrival.assignedRepId, 128);
+  const repsRequest = targetRepId
+    ? db.get(`custReps/${targetRepId}`).then(value => value ? { [targetRepId]: value } : {})
+    : db.get('custReps', { orderBy: '$key', limitToLast: 500 });
   const [reps, subscriptions] = await Promise.all([
-    db.get('custReps', { orderBy: '$key', limitToLast: 500 }),
+    repsRequest,
     db.get('visitorPushSubscriptions')
   ]);
   const repMap = new Map(entries(reps).map(([id, value]) => [id, value || {}]));
@@ -587,6 +591,7 @@ async function notifyActiveRepresentatives(db, env, arrival, now, fetchImpl = fe
   const tokenCache = new Map();
   for (const [repId, subRows] of entries(subscriptions)) {
     if (tasks.length >= 200) break;
+    if (targetRepId && repId !== targetRepId) continue;
     const rep = repMap.get(repId);
     if (!rep) continue;
     for (const [subscriptionId, subscription] of entries(subRows).slice(0, 20)) {
@@ -840,6 +845,116 @@ function clearVisitorStageAssignee(record) {
 function entries(value) {
   if (!value || typeof value !== 'object') return [];
   return Object.entries(value);
+}
+
+function queueRepresentativeDirectory(rows) {
+  const seen = new Set();
+  return entries(rows)
+    .map(([id, value]) => ({ id: String(id || ''), name: asText(value && value.name, 80) }))
+    .filter(rep => isSafeKey(rep.id) && rep.name)
+    .filter(rep => { if (seen.has(rep.id)) return false; seen.add(rep.id); return true; })
+    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+async function getQueueRepresentativeDirectory(db) {
+  const rows = await db.get('custReps', { orderBy: '$key', limitToLast: 500 });
+  return queueRepresentativeDirectory(rows);
+}
+
+function visitorArrivalPhoneLookupValues(phone) {
+  const normalized = normalizePhone(phone);
+  const values = new Set([normalized]);
+  if (normalized.startsWith('0') && normalized.length >= 8) {
+    const national = normalized.slice(1);
+    values.add(national);
+    values.add(`20${national}`);
+    values.add(`0020${national}`);
+  }
+  return [...values].filter(Boolean);
+}
+
+function receptionVisitTimestamp(visit) {
+  for (const key of ['createdAt', 'visitDate', 'updatedAt']) {
+    const value = asText(visit && visit[key], 40);
+    if (!value) continue;
+    const timestamp = Date.parse(value);
+    if (Number.isFinite(timestamp)) return timestamp;
+  }
+  return 0;
+}
+
+function representativeNameKey(value) {
+  return asText(value, 80).replace(/\s+/g, ' ').toLocaleLowerCase();
+}
+
+async function findPriorVisitorRepresentative(db, phone) {
+  const snapshots = await Promise.all(visitorArrivalPhoneLookupValues(phone).map(value =>
+    db.get('receptionVisits', { orderBy: 'phone', equalTo: value })
+  ));
+  const matches = new Map();
+  for (const rows of snapshots) {
+    for (const [id, value] of entries(rows)) {
+      if (!value || typeof value !== 'object' || normalizePhone(value.phone) !== phone) continue;
+      const repId = asText(value.repId || value.assignedRepId, 128);
+      const repName = asText(value.repName || value.assignedRepName, 80);
+      if (!repId && !repName) continue;
+      const candidate = { ...value, id, repId, repName };
+      const current = matches.get(id);
+      if (!current || receptionVisitTimestamp(candidate) > receptionVisitTimestamp(current)) matches.set(id, candidate);
+    }
+  }
+
+  const visits = [...matches.values()].sort((a, b) =>
+    receptionVisitTimestamp(b) - receptionVisitTimestamp(a)
+      || String(b.visitNo || b.id).localeCompare(String(a.visitNo || a.id), 'en', { numeric: true })
+  );
+  let representativeDirectory = null;
+  for (const visit of visits) {
+    if (visit.repId) {
+      if (!isSafeKey(visit.repId)) continue;
+      const representative = await db.get(`custReps/${visit.repId}`);
+      const name = asText(representative && representative.name, 80);
+      if (name) return { id: visit.repId, name };
+      continue;
+    }
+    if (!visit.repName) continue;
+    if (!representativeDirectory) representativeDirectory = await getQueueRepresentativeDirectory(db);
+    const nameKey = representativeNameKey(visit.repName);
+    const namedMatches = representativeDirectory.filter(rep => representativeNameKey(rep.name) === nameKey);
+    if (namedMatches.length === 1) return namedMatches[0];
+  }
+  return null;
+}
+
+function randomQueueRepresentativeIndex(length) {
+  if (!Number.isInteger(length) || length < 1) return -1;
+  const range = 0x100000000;
+  const limit = Math.floor(range / length) * length;
+  const values = new Uint32Array(1);
+  let value;
+  do {
+    crypto.getRandomValues(values);
+    value = values[0];
+  } while (value >= limit);
+  return value % length;
+}
+
+async function resolveQueueRepresentative(db, repId, randomRep = false) {
+  if (repId && randomRep) {
+    throw new ApiError('invalid-argument', 'لا يمكن الجمع بين إسناد مندوب عشوائي ومندوب محدد.', 400);
+  }
+  if (repId) {
+    if (!isSafeKey(repId)) throw new ApiError('invalid-argument', 'معرّف المندوب غير صالح.', 400);
+    const rep = await db.get(`custReps/${repId}`);
+    const name = asText(rep && rep.name, 80);
+    if (!name) throw new ApiError('invalid-argument', 'المندوب المختار غير متاح.', 400);
+    return { id: repId, name };
+  }
+  if (!randomRep) return { id: '', name: '' };
+  const reps = await getQueueRepresentativeDirectory(db);
+  if (!reps.length) throw new ApiError('failed-precondition', 'لا يوجد مندوبون متاحون للإسناد العشوائي.', 412);
+  const index = randomQueueRepresentativeIndex(reps.length);
+  return reps[index];
 }
 
 function queueWaitEstimate(ticketRows, service, ticketNumber, excludeId = '') {
@@ -1762,6 +1877,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         return { day, arrival: visitorArrivalKioskStatusView(idempotencyKey, saved) };
       }
 
+      const priorRepresentative = await findPriorVisitorRepresentative(db, phone);
       const legacyPath = `receptionVisits/${kioskReceptionVisitId(idempotencyKey)}`;
       const existingLegacy = await db.get(legacyPath);
       const number = Number(existingLegacy && existingLegacy.workflowArrivalNumber)
@@ -1788,7 +1904,12 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         lastMovementAt: createdAt,
         stage: 'representative',
         status: 'waiting',
-        history: [visitorHistoryEvent('representative', 'arrived', actor, createdAt)]
+        history: [visitorHistoryEvent('representative', 'arrived', actor, createdAt)],
+        ...(priorRepresentative ? {
+          assignedRepId: priorRepresentative.id,
+          assignedRepName: priorRepresentative.name,
+          assignedAt: createdAt
+        } : {})
       };
       const result = await runTransaction(db, path, current => current ? undefined : candidate);
       if (!result.committed && (!result.value || typeof result.value !== 'object')) {
@@ -2151,13 +2272,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
     }
 
     case 'getQueueRepresentatives': {
-      const snap = await db.get('custReps', { orderBy: '$key', limitToLast: 500 });
-      const items = [];
-      for (const [id, value] of entries(snap)) {
-        const repName = asText(value && value.name, 80);
-        if (repName) items.push({ id, name: repName });
-      }
-      items.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      const items = await getQueueRepresentativeDirectory(db);
       return { items };
     }
 
@@ -2199,22 +2314,28 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
     case 'createCustomerQueueTicket': {
       const name = asText(data.name, 80);
       const phone = normalizePhone(data.phone);
-      const repId = asText(data.repId, 128);
+      const requestedRepId = asText(data.repId, 128);
+      const randomRep = data.randomRep === true;
       const requestedService = asText(data.service, 20);
       if (requestedService && !QUEUE_DEPARTMENTS.has(requestedService)) {
         throw new ApiError('invalid-argument', 'قسم الطابور غير صالح.', 400);
       }
       const service = requestedService || 'new_visitor';
-      if (repId && !isSafeKey(repId)) throw new ApiError('invalid-argument', 'معرّف المندوب غير صالح.', 400);
+      if (requestedRepId && randomRep) {
+        throw new ApiError('invalid-argument', 'لا يمكن الجمع بين إسناد مندوب عشوائي ومندوب محدد.', 400);
+      }
+      if (requestedRepId && !isSafeKey(requestedRepId)) throw new ApiError('invalid-argument', 'معرّف المندوب غير صالح.', 400);
       if (phone.length < 8 || phone.length > 13) throw new ApiError('invalid-argument', 'رقم الهاتف غير صالح.', 400);
       await consumeRateLimit(db, actor, 'queueTicket', 60, 10 * 60 * 1000, now);
 
-      let repName = '';
-      if (repId) {
-        const rep = await db.get(`custReps/${repId}`);
-        repName = asText(rep && rep.name, 80);
-        if (!repName) throw new ApiError('invalid-argument', 'المندوب المختار غير متاح.', 400);
-      }
+      let resolvedRep = null;
+      let linkedRepresentative = null;
+      const selectedRepresentative = async () => {
+        if (linkedRepresentative) return linkedRepresentative;
+        if (!requestedRepId && !randomRep) return null;
+        if (!resolvedRep) resolvedRep = await resolveQueueRepresentative(db, requestedRepId, randomRep);
+        return resolvedRep;
+      };
 
       const day = cairoDayKey(new Date(now));
       const createdAt = new Date(now).toISOString();
@@ -2242,6 +2363,14 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         }
         linkedArrival = { id: arrivalId, day: arrivalDay, row: arrival };
         linkedLegacyVisit = legacy;
+        const assignedRepId = asText(arrival.assignedRepId, 128);
+        if (assignedRepId) {
+          if (!isSafeKey(assignedRepId)) throw new ApiError('failed-precondition', 'إسناد المندوب المرتبط بالزيارة غير صالح.', 412);
+          const assignedRepName = asText(arrival.assignedRepName, 80);
+          linkedRepresentative = assignedRepName
+            ? { id: assignedRepId, name: assignedRepName }
+            : await resolveQueueRepresentative(db, assignedRepId);
+        }
       }
 
       let ticket;
@@ -2265,7 +2394,21 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
             });
             ticket = migration.value || ticket;
           }
+          const ticketRepId = asText(ticket.repId, 128);
+          if (linkedRepresentative || (!ticketRepId && (requestedRepId || randomRep))) {
+            const representative = await selectedRepresentative();
+            if (representative && representative.id) {
+              const assignment = await runTransaction(db, ticketPath, current => {
+                if (!current || current.createdByUid !== actor.uid) return undefined;
+                if (!linkedRepresentative && asText(current.repId, 128)) return undefined;
+                if (asText(current.repId, 128) === representative.id && asText(current.repName, 80) === representative.name) return undefined;
+                return { ...current, repId: representative.id, repName: representative.name };
+              });
+              ticket = assignment.value || ticket;
+            }
+          }
         } else {
+          const representative = await selectedRepresentative();
           const number = await nextDailyNumber(db, 'customerQueueCounters', day);
           const candidate = {
             day,
@@ -2283,7 +2426,10 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
             arrivalEntryNo: asText(linkedArrival.row.entryNo, 12)
           };
           if (name) candidate.name = name;
-          if (repId) { candidate.repId = repId; candidate.repName = repName; }
+          if (representative && representative.id) {
+            candidate.repId = representative.id;
+            candidate.repName = representative.name;
+          }
           const result = await runTransaction(db, ticketPath, current => current ? undefined : candidate);
           ticket = result.value || (result.committed ? candidate : null);
           if (!ticket || ticket.createdByUid !== actor.uid || ticket.visitorArrivalId !== linkedArrival.id) {
@@ -2307,6 +2453,7 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
         const savedArrival = arrivalUpdate.value || linkedArrival.row;
         await syncKioskReceptionVisit(db, linkedArrival.id, savedArrival, actor, now);
       } else {
+        const representative = await selectedRepresentative();
         const number = await nextDailyNumber(db, 'customerQueueCounters', day);
         ticket = {
           day,
@@ -2320,11 +2467,15 @@ async function executeCall(name, data, actor, db, now, env = {}, execution = {})
           createdByUid: actor.uid
         };
         if (name) ticket.name = name; // Retain compatibility for older trusted clients.
-        if (repId) { ticket.repId = repId; ticket.repName = repName; }
+        if (representative && representative.id) {
+          ticket.repId = representative.id;
+          ticket.repName = representative.name;
+        }
         ticketId = await db.post(`customerQueue/${day}`, ticket);
       }
 
       const publicTicket = { ticketNo: asText(ticket.ticketNo, 12), createdAt: asText(ticket.createdAt, 40) };
+      const repName = asText(ticket.repName, 80);
       if (repName) publicTicket.repName = repName;
       if (QUEUE_DEPARTMENTS.has(ticket.service)) {
         const todayRows = await db.get(`customerQueue/${day}`, { orderBy: '$key', limitToLast: 500 });
